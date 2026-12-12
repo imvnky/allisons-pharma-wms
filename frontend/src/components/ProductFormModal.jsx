@@ -1,0 +1,397 @@
+import React, { useState, useEffect } from "react";
+import { apiRequest } from "../services/api";
+import { useLanguage } from "../context/LanguageContext";
+import { Package, Tag, X, Check } from "lucide-react";
+
+export const MAIN_PRODUCT_CATEGORIES = ["Medicines", "Promotional Articles"];
+
+/**
+ * Shared Add / Edit Product Modal used identically by both ProductsPage
+ * and ShipmentsTransfersPage ("+ Register New SKU").
+ */
+export default function ProductFormModal({
+  isOpen,
+  onClose,
+  editingProduct = null,
+  onSuccess,
+}) {
+  const { t } = useLanguage();
+  const [therapeuticClasses, setTherapeuticClasses] = useState([]);
+  const [unitOfMeasures, setUnitOfMeasures] = useState([]);
+  const [saving, setSaving] = useState(false);
+
+  // Form Fields
+  const [formProductType, setFormProductType] = useState("Medicines");
+  const [formSku, setFormSku] = useState("");
+  const [formName, setFormName] = useState("");
+  const [formPackaging, setFormPackaging] = useState("");
+  const [formTherapeuticClass, setFormTherapeuticClass] = useState("");
+  const [formUom, setFormUom] = useState("");
+  const [formUnitsPerCarton, setFormUnitsPerCarton] = useState(50);
+  const [formUnitPrice, setFormUnitPrice] = useState(0);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    let mounted = true;
+    apiRequest("/admin/lookups?active_only=true")
+      .then((lookups) => {
+        if (!mounted) return;
+        const tc = lookups?.find((l) => l.type_code === "THERAPEUTIC_CLASS")?.values || [];
+        const uom = lookups?.find((l) => l.type_code === "UNIT_OF_MEASURE")?.values || [];
+
+        const tcLabels = tc.map((v) => v.label);
+        const uomLabels = uom.map((v) => v.label);
+
+        setTherapeuticClasses(tcLabels);
+        setUnitOfMeasures(uomLabels);
+
+        if (!editingProduct) {
+          if (tcLabels.length > 0) {
+            setFormTherapeuticClass((prev) => (prev && tcLabels.includes(prev) ? prev : tcLabels[0]));
+          }
+          if (uomLabels.length > 0) {
+            setFormUom((prev) => (prev && uomLabels.includes(prev) ? prev : uomLabels[0]));
+          }
+        }
+      })
+      .catch((err) => console.error("Failed to load product lookups:", err));
+
+    return () => {
+      mounted = false;
+    };
+  }, [isOpen, editingProduct]);
+
+  useEffect(() => {
+    if (!isOpen) return;
+
+    if (editingProduct) {
+      const pType = editingProduct.product_type || "Medicines";
+      setFormProductType(pType);
+      setFormSku(editingProduct.sku || "");
+      setFormName(editingProduct.name || "");
+      setFormPackaging(editingProduct.product_packaging || "");
+      setFormTherapeuticClass(editingProduct.category || therapeuticClasses[0] || "General Medicine");
+      setFormUom(editingProduct.unit_of_measure || unitOfMeasures[0] || "Box (Carton Internal)");
+      setFormUnitsPerCarton(editingProduct.units_per_carton || 1);
+      setFormUnitPrice(editingProduct.unit_price || 0);
+    } else {
+      setFormProductType("Medicines");
+      setFormSku("");
+      setFormName("");
+      setFormPackaging("");
+      setFormTherapeuticClass(therapeuticClasses[0] || "General Medicine");
+      setFormUom(unitOfMeasures[0] || "Box (Carton Internal)");
+      setFormUnitsPerCarton(50);
+      setFormUnitPrice(0);
+    }
+  }, [isOpen, editingProduct]);
+
+  if (!isOpen) return null;
+
+  async function handleSaveProduct(e) {
+    e.preventDefault();
+    const isPromo = formProductType === "Promotional Articles";
+
+    const payload = isPromo
+      ? {
+          product_type: "Promotional Articles",
+          name: formName.trim(),
+          units_per_carton: parseInt(formUnitsPerCarton, 10) || 1,
+          category: "Promotional Articles",
+          unit_of_measure: "Piece / Unit",
+          unit_price: 0,
+        }
+      : {
+          product_type: "Medicines",
+          sku: formSku.trim().toUpperCase(),
+          name: formName.trim(),
+          product_packaging: formPackaging.trim(),
+          category: formTherapeuticClass || "General Medicine",
+          unit_of_measure: formUom || "Box (Carton Internal)",
+          units_per_carton: parseInt(formUnitsPerCarton, 10) || 1,
+          unit_price: parseFloat(formUnitPrice) || 0,
+        };
+
+    setSaving(true);
+    try {
+      let result;
+      if (editingProduct) {
+        result = await apiRequest(`/products/${editingProduct.id}`, "PUT", payload);
+        alert(
+          t("products.modalAdd.updatedSuccess", `Product '${formName}' updated successfully!`, {
+            name: formName,
+          })
+        );
+      } else {
+        result = await apiRequest("/products", "POST", payload);
+        alert(
+          t("products.modalAdd.createdSuccess", `Product '${formName}' added to catalog!`, {
+            name: formName,
+          })
+        );
+      }
+
+      const normalizedProduct = editingProduct
+        ? { ...editingProduct, ...payload, id: editingProduct.id }
+        : {
+            id: result.id,
+            sku: result.sku || payload.sku,
+            name: result.name || payload.name,
+            product_type: result.product_type || payload.product_type,
+            product_packaging: result.product_packaging ?? payload.product_packaging ?? "",
+            category: result.category || payload.category,
+            unit_of_measure: result.unit_of_measure || payload.unit_of_measure,
+            units_per_carton: result.units_per_carton || payload.units_per_carton,
+            unit_price: result.unit_price ?? payload.unit_price ?? 0,
+            is_active: result.is_active !== undefined ? result.is_active : true,
+          };
+
+      onSuccess && (await onSuccess(normalizedProduct));
+      onClose();
+    } catch (err) {
+      alert("Error saving product: " + err.message);
+    } finally {
+      setSaving(false);
+    }
+  }
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+      <div className="bento-card max-w-lg w-full p-6 space-y-4 my-8">
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <Package className="w-5 h-5 text-indigo-600" />
+              <span>
+                {editingProduct
+                  ? t("products.modalAdd.editTitle", "Edit Product Details")
+                  : t("products.modalAdd.addTitle", "Add New Product")}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-500">
+              {t(
+                "products.modalAdd.selectCategorySubtitle",
+                "Select a category first to configure the required product details."
+              )}
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={onClose}
+            className="text-slate-400 hover:text-slate-600 cursor-pointer"
+          >
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        <form onSubmit={handleSaveProduct} className="space-y-4 text-xs">
+          {/* Step 1: Category Selection Always Asked First */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80">
+            <label className="block text-slate-700 font-bold mb-1.5 flex items-center gap-1.5">
+              <Tag className="w-3.5 h-3.5 text-indigo-600" />
+              <span>1. {t("products.modalAdd.stepCategory", "Category")}</span>
+            </label>
+            <div className="grid grid-cols-2 gap-2">
+              {MAIN_PRODUCT_CATEGORIES.map((cat) => {
+                const selected = formProductType === cat;
+                const label =
+                  cat === "Promotional Articles"
+                    ? t("products.promoArticlesFull", "Promotional Articles")
+                    : t("products.medicinesFull", "Medicines");
+                return (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => setFormProductType(cat)}
+                    className={`py-2.5 px-3 rounded-xl border text-xs font-bold transition-all cursor-pointer ${
+                      selected
+                        ? "bg-indigo-600 text-white border-indigo-600 shadow-xs"
+                        : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {label}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {formProductType === "Promotional Articles" ? (
+            /* Promotional Articles Form */
+            <div className="space-y-3.5">
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("products.modalAdd.promoNameLabel", "Promotional Article Name")}
+                </label>
+                <input
+                  type="text"
+                  required
+                  placeholder="e.g. Amaldina Branded Pen / Lab Coat"
+                  value={formName}
+                  onChange={(e) => setFormName(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("products.modalAdd.promoRatioLabel", "Packaging Ratio - Units/Carton")}
+                </label>
+                <input
+                  type="number"
+                  min="1"
+                  required
+                  placeholder="e.g. 100"
+                  value={formUnitsPerCarton}
+                  onChange={(e) => setFormUnitsPerCarton(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-xs"
+                />
+              </div>
+            </div>
+          ) : (
+            /* Medicines Form */
+            <div className="space-y-3.5">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.skuLabel", "Product Code")}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. ALIS-AMX-500"
+                    value={formSku}
+                    onChange={(e) => setFormSku(e.target.value.toUpperCase())}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.nameLabel", "Product Name")}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. Amoxicillin 500mg Capsules"
+                    value={formName}
+                    onChange={(e) => setFormName(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
+                  />
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.productPackagingLabel", "Product Packaging")}
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    placeholder="e.g. 10x10 Blister / 100ml Bottle"
+                    value={formPackaging}
+                    onChange={(e) => setFormPackaging(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.categoryLabel", "Therapeutic Class / Category")}
+                  </label>
+                  <select
+                    required
+                    value={formTherapeuticClass}
+                    onChange={(e) => setFormTherapeuticClass(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
+                  >
+                    {therapeuticClasses.map((c) => (
+                      <option key={c} value={c}>
+                        {c}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.uomLabel", "Unit of Measure")}
+                  </label>
+                  <select
+                    required
+                    value={formUom}
+                    onChange={(e) => setFormUom(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
+                  >
+                    {unitOfMeasures.map((u) => (
+                      <option key={u} value={u}>
+                        {u}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.unitsCartonLabel", "Units/Carton")}
+                  </label>
+                  <input
+                    type="number"
+                    min="1"
+                    required
+                    placeholder="e.g. 50"
+                    value={formUnitsPerCarton}
+                    onChange={(e) => setFormUnitsPerCarton(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-xs"
+                  />
+                </div>
+
+                <div>
+                  <label className="block text-slate-700 font-bold mb-1">
+                    {t("products.modalAdd.priceLabel", "Standard Price (AOA)")}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    step="0.01"
+                    required
+                    placeholder="e.g. 1500"
+                    value={formUnitPrice}
+                    onChange={(e) => setFormUnitPrice(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono text-xs"
+                  />
+                </div>
+              </div>
+            </div>
+          )}
+
+          <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
+              {t("common.cancel", "Cancel")}
+            </button>
+            <button
+              type="submit"
+              disabled={saving}
+              className="px-5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>
+                {editingProduct
+                  ? t("products.modalAdd.updateBtn", "Update Product")
+                  : t("products.modalAdd.saveBtn", "Save Product")}
+              </span>
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}

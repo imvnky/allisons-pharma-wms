@@ -34,7 +34,7 @@ export default function Sidebar({ currentView, setCurrentView }) {
     {
       title: t("nav.dashboardsSection", "DASHBOARDS"),
       items: [
-        { id: "dashboard", label: t("nav.overview", "Overview"), icon: LayoutDashboard, visible: true },
+        { id: "dashboard", label: t("nav.overview", "Dashboard"), icon: LayoutDashboard, visible: true },
         { id: "counting", label: t("nav.floorCounting", "Floor Counting"), icon: Boxes, visible: isCarton || isLoose || isDisplay },
         { id: "reconciliation", label: t("nav.dailyReconciliation", "Daily Reconciliation"), icon: FileSpreadsheet, visible: isSupervisor || isHQ },
       ],

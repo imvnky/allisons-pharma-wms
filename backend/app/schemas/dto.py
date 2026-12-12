@@ -38,6 +38,7 @@ class RemarksUpdateRequest(BaseModel):
     remarks: str
 
 class ShipmentArrivalCreate(BaseModel):
+    warehouse_id: Optional[int] = None
     arrival_type: str = "SEA_SHIPMENT"
     shipment_number: Optional[str] = None # e.g. "01/26", "02/26"
     invoice_number: Optional[str] = None
@@ -51,6 +52,7 @@ class ShipmentArrivalCreate(BaseModel):
     items: List[Dict[str, Any]] # product_id, batch_number, expiry_date, total_cartons, total_units, cartons_received, units_received, shortage_units, remarks
 
 class TransferCreate(BaseModel):
+    warehouse_id: Optional[int] = None
     to_warehouse_id: int
     transfer_date: Optional[date] = None # Transfer Initiation Date
     driver_name: Optional[str] = None

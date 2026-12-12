@@ -1,4 +1,5 @@
-from datetime import date
+from datetime import date, datetime
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from sqlalchemy.orm import Session
 from sqlalchemy.sql import func
@@ -12,6 +13,38 @@ from app.schemas.dto import ShipmentArrivalCreate, TransferCreate
 router = APIRouter(prefix="/shipments", tags=["Shipments & Transfers"])
 
 # ----------------- ARRIVALS -----------------
+def _generate_next_shipment_number(db: Session, ref_date: Optional[date] = None) -> str:
+    """Compute the next sequential NN/YY shipment number for the given reference year."""
+    target_date = ref_date or date.today()
+    yy = target_date.strftime("%y")
+    suffix = f"/{yy}"
+    existing = (
+        db.query(ShipmentArrival.shipment_number)
+        .filter(ShipmentArrival.shipment_number.like(f"%{suffix}"))
+        .all()
+    )
+    max_seq = 0
+    for (num_str,) in existing:
+        if not num_str:
+            continue
+        prefix = num_str.split("/")[0].strip()
+        if prefix.isdigit():
+            max_seq = max(max_seq, int(prefix))
+    next_seq = max_seq + 1
+    while db.query(ShipmentArrival).filter(ShipmentArrival.shipment_number == f"{next_seq:02d}{suffix}").first():
+        next_seq += 1
+    return f"{next_seq:02d}{suffix}"
+
+
+@router.get("/arrivals/next-number")
+def get_next_shipment_number(
+    arrival_date: Optional[date] = None,
+    current_user: User = Depends(require_permission("SHIPMENTS_ARRIVALS", "VIEW")),
+    db: Session = Depends(get_db)
+):
+    return {"shipment_number": _generate_next_shipment_number(db, arrival_date)}
+
+
 @router.get("/arrivals")
 def list_arrivals(
     current_user: User = Depends(require_permission("SHIPMENTS_ARRIVALS", "VIEW")),
@@ -54,9 +87,13 @@ def list_arrivals(
                     "product_id": i.product_id,
                     "product_name": i.product.name,
                     "sku": i.product.sku,
+                    "product_type": i.product.product_type or "Medicines",
+                    "product_packaging": i.product.product_packaging or "",
+                    "category": i.product.category or "",
+                    "unit_of_measure": i.product.unit_of_measure or "",
                     "packaging": i.product.units_per_carton,
-                    "batch_number": i.batch_number,
-                    "expiry_date": str(i.expiry_date),
+                    "batch_number": i.batch_number or "",
+                    "expiry_date": str(i.expiry_date) if i.expiry_date else "",
                     "total_cartons": getattr(i, 'total_cartons', i.cartons_received) or i.cartons_received,
                     "total_units": getattr(i, 'total_units', i.units_received) or i.units_received,
                     "cartons_received": i.cartons_received,
@@ -75,12 +112,23 @@ def create_arrival(
     current_user: User = Depends(require_permission("SHIPMENTS_ARRIVALS", "SUBMIT")),
     db: Session = Depends(get_db)
 ):
-    wh_id = current_user.warehouse_id
+    wh_id = (
+        payload.warehouse_id or current_user.warehouse_id
+        if current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
+        else current_user.warehouse_id
+    )
     if not wh_id:
-        raise HTTPException(status_code=400, detail="User must belong to a warehouse to record arrivals")
+        raise HTTPException(status_code=400, detail="User must belong to or select a warehouse to record arrivals")
 
-    count = db.query(ShipmentArrival).count()
-    shipment_num = payload.shipment_number or f"{count + 1:02d}/26"
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="At least one product item is required.")
+
+    requested_num = (payload.shipment_number or "").strip()
+    if requested_num:
+        duplicate = db.query(ShipmentArrival).filter(ShipmentArrival.shipment_number == requested_num).first()
+        shipment_num = _generate_next_shipment_number(db, payload.received_date) if duplicate else requested_num
+    else:
+        shipment_num = _generate_next_shipment_number(db, payload.received_date)
 
     arrival = ShipmentArrival(
         warehouse_id=wh_id,
@@ -102,32 +150,64 @@ def create_arrival(
 
     for it in payload.items:
         prod = db.query(Product).filter(Product.id == it["product_id"]).first()
-        if prod:
-            if not prod.is_active:
+        if not prod:
+            raise HTTPException(status_code=404, detail=f"Product ID {it.get('product_id')} not found.")
+        if not prod.is_active:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"Product '{prod.name}' is discontinued and disabled for selection."
+            )
+
+        is_medicine = (prod.product_type or "Medicines") != "Promotional Articles"
+        batch_val = (it.get("batch_number") or "").strip()
+        expiry_raw = it.get("expiry_date")
+
+        if is_medicine:
+            if not batch_val:
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Product '{prod.name}' is discontinued and disabled for selection."
+                    detail=f"Batch number is mandatory for medicine '{prod.name}'."
                 )
-            units_per_carton = int(it.get("packaging") or prod.units_per_carton or 1)
-            total_cartons = int(it.get("total_cartons", 0) or 0)
-            cartons_received = int(it.get("cartons_received", 0) or 0)
-            total_units = int(it.get("total_units", 0) or (total_cartons * units_per_carton))
-            units_received = int(it.get("units_received", 0) or (cartons_received * units_per_carton))
-            shortage_units = int(it.get("shortage_units", max(0, total_units - units_received)) or 0)
+            if not expiry_raw:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Expiry date is mandatory for medicine '{prod.name}'."
+                )
 
-            item = ShipmentArrivalItem(
-                arrival_id=arrival.id,
-                product_id=prod.id,
-                batch_number=it.get("batch_number", "BAT-GEN-01"),
-                expiry_date=it.get("expiry_date", date(2028, 12, 31)),
-                total_cartons=total_cartons,
-                total_units=total_units,
-                cartons_received=cartons_received,
-                units_received=units_received,
-                shortage_units=shortage_units,
-                remarks=it.get("remarks", "")
-            )
-            db.add(item)
+        parsed_expiry = None
+        if expiry_raw:
+            if isinstance(expiry_raw, date) and not isinstance(expiry_raw, datetime):
+                parsed_expiry = expiry_raw
+            else:
+                try:
+                    parsed_expiry = date.fromisoformat(str(expiry_raw)[:10])
+                except ValueError:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Invalid expiry date '{expiry_raw}' for product '{prod.name}'."
+                    )
+
+        # Packaging is locked to master catalog ratio
+        units_per_carton = int(prod.units_per_carton or 1)
+        total_cartons = int(it.get("total_cartons", 0) or 0)
+        cartons_received = int(it.get("cartons_received", 0) or 0)
+        total_units = total_cartons * units_per_carton
+        units_received = cartons_received * units_per_carton
+        shortage_units = max(0, total_units - units_received)
+
+        item = ShipmentArrivalItem(
+            arrival_id=arrival.id,
+            product_id=prod.id,
+            batch_number=batch_val if batch_val else None,
+            expiry_date=parsed_expiry,
+            total_cartons=total_cartons,
+            total_units=total_units,
+            cartons_received=cartons_received,
+            units_received=units_received,
+            shortage_units=shortage_units,
+            remarks=(it.get("remarks") or "").strip()
+        )
+        db.add(item)
 
     db.commit()
     return {"status": "success", "arrival_id": arrival.id, "shipment_number": shipment_num, "message": "Shipment arrival logged into stock!"}
@@ -192,9 +272,13 @@ def create_transfer(
     current_user: User = Depends(require_permission("TRANSFERS", "SUBMIT")),
     db: Session = Depends(get_db)
 ):
-    wh_id = current_user.warehouse_id
+    wh_id = (
+        payload.warehouse_id or current_user.warehouse_id
+        if current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
+        else current_user.warehouse_id
+    )
     if not wh_id:
-        raise HTTPException(status_code=400, detail="User must belong to a warehouse to dispatch transfers")
+        raise HTTPException(status_code=400, detail="User must belong to or select a warehouse to dispatch transfers")
     if wh_id == payload.to_warehouse_id:
         raise HTTPException(status_code=400, detail="Source and destination warehouse cannot be the same")
 
@@ -224,7 +308,7 @@ def create_transfer(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail=f"Product '{prod.name}' is discontinued and disabled for selection."
                 )
-            packing = int(it.get("carton_packing") or prod.units_per_carton or 1)
+            packing = int(prod.units_per_carton or it.get("carton_packing") or 1)
             cartons = int(it.get("cartons_dispatched", 0) or 0)
             dispatched_units = int(it.get("dispatched_qty", 0) or (cartons * packing))
             db.add(TransferItem(

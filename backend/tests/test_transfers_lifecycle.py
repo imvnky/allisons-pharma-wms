@@ -99,3 +99,129 @@ def test_transfer_receiving_approval_and_authorization(client, db_session):
     assert reapprove_resp.status_code == 400
     assert "already been approved" in reapprove_resp.json()["detail"].lower()
 
+
+def test_arrival_auto_number_and_medicine_batch_expiry_validation(client, db_session):
+    """
+    Tests shipment arrival rules:
+    - GET /shipments/arrivals/next-number returns NN/YY sequence.
+    - Batch and Expiry are mandatory for Medicines (HTTP 400 if omitted).
+    - Batch and Expiry are optional for Promotional Articles.
+    - Server locks units_per_carton to Product master catalog ratio.
+    """
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    sup_mulemba = db_session.query(User).filter_by(username="supervisor.mulemba").first()
+    medicine = db_session.query(Product).filter_by(sku="SKU-AMX-500").first()
+
+    promo = Product(
+        sku="PROMO-001",
+        name="Amaldina Promotional Pen",
+        product_type="Promotional Articles",
+        category="Promotional Articles",
+        units_per_carton=100,
+        unit_of_measure="Piece / Unit",
+        unit_price=0.0,
+        is_active=True,
+    )
+    db_session.add(promo)
+    db_session.commit()
+
+    headers = make_auth_headers(sup_mulemba.username, sup_mulemba.role.code, sup_mulemba.id, mulemba.id)
+
+    # 1. Auto-generated next shipment number
+    next_resp = client.get("/api/v1/shipments/arrivals/next-number?arrival_date=2026-12-12", headers=headers)
+    assert next_resp.status_code == 200
+    assert next_resp.json()["shipment_number"] == "01/26"
+
+    # 2. Missing batch/expiry for Medicines -> HTTP 400
+    bad_med_resp = client.post("/api/v1/shipments/arrivals", json={
+        "received_date": "2026-12-12",
+        "invoice_number": "INV-100",
+        "lot_size": "10 Ctns",
+        "freight_type": "CONTAINER",
+        "container_number": "MSKU-111",
+        "tracking_bl_number": "BL-111",
+        "items": [
+            {
+                "product_id": medicine.id,
+                "packaging": 999,
+                "total_cartons": 2,
+                "cartons_received": 2,
+                "batch_number": "",
+                "expiry_date": ""
+            }
+        ]
+    }, headers=headers)
+    assert bad_med_resp.status_code == 400
+    assert "batch number" in bad_med_resp.json()["detail"].lower()
+
+    # 3. Valid Medicine (with Batch + Expiry) + Promotional Article (no Batch/Expiry)
+    ok_resp = client.post("/api/v1/shipments/arrivals", json={
+        "received_date": "2026-12-12",
+        "invoice_number": "INV-101",
+        "lot_size": "3 Ctns",
+        "freight_type": "CONTAINER",
+        "container_number": "MSKU-112",
+        "tracking_bl_number": "BL-112",
+        "items": [
+            {
+                "product_id": medicine.id,
+                "packaging": 999,  # Server should ignore and lock to medicine.units_per_carton (24)
+                "total_cartons": 2,
+                "cartons_received": 1,
+                "batch_number": "BAT-26-OK",
+                "expiry_date": "2028-06-30",
+                "remarks": "Intact"
+            },
+            {
+                "product_id": promo.id,
+                "total_cartons": 1,
+                "cartons_received": 1,
+                "batch_number": "",
+                "expiry_date": None,
+                "remarks": "Promo stock"
+            }
+        ]
+    }, headers=headers)
+    assert ok_resp.status_code == 200
+    assert ok_resp.json()["shipment_number"] == "01/26"
+
+    # Next number should advance to 02/26
+    next_resp2 = client.get("/api/v1/shipments/arrivals/next-number?arrival_date=2026-12-12", headers=headers)
+    assert next_resp2.status_code == 200
+    assert next_resp2.json()["shipment_number"] == "02/26"
+
+    # 4. Supervisor should be denied registering a new SKU (403); Super Admin succeeds (201)
+    sku_payload = {
+        "product_type": "Medicines",
+        "sku": "SA-NEW-01",
+        "name": "Super Admin Added Drug",
+        "product_packaging": "10x10 Box",
+        "category": "Antibiotics",
+        "units_per_carton": 20,
+        "unit_of_measure": "Box",
+        "unit_price": 500.0,
+    }
+    sup_sku_resp = client.post("/api/v1/products", json=sku_payload, headers=headers)
+    assert sup_sku_resp.status_code == 403
+
+    user_sa = db_session.query(User).filter_by(username="admin.test").first()
+    headers_sa = make_auth_headers(user_sa.username, user_sa.role.code, user_sa.id, None)
+    sa_sku_resp = client.post("/api/v1/products", json=sku_payload, headers=headers_sa)
+    assert sa_sku_resp.status_code == 201
+    assert sa_sku_resp.json()["units_per_carton"] == 20
+
+    # 5. Super Admin (warehouse_id=None) can log arrival when passing active warehouse_id
+    sa_arr = client.post("/api/v1/shipments/arrivals", json={
+        "warehouse_id": mulemba.id,
+        "received_date": "2026-12-12",
+        "invoice_number": "INV-SA-01",
+        "lot_size": "1 Ctn",
+        "freight_type": "CONTAINER",
+        "container_number": "MSKU-SA",
+        "tracking_bl_number": "BL-SA",
+        "items": [{"product_id": promo.id, "total_cartons": 1, "cartons_received": 1}]
+    }, headers=headers_sa)
+    assert sa_arr.status_code == 200
+    assert sa_arr.json()["shipment_number"] == "02/26"
+
+

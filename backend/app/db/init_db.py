@@ -23,6 +23,8 @@ def run_migrations():
                     ALTER TABLE shipment_arrival_items ADD COLUMN IF NOT EXISTS total_units INTEGER DEFAULT 0;
                     ALTER TABLE shipment_arrival_items ADD COLUMN IF NOT EXISTS shortage_units INTEGER DEFAULT 0;
                     ALTER TABLE shipment_arrival_items ADD COLUMN IF NOT EXISTS remarks VARCHAR(255);
+                    ALTER TABLE shipment_arrival_items ALTER COLUMN batch_number DROP NOT NULL;
+                    ALTER TABLE shipment_arrival_items ALTER COLUMN expiry_date DROP NOT NULL;
 
                     ALTER TABLE transfers ADD COLUMN IF NOT EXISTS transfer_date DATE;
 

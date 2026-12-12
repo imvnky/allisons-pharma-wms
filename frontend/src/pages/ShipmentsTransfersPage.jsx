@@ -3,6 +3,8 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import { exportToCsv } from "../utils/exportUtils";
+import ProductSearchSelect from "../components/ProductSearchSelect";
+import ProductFormModal from "../components/ProductFormModal";
 import {
   Ship,
   ArrowLeftRight,
@@ -16,37 +18,59 @@ import {
   Package,
   Clock,
   ArrowRight,
+  ArrowLeft,
   Printer,
   FileSpreadsheet,
   Trash2,
   Plane,
   Eye,
-  FileText
+  FileText,
+  Lock
 } from "lucide-react";
+
+const createEmptyArrivalLine = () => ({
+  product_id: "",
+  sku: "",
+  product_type: "Medicines",
+  product_packaging: "",
+  unit_of_measure: "",
+  packaging: "",
+  total_cartons: 0,
+  total_units: 0,
+  cartons_received: 0,
+  units_received: 0,
+  shortage_units: 0,
+  batch_number: "",
+  expiry_date: "",
+  remarks: ""
+});
+
+const createEmptyTransferLine = () => ({
+  product_id: "",
+  sku: "",
+  product_packaging: "",
+  carton_packing: "",
+  cartons_dispatched: 1,
+  dispatched_qty: 0
+});
 
 export default function ShipmentsTransfersPage() {
   const { user, activeWarehouse } = useAuth();
   const { t } = useLanguage();
   const [tab, setTab] = useState("arrivals"); // 'arrivals' | 'transfers'
+  const [viewMode, setViewMode] = useState("hub"); // 'hub' | 'add-arrival'
   const [arrivals, setArrivals] = useState([]);
   const [transfers, setTransfers] = useState([]);
   const [products, setProducts] = useState([]);
   const [loading, setLoading] = useState(true);
 
   // Modals
-  const [addArrivalModal, setAddArrivalModal] = useState(false);
   const [createTransferModal, setCreateTransferModal] = useState(false);
   const [viewTransferModal, setViewTransferModal] = useState(null);
   const [viewArrivalModal, setViewArrivalModal] = useState(null);
   const [showQuickAddModal, setShowQuickAddModal] = useState(false);
 
-  // Quick Add Product Form State
-  const [quickSku, setQuickSku] = useState("");
-  const [quickName, setQuickName] = useState("");
-  const [quickCategory, setQuickCategory] = useState("Antibiotics");
-  const [quickPackaging, setQuickPackaging] = useState(50);
-
-  // --- SCREENSHOT 2: New Arrival Form State ---
+  // --- New Arrival Form State (Full-Page View) ---
   const [shipmentNumber, setShipmentNumber] = useState("");
   const [arrivalDate, setArrivalDate] = useState(new Date().toISOString().split("T")[0]);
   const [lotSize, setLotSize] = useState("");
@@ -55,7 +79,7 @@ export default function ShipmentsTransfersPage() {
   const [containerOrAirlotNo, setContainerOrAirlotNo] = useState("");
   const [trackingBL, setTrackingBL] = useState("");
   const [supplierName, setSupplierName] = useState("");
-  const [arrivalLines, setArrivalLines] = useState([]);
+  const [arrivalLines, setArrivalLines] = useState([createEmptyArrivalLine()]);
 
   // --- SCREENSHOT 1: New Transfer Form State ---
   const [destWarehouseId, setDestWarehouseId] = useState(2);
@@ -85,38 +109,72 @@ export default function ShipmentsTransfersPage() {
       })
       .catch(console.warn);
 
-    apiRequest("/counts/products")
-      .then((p) => {
-        setProducts(p || []);
-        if (p && p.length > 0) {
-          // Initialize empty line item for arrival
-          setArrivalLines([
-            {
-              product_id: p[0].id,
-              packaging: p[0].units_per_carton || 50,
-              total_cartons: 0,
-              total_units: 0,
-              cartons_received: 0,
-              units_received: 0,
-              shortage_units: 0,
-              batch_number: "",
-              expiry_date: "2028-12-31",
-              remarks: ""
-            }
-          ]);
-          // Initialize empty line item for transfer
-          setTransferLines([
-            {
-              product_id: p[0].id,
-              carton_packing: p[0].units_per_carton || 50,
-              cartons_dispatched: 0,
-              dispatched_qty: 0
-            }
-          ]);
-        }
-      })
-      .catch(console.error);
+    loadActiveProducts();
   }, [activeWarehouse, tab]);
+
+  async function loadActiveProducts() {
+    try {
+      const p = await apiRequest("/products?include_inactive=false");
+      setProducts(p || []);
+      return p || [];
+    } catch (err) {
+      console.error("Failed to load active products:", err);
+      return [];
+    }
+  }
+
+  function computeLocalFallbackShipmentNumber(dateStr) {
+    const yy = (dateStr || new Date().toISOString().split("T")[0]).slice(2, 4);
+    const suffix = `/${yy}`;
+    let maxSeq = 0;
+    for (const a of arrivals) {
+      const sNum = a.shipment_number || "";
+      if (sNum.endsWith(suffix)) {
+        const prefix = parseInt(sNum.split("/")[0], 10);
+        if (!isNaN(prefix)) maxSeq = Math.max(maxSeq, prefix);
+      }
+    }
+    return `${String(maxSeq + 1).padStart(2, "0")}${suffix}`;
+  }
+
+  async function fetchNextShipmentNumber(dateStr) {
+    const fallback = computeLocalFallbackShipmentNumber(dateStr);
+    setShipmentNumber(fallback);
+    try {
+      const query = dateStr ? `?arrival_date=${encodeURIComponent(dateStr)}` : "";
+      const res = await apiRequest(`/shipments/arrivals/next-number${query}`);
+      if (res?.shipment_number) {
+        setShipmentNumber(res.shipment_number);
+      }
+    } catch (err) {
+      console.warn("Could not fetch next shipment number, using local fallback:", err);
+    }
+  }
+
+  function openAddArrivalPage() {
+    const todayStr = new Date().toISOString().split("T")[0];
+    setArrivalDate(todayStr);
+    setLotSize("");
+    setInvoiceNumber("");
+    setFreightType("CONTAINER");
+    setContainerOrAirlotNo("");
+    setTrackingBL("");
+    setSupplierName("");
+    setArrivalLines([createEmptyArrivalLine()]);
+    setViewMode("add-arrival");
+    fetchNextShipmentNumber(todayStr);
+    loadActiveProducts();
+  }
+
+  function openCreateTransferModal() {
+    setTransferDate(new Date().toISOString().split("T")[0]);
+    setDriverName("");
+    setVehiclePlate("");
+    setTransferNotes("");
+    setTransferLines([createEmptyTransferLine()]);
+    setCreateTransferModal(true);
+    loadActiveProducts();
+  }
 
   async function loadData() {
     setLoading(true);
@@ -136,31 +194,35 @@ export default function ShipmentsTransfersPage() {
 
   // --- Dynamic Transfer Line Items Handlers ---
   function addTransferLine() {
-    const first = products[0] || { id: 1, units_per_carton: 50 };
-    setTransferLines([
-      ...transferLines,
-      {
-        product_id: first.id,
-        carton_packing: first.units_per_carton || 50,
-        cartons_dispatched: 5,
-        dispatched_qty: 5 * (first.units_per_carton || 50)
-      }
-    ]);
+    setTransferLines([...transferLines, createEmptyTransferLine()]);
+  }
+
+  function handleSelectTransferProduct(index, prod) {
+    const updated = [...transferLines];
+    if (!prod) {
+      updated[index] = createEmptyTransferLine();
+    } else {
+      const packing = parseInt(prod.units_per_carton, 10) || 1;
+      const cartons = parseInt(updated[index].cartons_dispatched, 10) || 0;
+      updated[index] = {
+        ...updated[index],
+        product_id: prod.id,
+        sku: prod.sku,
+        product_packaging: prod.product_packaging || "",
+        carton_packing: packing,
+        dispatched_qty: cartons * packing
+      };
+    }
+    setTransferLines(updated);
   }
 
   function updateTransferLine(index, field, value) {
     const updated = [...transferLines];
     const row = { ...updated[index], [field]: value };
 
-    if (field === "product_id") {
-      const prod = products.find((p) => p.id === parseInt(value, 10));
-      if (prod) {
-        row.carton_packing = prod.units_per_carton || 50;
-        row.dispatched_qty = (parseInt(row.cartons_dispatched, 10) || 0) * row.carton_packing;
-      }
-    } else if (field === "cartons_dispatched" || field === "carton_packing") {
-      const cartons = parseInt(field === "cartons_dispatched" ? value : row.cartons_dispatched, 10) || 0;
-      const packing = parseInt(field === "carton_packing" ? value : row.carton_packing, 10) || 1;
+    if (field === "cartons_dispatched") {
+      const cartons = parseInt(value, 10) || 0;
+      const packing = parseInt(row.carton_packing, 10) || 0;
       row.dispatched_qty = cartons * packing;
     }
 
@@ -175,36 +237,51 @@ export default function ShipmentsTransfersPage() {
 
   // --- Dynamic Arrival Line Items Handlers ---
   function addArrivalLine() {
-    const first = products[0] || { id: 1, units_per_carton: 50 };
-    setArrivalLines([
-      ...arrivalLines,
-      {
-        product_id: first.id,
-        packaging: first.units_per_carton || 50,
-        total_cartons: 10,
-        total_units: 10 * (first.units_per_carton || 50),
-        cartons_received: 10,
-        units_received: 10 * (first.units_per_carton || 50),
-        shortage_units: 0,
-        batch_number: `BAT-2026-X${arrivalLines.length + 1}`,
-        expiry_date: "2028-12-31",
-        remarks: "Verified intact"
-      }
-    ]);
+    setArrivalLines([...arrivalLines, createEmptyArrivalLine()]);
+  }
+
+  function buildLineFromProduct(prod, existingRow = {}) {
+    const pkg = parseInt(prod.units_per_carton, 10) || 1;
+    const isPromo = (prod.product_type || "Medicines") === "Promotional Articles";
+    const totCtns = parseInt(existingRow.total_cartons, 10) || 0;
+    const recCtns = parseInt(existingRow.cartons_received, 10) || 0;
+    const totalUnits = totCtns * pkg;
+    const unitsRec = recCtns * pkg;
+    return {
+      ...existingRow,
+      product_id: prod.id,
+      sku: prod.sku || "",
+      product_type: prod.product_type || "Medicines",
+      product_packaging: prod.product_packaging || "",
+      unit_of_measure: prod.unit_of_measure || "",
+      packaging: pkg,
+      total_cartons: totCtns,
+      total_units: totalUnits,
+      cartons_received: recCtns,
+      units_received: unitsRec,
+      shortage_units: Math.max(0, totalUnits - unitsRec),
+      batch_number: isPromo ? "" : (existingRow.batch_number || ""),
+      expiry_date: isPromo ? "" : (existingRow.expiry_date || ""),
+      remarks: existingRow.remarks || ""
+    };
+  }
+
+  function handleSelectArrivalProduct(index, prod) {
+    const updated = [...arrivalLines];
+    if (!prod) {
+      updated[index] = createEmptyArrivalLine();
+    } else {
+      updated[index] = buildLineFromProduct(prod, updated[index]);
+    }
+    setArrivalLines(updated);
   }
 
   function updateArrivalLine(index, field, value) {
     const updated = [...arrivalLines];
     const row = { ...updated[index], [field]: value };
 
-    if (field === "product_id") {
-      const prod = products.find((p) => p.id === parseInt(value, 10));
-      if (prod) {
-        row.packaging = prod.units_per_carton || 50;
-      }
-    }
-
-    const pkg = parseInt(row.packaging, 10) || 1;
+    // Packaging stays strictly locked to selected product master ratio
+    const pkg = parseInt(row.packaging, 10) || 0;
     const totCtns = parseInt(row.total_cartons, 10) || 0;
     const recCtns = parseInt(row.cartons_received, 10) || 0;
 
@@ -235,8 +312,55 @@ export default function ShipmentsTransfersPage() {
   // --- Submissions ---
   async function handleAddArrival(e) {
     e.preventDefault();
+
+    const validLines = arrivalLines.filter((l) => l.product_id);
+    if (validLines.length === 0) {
+      alert(t("shipments.validationSelectProduct", "Please search and select at least one product."));
+      return;
+    }
+
+    for (let i = 0; i < validLines.length; i++) {
+      const line = validLines[i];
+      const totCtns = parseInt(line.total_cartons, 10) || 0;
+      const recCtns = parseInt(line.cartons_received, 10) || 0;
+      if (totCtns <= 0 && recCtns <= 0) {
+        alert(
+          t(
+            "shipments.validationQtyRequired",
+            `Row ${i + 1}: Please enter Expected or Received carton quantity greater than 0.`,
+            { row: i + 1 }
+          )
+        );
+        return;
+      }
+      const isMedicine = (line.product_type || "Medicines") !== "Promotional Articles";
+      if (isMedicine) {
+        if (!line.batch_number || !line.batch_number.trim()) {
+          alert(
+            t(
+              "shipments.validationBatchRequired",
+              `Row ${i + 1}: Batch number is mandatory for medicines.`,
+              { row: i + 1 }
+            )
+          );
+          return;
+        }
+        if (!line.expiry_date) {
+          alert(
+            t(
+              "shipments.validationExpiryRequired",
+              `Row ${i + 1}: Expiry date is mandatory for medicines.`,
+              { row: i + 1 }
+            )
+          );
+          return;
+        }
+      }
+    }
+
     try {
       const payload = {
+        warehouse_id: activeWarehouse?.id || warehouseOptions[0]?.id,
         shipment_number: shipmentNumber,
         arrival_date: arrivalDate,
         lot_size: lotSize,
@@ -247,23 +371,26 @@ export default function ShipmentsTransfersPage() {
         supplier_name: supplierName,
         received_date: arrivalDate,
         arrival_type: freightType === "CONTAINER" ? "SEA_SHIPMENT" : "AIR_FREIGHT",
-        items: arrivalLines.map((line) => ({
-          product_id: parseInt(line.product_id, 10),
-          packaging: parseInt(line.packaging, 10) || 1,
-          total_cartons: parseInt(line.total_cartons, 10) || 0,
-          total_units: parseInt(line.total_units, 10) || 0,
-          cartons_received: parseInt(line.cartons_received, 10) || 0,
-          units_received: parseInt(line.units_received, 10) || 0,
-          shortage_units: parseInt(line.shortage_units, 10) || 0,
-          batch_number: line.batch_number || "BAT-GEN-01",
-          expiry_date: line.expiry_date || "2028-12-31",
-          remarks: line.remarks || ""
-        }))
+        items: validLines.map((line) => {
+          const isMedicine = (line.product_type || "Medicines") !== "Promotional Articles";
+          return {
+            product_id: parseInt(line.product_id, 10),
+            packaging: parseInt(line.packaging, 10) || 1,
+            total_cartons: parseInt(line.total_cartons, 10) || 0,
+            total_units: parseInt(line.total_units, 10) || 0,
+            cartons_received: parseInt(line.cartons_received, 10) || 0,
+            units_received: parseInt(line.units_received, 10) || 0,
+            shortage_units: parseInt(line.shortage_units, 10) || 0,
+            batch_number: isMedicine ? line.batch_number.trim() : (line.batch_number || "").trim(),
+            expiry_date: isMedicine ? line.expiry_date : null,
+            remarks: line.remarks || ""
+          };
+        })
       };
 
       const res = await apiRequest("/shipments/arrivals", "POST", payload);
       alert(`Shipment Arrival [${res.shipment_number || shipmentNumber}] logged into warehouse stock!`);
-      setAddArrivalModal(false);
+      setViewMode("hub");
       loadData();
     } catch (err) {
       alert("Error adding arrival: " + err.message);
@@ -272,14 +399,21 @@ export default function ShipmentsTransfersPage() {
 
   async function handleCreateTransfer(e) {
     e.preventDefault();
+    const validLines = transferLines.filter((l) => l.product_id);
+    if (validLines.length === 0) {
+      alert(t("shipments.validationSelectProduct", "Please search and select at least one product."));
+      return;
+    }
+
     try {
       const payload = {
+        warehouse_id: activeWarehouse?.id || warehouseOptions[0]?.id,
         to_warehouse_id: parseInt(destWarehouseId, 10),
         transfer_date: transferDate,
         driver_name: driverName,
         vehicle_plate: vehiclePlate,
         notes: transferNotes,
-        items: transferLines.map((line) => ({
+        items: validLines.map((line) => ({
           product_id: parseInt(line.product_id, 10),
           carton_packing: parseInt(line.carton_packing, 10) || 1,
           cartons_dispatched: parseInt(line.cartons_dispatched, 10) || 0,
@@ -305,7 +439,7 @@ export default function ShipmentsTransfersPage() {
         notes: transferNotes,
         total_cartons: totalTransferCartons,
         total_units: totalTransferUnits,
-        items: transferLines.map((line) => {
+        items: validLines.map((line) => {
           const prod = products.find((p) => p.id === parseInt(line.product_id, 10));
           return {
             product_name: prod?.name || "Pharmaceutical Item",
@@ -383,45 +517,27 @@ export default function ShipmentsTransfersPage() {
     exportToCsv(filename, headers, rows);
   }
 
-  async function handleQuickAddProduct(e) {
-    e.preventDefault();
-    try {
-      const res = await apiRequest("/products", "POST", {
-        product_type: "Medicines",
-        sku: quickSku.trim().toUpperCase(),
-        name: quickName.trim(),
-        category: quickCategory.trim(),
-        units_per_carton: parseInt(quickPackaging, 10) || 50,
-        unit_of_measure: "Box (Carton Internal)",
-        unit_price: 1000
-      });
-      alert(`Medicine '${quickName}' added to master catalog!`);
-      // Reload products list
-      const updatedProducts = await apiRequest("/counts/products");
-      setProducts(updatedProducts || []);
-      // Auto-append to arrival lines if in arrival mode
-      const newPkg = parseInt(quickPackaging, 10) || 50;
-      setArrivalLines((prev) => [
-        ...prev,
-        {
-          product_id: res.id,
-          packaging: newPkg,
-          total_cartons: 10,
-          total_units: 10 * newPkg,
-          cartons_received: 10,
-          units_received: 10 * newPkg,
-          shortage_units: 0,
-          batch_number: "BAT-NEW-01",
-          expiry_date: "2028-12-31",
-          remarks: "New SKU registered on intake"
-        }
-      ]);
-      setShowQuickAddModal(false);
-      setQuickSku("");
-      setQuickName("");
-    } catch (err) {
-      alert("Error adding product: " + err.message);
-    }
+  async function handleProductCreated(newProd) {
+    // Immediately inject into local catalog state so search works instantaneously
+    setProducts((prev) => {
+      const exists = prev.some((p) => p.id === newProd.id);
+      const next = exists ? prev.map((p) => (p.id === newProd.id ? newProd : p)) : [newProd, ...prev];
+      return next.sort((a, b) => (a.name || "").localeCompare(b.name || ""));
+    });
+
+    // Also auto-assign to first empty arrival row (or append a new row if all have products)
+    setArrivalLines((prev) => {
+      const emptyIdx = prev.findIndex((row) => !row.product_id);
+      if (emptyIdx !== -1) {
+        const next = [...prev];
+        next[emptyIdx] = buildLineFromProduct(newProd, next[emptyIdx]);
+        return next;
+      }
+      return [...prev, buildLineFromProduct(newProd, createEmptyArrivalLine())];
+    });
+
+    // Background sync from server catalog
+    loadActiveProducts();
   }
 
   function exportTransferManifestToExcel(trf) {
@@ -473,6 +589,8 @@ export default function ShipmentsTransfersPage() {
 
   return (
     <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+      {viewMode === "hub" && (
+      <>
       {/* Top Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -492,14 +610,14 @@ export default function ShipmentsTransfersPage() {
 
         <div className="flex items-center gap-2.5">
           <button
-            onClick={() => setAddArrivalModal(true)}
+            onClick={openAddArrivalPage}
             className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
             <span>{t("shipments.addArrival", "+ Add Shipment Arrival")}</span>
           </button>
           <button
-            onClick={() => setCreateTransferModal(true)}
+            onClick={openCreateTransferModal}
             className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
           >
             <ArrowLeftRight className="w-3.5 h-3.5" />
@@ -808,40 +926,61 @@ export default function ShipmentsTransfersPage() {
           </div>
         </div>
       )}
+      </>
+      )}
 
-      {/* ================= MODAL 1: ADD SHIPMENT ARRIVAL (SCREENSHOT 2) ================= */}
-      {addArrivalModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bento-card max-w-4xl w-full p-6 space-y-5 my-8">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+      {/* ================= FULL PAGE VIEW: ADD SHIPMENT ARRIVAL ================= */}
+      {viewMode === "add-arrival" && (
+        <div className="space-y-6 animate-fadeIn">
+          {/* Top Full-Page Header */}
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+            <div className="space-y-1">
+              <button
+                type="button"
+                onClick={() => setViewMode("hub")}
+                className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>{t("shipments.backToHub", "Back to Shipments & Transfers")}</span>
+              </button>
+              <div className="flex items-center gap-2.5">
+                <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
                   <Ship className="w-5 h-5 text-emerald-600" />
                   <span>{t("shipments.modalArrival.title", "Add Shipment Arrival")}</span>
-                </h3>
-                <p className="text-xs text-slate-500">
-                  {t("shipments.modalArrival.subtitle", "Log incoming pharmaceutical cargo manifest with expected vs received quantities.")}
-                </p>
+                </h1>
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold border border-indigo-200">
+                  {activeWarehouse?.name || "Mulemba Distribution HQ"}
+                </span>
+                {shipmentNumber && (
+                  <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[11px] font-mono font-bold border border-emerald-200">
+                    #{shipmentNumber}
+                  </span>
+                )}
               </div>
-              <button onClick={() => setAddArrivalModal(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                <X className="w-5 h-5" />
-              </button>
+              <p className="text-xs text-slate-500">
+                {t("shipments.modalArrival.subtitle", "Log incoming pharmaceutical cargo manifest with expected vs received quantities.")}
+              </p>
             </div>
+          </div>
 
-            <form onSubmit={handleAddArrival} className="space-y-4 text-xs">
-              {/* Row 1: Shipment # / Year & Arrival Date & Lot Size & Invoice # */}
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+          <form onSubmit={handleAddArrival} className="space-y-5 text-xs">
+            {/* Row 1: Shipment # / Year (Strictly Read-Only Auto-Generated) & Arrival Date & Lot Size & Invoice # */}
+            <div className="bento-card p-5 space-y-4">
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
                 <div>
-                  <label className="block text-slate-700 font-bold mb-1">
-                    {t("shipments.modalArrival.shipmentNumYear", "Number / Year Of Shipment")}
+                  <label className="block text-slate-700 font-bold mb-1 flex items-center justify-between">
+                    <span>{t("shipments.modalArrival.shipmentNumYear", "Number / Year Of Shipment")}</span>
+                    <span className="text-[10px] font-semibold text-indigo-600 flex items-center gap-0.5">
+                      <Lock className="w-2.5 h-2.5" />
+                      {t("shipments.modalArrival.autoBadge", "Auto")}
+                    </span>
                   </label>
                   <input
                     type="text"
-                    required
-                    placeholder="01/26 | 02/26 | 03/26"
+                    readOnly
                     value={shipmentNumber}
-                    onChange={(e) => setShipmentNumber(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-xs"
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-100 text-slate-700 font-mono font-bold text-xs cursor-not-allowed select-all"
+                    title={t("shipments.modalArrival.autoGeneratedTooltip", "Auto-generated sequence (Read-only)")}
                   />
                 </div>
 
@@ -851,7 +990,11 @@ export default function ShipmentsTransfersPage() {
                     type="date"
                     required
                     value={arrivalDate}
-                    onChange={(e) => setArrivalDate(e.target.value)}
+                    onChange={(e) => {
+                      const val = e.target.value;
+                      setArrivalDate(val);
+                      fetchNextShipmentNumber(val);
+                    }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono text-xs"
                   />
                 </div>
@@ -881,17 +1024,17 @@ export default function ShipmentsTransfersPage() {
                 </div>
               </div>
 
-              {/* Row 2: Freight Mode (Container vs Airlot) & Number & BL # & Supplier */}
-              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 bg-slate-50 p-3.5 rounded-xl border border-slate-200/80">
+              {/* Row 2: Freight Mode (Container vs Airlot) & Number & BL # */}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 pt-2 border-t border-slate-100">
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">{t("shipments.modalArrival.freightType", "Freight Type")}</label>
                   <div className="flex items-center gap-2">
                     <button
                       type="button"
                       onClick={() => setFreightType("CONTAINER")}
-                      className={`flex-1 py-1.5 px-2 rounded-lg font-bold text-xs flex items-center justify-center gap-1 border transition-colors cursor-pointer ${freightType === "CONTAINER"
-                        ? "bg-white text-emerald-700 border-emerald-300 shadow-2xs"
-                        : "bg-slate-100 text-slate-600 border-transparent hover:bg-slate-200"
+                      className={`flex-1 py-2 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 border transition-colors cursor-pointer ${freightType === "CONTAINER"
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-300 shadow-2xs"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                         }`}
                     >
                       <Ship className="w-3.5 h-3.5" />
@@ -900,9 +1043,9 @@ export default function ShipmentsTransfersPage() {
                     <button
                       type="button"
                       onClick={() => setFreightType("AIRLOT")}
-                      className={`flex-1 py-1.5 px-2 rounded-lg font-bold text-xs flex items-center justify-center gap-1 border transition-colors cursor-pointer ${freightType === "AIRLOT"
-                        ? "bg-white text-sky-700 border-sky-300 shadow-2xs"
-                        : "bg-slate-100 text-slate-600 border-transparent hover:bg-slate-200"
+                      className={`flex-1 py-2 px-2 rounded-xl font-bold text-xs flex items-center justify-center gap-1 border transition-colors cursor-pointer ${freightType === "AIRLOT"
+                        ? "bg-sky-50 text-sky-700 border-sky-300 shadow-2xs"
+                        : "bg-slate-50 text-slate-600 border-slate-200 hover:bg-slate-100"
                         }`}
                     >
                       <Plane className="w-3.5 h-3.5" />
@@ -913,7 +1056,9 @@ export default function ShipmentsTransfersPage() {
 
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">
-                    {freightType === "CONTAINER" ? "Container Number" : "Airlot Number"}
+                    {freightType === "CONTAINER"
+                      ? t("shipments.modalArrival.containerNumber", "Container Number")
+                      : t("shipments.modalArrival.airlotNumber", "Airlot Number")}
                   </label>
                   <input
                     type="text"
@@ -937,134 +1082,191 @@ export default function ShipmentsTransfersPage() {
                   />
                 </div>
               </div>
+            </div>
 
-              {/* Row 3: Multi-product Line Items Table */}
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="font-bold text-slate-900 text-xs">
-                    Cargo Manifest Products ({arrivalLines.length} line items)
-                  </span>
-                  <div className="flex items-center gap-2">
+            {/* Row 3: Multi-product Line Items Full-Width Card */}
+            <div className="bento-card p-5 space-y-4">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-bold text-slate-900 text-sm">
+                    {t("shipments.modalArrival.cargoProducts", `Cargo Manifest Products (${arrivalLines.length} line items)`, { count: arrivalLines.length })}
+                  </h3>
+                  <p className="text-[11px] text-slate-500">
+                    {t("shipments.modalArrival.cargoHelp", "Type to search products. Packaging details auto-populate as read-only; Batch & Expiry are mandatory for Medicines.")}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2">
+                  {user?.role?.code === "SUPER_ADMIN" && (
                     <button
                       type="button"
                       onClick={() => setShowQuickAddModal(true)}
-                      className="px-2.5 py-1 rounded-lg bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-bold flex items-center gap-1 cursor-pointer"
-                      title="Register an uncataloged medicine on the spot"
+                      className="px-3 py-1.5 rounded-xl bg-emerald-50 text-emerald-700 hover:bg-emerald-100 border border-emerald-200 font-bold flex items-center gap-1.5 cursor-pointer"
+                      title={t("shipments.modalArrival.registerSkuSubtitle", "Register an uncataloged product on the spot")}
                     >
-                      <Plus className="w-3 h-3" />
+                      <Plus className="w-3.5 h-3.5" />
                       <span>{t("shipments.modalArrival.registerSku", "+ Register New SKU")}</span>
                     </button>
-                    <button
-                      type="button"
-                      onClick={addArrivalLine}
-                      className="px-2.5 py-1 rounded-lg bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 font-bold flex items-center gap-1 cursor-pointer"
-                    >
-                      <Plus className="w-3 h-3" />
-                      <span>{t("shipments.modalArrival.addRow", "Add Product Row")}</span>
-                    </button>
-                  </div>
+                  )}
+                  <button
+                    type="button"
+                    onClick={addArrivalLine}
+                    className="px-3 py-1.5 rounded-xl bg-indigo-50 text-indigo-700 hover:bg-indigo-100 border border-indigo-200 font-bold flex items-center gap-1.5 cursor-pointer"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>{t("shipments.modalArrival.addRow", "Add Product Row")}</span>
+                  </button>
                 </div>
+              </div>
 
-                <div className="border border-slate-200 rounded-xl overflow-x-auto max-h-72">
-                  <table className="w-full text-left text-[11px] border-collapse min-w-[900px]">
-                    <thead className="bg-slate-100 text-slate-700 font-bold sticky top-0 z-10">
-                      <tr>
-                        <th className="py-2 px-2.5">{t("products.cols.name", "Product")}</th>
-                        <th className="py-2 px-2 text-center">{t("products.cols.packaging", "Packaging")}</th>
-                        <th className="py-2 px-2 text-right">{t("common.cartons", "Total Ctns")}</th>
-                        <th className="py-2 px-2 text-right">{t("common.units", "Total Units")}</th>
-                        <th className="py-2 px-2 text-right">{t("shipments.modalArrival.recvCtns", "Recv Ctns")}</th>
-                        <th className="py-2 px-2 text-right">{t("shipments.modalArrival.recvUnits", "Recv Units")}</th>
-                        <th className="py-2 px-2 text-right text-rose-600">{t("shipments.colsArrivals.shortage", "Shortage")}</th>
-                        <th className="py-2 px-2">{t("alerts.colsExpiry.batchNo", "Lot / Batch")}</th>
-                        <th className="py-2 px-2">{t("alerts.colsExpiry.expiryDate", "Expiry")}</th>
-                        <th className="py-2 px-2">{t("alerts.colsDifferences.supervisorRemarks", "Remarks")}</th>
-                        <th className="py-2 px-2 text-center"></th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-slate-100 bg-white">
-                      {arrivalLines.map((line, idx) => (
-                        <tr key={idx} className="hover:bg-slate-50/50">
-                          <td className="py-1.5 px-2.5 min-w-[180px]">
-                            <select
+              <div className="border border-slate-200 rounded-xl overflow-x-auto">
+                <table className="w-full text-left text-[11px] border-collapse min-w-[1150px]">
+                  <thead className="bg-slate-100 text-slate-700 font-bold uppercase tracking-wider text-[10px]">
+                    <tr>
+                      <th className="py-2.5 px-3 min-w-[260px]">{t("products.cols.name", "Product")}</th>
+                      <th className="py-2.5 px-2.5 min-w-[170px]">{t("shipments.modalArrival.productSpecs", "SKU & Packaging (Locked)")}</th>
+                      <th className="py-2.5 px-2 text-center w-20">{t("shipments.modalArrival.unitsPerCtn", "Units/Ctn")}</th>
+                      <th className="py-2.5 px-2 text-right w-20">{t("common.cartons", "Total Ctns")}</th>
+                      <th className="py-2.5 px-2 text-right w-20">{t("common.units", "Total Units")}</th>
+                      <th className="py-2.5 px-2 text-right w-20">{t("shipments.modalArrival.recvCtns", "Recv Ctns")}</th>
+                      <th className="py-2.5 px-2 text-right w-20">{t("shipments.modalArrival.recvUnits", "Recv Units")}</th>
+                      <th className="py-2.5 px-2 text-right text-rose-600 w-20">{t("shipments.colsArrivals.shortage", "Shortage")}</th>
+                      <th className="py-2.5 px-2 min-w-[115px]">
+                        {t("alerts.colsExpiry.batchNo", "Lot / Batch")} <span className="text-rose-500">*</span>
+                      </th>
+                      <th className="py-2.5 px-2 min-w-[130px]">
+                        {t("alerts.colsExpiry.expiryDate", "Expiry")} <span className="text-rose-500">*</span>
+                      </th>
+                      <th className="py-2.5 px-2 min-w-[140px]">{t("common.remarks", "Remarks")}</th>
+                      <th className="py-2.5 px-2 text-center w-10"></th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {arrivalLines.map((line, idx) => {
+                      const hasProduct = Boolean(line.product_id);
+                      const isMedicine = !hasProduct || (line.product_type || "Medicines") !== "Promotional Articles";
+
+                      return (
+                        <tr key={idx} className="hover:bg-slate-50/50 align-top">
+                          <td className="py-2 px-3 min-w-[260px]">
+                            <ProductSearchSelect
+                              products={products}
                               value={line.product_id}
-                              onChange={(e) => updateArrivalLine(idx, "product_id", e.target.value)}
-                              className="w-full px-2 py-1 border border-slate-200 rounded-lg text-xs font-semibold bg-white"
-                            >
-                              {products.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} ({p.sku})
-                                </option>
-                              ))}
-                            </select>
-                          </td>
-                          <td className="py-1.5 px-2 text-center min-w-[70px]">
-                            <input
-                              type="number"
-                              min="1"
-                              value={line.packaging}
-                              onChange={(e) => updateArrivalLine(idx, "packaging", e.target.value)}
-                              className="w-14 px-1 py-1 border border-slate-200 rounded-md text-center font-mono"
-                              title="Units per Carton"
+                              onChange={(prod) => handleSelectArrivalProduct(idx, prod)}
                             />
                           </td>
-                          <td className="py-1.5 px-2 min-w-[70px]">
+                          <td className="py-2 px-2.5 min-w-[170px]">
+                            {hasProduct ? (
+                              <div className="px-2 py-1 rounded-lg bg-slate-100 border border-slate-200/80 text-[10px] space-y-0.5 cursor-not-allowed select-none">
+                                <div className="flex items-center justify-between gap-1">
+                                  <span className="font-mono font-bold text-indigo-700">{line.sku}</span>
+                                  <span
+                                    className={`px-1.5 py-0.2 rounded text-[9px] font-bold border ${
+                                      isMedicine
+                                        ? "bg-indigo-50 text-indigo-700 border-indigo-200"
+                                        : "bg-amber-50 text-amber-700 border-amber-200"
+                                    }`}
+                                  >
+                                    {isMedicine
+                                      ? t("products.medicines", "Medicine")
+                                      : t("products.promoArticles", "Promo")}
+                                  </span>
+                                </div>
+                                <div className="text-slate-600 truncate">
+                                  {line.product_packaging || line.unit_of_measure || "—"}
+                                </div>
+                              </div>
+                            ) : (
+                              <div className="px-2 py-1.5 rounded-lg bg-slate-50 border border-dashed border-slate-200 text-[10px] text-slate-400">
+                                {t("shipments.modalArrival.selectProductAuto", "Auto-populated on select")}
+                              </div>
+                            )}
+                          </td>
+                          <td className="py-2 px-2 text-center">
+                            <input
+                              type="text"
+                              readOnly
+                              disabled
+                              value={hasProduct ? line.packaging : "—"}
+                              className="w-16 px-1.5 py-1.5 border border-slate-200 rounded-lg text-center font-mono font-bold bg-slate-100 text-slate-600 cursor-not-allowed"
+                              title={t("shipments.modalArrival.packagingLockedTooltip", "Auto-populated from Product Master (Non-editable)")}
+                            />
+                          </td>
+                          <td className="py-2 px-2">
                             <input
                               type="number"
                               min="0"
+                              disabled={!hasProduct}
                               value={line.total_cartons}
                               onChange={(e) => updateArrivalLine(idx, "total_cartons", e.target.value)}
-                              className="w-16 px-1 py-1 border border-slate-200 rounded-md text-right font-mono font-bold"
+                              className="w-18 px-2 py-1.5 border border-slate-200 rounded-lg text-right font-mono font-bold bg-white disabled:bg-slate-50"
                             />
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono font-bold text-slate-800 min-w-[70px]">
+                          <td className="py-2 px-2 text-right font-mono font-bold text-slate-800 pt-3">
                             {line.total_units?.toLocaleString() || 0}
                           </td>
-                          <td className="py-1.5 px-2 min-w-[70px]">
+                          <td className="py-2 px-2">
                             <input
                               type="number"
                               min="0"
+                              disabled={!hasProduct}
                               value={line.cartons_received}
                               onChange={(e) => updateArrivalLine(idx, "cartons_received", e.target.value)}
-                              className="w-16 px-1 py-1 border border-slate-200 rounded-md text-right font-mono font-bold text-emerald-700"
+                              className="w-18 px-2 py-1.5 border border-slate-200 rounded-lg text-right font-mono font-bold text-emerald-700 bg-white disabled:bg-slate-50"
                             />
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono font-bold text-emerald-700 min-w-[70px]">
+                          <td className="py-2 px-2 text-right font-mono font-bold text-emerald-700 pt-3">
                             {line.units_received?.toLocaleString() || 0}
                           </td>
-                          <td className="py-1.5 px-2 text-right font-mono font-bold min-w-[70px]">
+                          <td className="py-2 px-2 text-right font-mono font-bold pt-3">
                             {(line.shortage_units || 0) > 0 ? (
                               <span className="text-rose-600">-{line.shortage_units}</span>
                             ) : (
                               <span className="text-slate-400">0</span>
                             )}
                           </td>
-                          <td className="py-1.5 px-2 min-w-[100px]">
+                          <td className="py-2 px-2 min-w-[115px]">
+                            {isMedicine ? (
+                              <input
+                                type="text"
+                                required={hasProduct && isMedicine}
+                                disabled={!hasProduct}
+                                placeholder="e.g. BAT-26-01"
+                                value={line.batch_number}
+                                onChange={(e) => updateArrivalLine(idx, "batch_number", e.target.value)}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg font-mono text-[11px] bg-white disabled:bg-slate-50"
+                              />
+                            ) : (
+                              <span className="inline-block px-2 py-1.5 text-[10px] font-semibold text-slate-400 bg-slate-50 border border-slate-200 rounded-lg w-full text-center">
+                                N/A
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2 min-w-[130px]">
+                            {isMedicine ? (
+                              <input
+                                type="date"
+                                required={hasProduct && isMedicine}
+                                disabled={!hasProduct}
+                                value={line.expiry_date}
+                                onChange={(e) => updateArrivalLine(idx, "expiry_date", e.target.value)}
+                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg font-mono text-[11px] bg-white disabled:bg-slate-50"
+                              />
+                            ) : (
+                              <span className="inline-block px-2 py-1.5 text-[10px] font-semibold text-slate-400 bg-slate-50 border border-slate-200 rounded-lg w-full text-center">
+                                N/A
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2 px-2 min-w-[140px]">
                             <input
                               type="text"
-                              value={line.batch_number}
-                              onChange={(e) => updateArrivalLine(idx, "batch_number", e.target.value)}
-                              className="w-24 px-1 py-1 border border-slate-200 rounded-md font-mono text-[10px]"
-                            />
-                          </td>
-                          <td className="py-1.5 px-2 min-w-[110px]">
-                            <input
-                              type="date"
-                              value={line.expiry_date}
-                              onChange={(e) => updateArrivalLine(idx, "expiry_date", e.target.value)}
-                              className="w-28 px-1 py-1 border border-slate-200 rounded-md font-mono text-[10px]"
-                            />
-                          </td>
-                          <td className="py-1.5 px-2 min-w-[120px]">
-                            <input
-                              type="text"
-                              placeholder="Notes"
+                              placeholder={t("common.remarks", "Remarks")}
                               value={line.remarks}
                               onChange={(e) => updateArrivalLine(idx, "remarks", e.target.value)}
-                              className="w-full px-1 py-1 border border-slate-200 rounded-md text-[10px]"
+                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-[11px] bg-white"
                             />
                           </td>
-                          <td className="py-1.5 px-2 text-center">
+                          <td className="py-2 px-2 text-center pt-2.5">
                             {arrivalLines.length > 1 && (
                               <button
                                 type="button"
@@ -1076,56 +1278,60 @@ export default function ShipmentsTransfersPage() {
                             )}
                           </td>
                         </tr>
-                      ))}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Below Totals Summary Strip (Screenshot 2 requirement) */}
-                <div className="bg-slate-100 p-3 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs font-bold text-slate-800">
-                  <div className="flex items-center gap-4">
-                    <span>Summary Totals:</span>
-                    <span className="font-mono text-slate-900">
-                      Total Cartons: <span className="text-indigo-600">{totalManifestCartons} Manifested</span> /{" "}
-                      <span className="text-emerald-700">{totalReceivedCartons} Received</span>
-                    </span>
-                    <span className="font-mono text-slate-900">
-                      Total Units: <span className="text-indigo-600">{totalManifestUnits.toLocaleString()}</span> /{" "}
-                      <span className="text-emerald-700">{totalReceivedUnits.toLocaleString()}</span>
-                    </span>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    <span className="text-slate-600">Net Shortage:</span>
-                    <span
-                      className={`px-2.5 py-1 rounded-full font-mono text-xs ${totalShortageUnits > 0
-                        ? "bg-rose-100 text-rose-800 border border-rose-300 font-black"
-                        : "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                        }`}
-                    >
-                      {totalShortageUnits > 0 ? `-${totalShortageUnits.toLocaleString()} Units Short` : "0 Shortage (Full Cargo)"}
-                    </span>
-                  </div>
-                </div>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
 
-              <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setAddArrivalModal(false)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{t("shipments.modalArrival.saveArrivalBtn", "Log Shipment Arrival")}</span>
-                </button>
+              {/* Below Totals Summary Strip */}
+              <div className="bg-slate-100 p-3.5 rounded-xl border border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs font-bold text-slate-800">
+                <div className="flex items-center gap-4">
+                  <span>{t("shipments.modalArrival.summaryTotals", "Summary Totals:")}</span>
+                  <span className="font-mono text-slate-900">
+                    {t("shipments.modalTransfer.totalCartonsLabel", "Total Cartons:")}{" "}
+                    <span className="text-indigo-600">{totalManifestCartons} {t("shipments.modalArrival.manifested", "Manifested")}</span> /{" "}
+                    <span className="text-emerald-700">{totalReceivedCartons} {t("shipments.modalArrival.received", "Received")}</span>
+                  </span>
+                  <span className="font-mono text-slate-900">
+                    {t("shipments.modalTransfer.totalUnitsLabel", "Total Units:")}{" "}
+                    <span className="text-indigo-600">{totalManifestUnits.toLocaleString()}</span> /{" "}
+                    <span className="text-emerald-700">{totalReceivedUnits.toLocaleString()}</span>
+                  </span>
+                </div>
+                <div className="flex items-center gap-2">
+                  <span className="text-slate-600">{t("shipments.modalArrival.netShortage", "Net Shortage:")}</span>
+                  <span
+                    className={`px-2.5 py-1 rounded-full font-mono text-xs ${totalShortageUnits > 0
+                      ? "bg-rose-100 text-rose-800 border border-rose-300 font-black"
+                      : "bg-emerald-100 text-emerald-800 border border-emerald-300"
+                      }`}
+                  >
+                    {totalShortageUnits > 0
+                      ? `-${totalShortageUnits.toLocaleString()} ${t("common.units", "Units")}`
+                      : `0 ${t("shipments.colsArrivals.shortage", "Shortage")}`}
+                  </span>
+                </div>
               </div>
-            </form>
-          </div>
+            </div>
+
+            <div className="flex items-center justify-end gap-3 pt-2">
+              <button
+                type="button"
+                onClick={() => setViewMode("hub")}
+                className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                {t("common.cancel", "Cancel")}
+              </button>
+              <button
+                type="submit"
+                className="px-6 py-2.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+              >
+                <Check className="w-4 h-4" />
+                <span>{t("shipments.modalArrival.saveArrivalBtn", "Log Shipment Arrival")}</span>
+              </button>
+            </div>
+          </form>
         </div>
       )}
 
@@ -1238,35 +1444,31 @@ export default function ShipmentsTransfersPage() {
                     <tbody className="divide-y divide-slate-100 bg-white">
                       {transferLines.map((line, idx) => (
                         <tr key={idx}>
-                          <td className="py-2 px-3">
-                            <select
+                          <td className="py-2 px-3 min-w-[230px]">
+                            <ProductSearchSelect
+                              products={products}
                               value={line.product_id}
-                              onChange={(e) => updateTransferLine(idx, "product_id", e.target.value)}
-                              className="w-full px-2 py-1.5 border border-slate-200 rounded-lg text-xs font-semibold bg-white"
-                            >
-                              {products.map((p) => (
-                                <option key={p.id} value={p.id}>
-                                  {p.name} ({p.sku})
-                                </option>
-                              ))}
-                            </select>
+                              onChange={(prod) => handleSelectTransferProduct(idx, prod)}
+                            />
                           </td>
                           <td className="py-2 px-3 text-center">
                             <input
-                              type="number"
-                              min="1"
-                              value={line.carton_packing}
-                              onChange={(e) => updateTransferLine(idx, "carton_packing", e.target.value)}
-                              className="w-16 px-1.5 py-1 border border-slate-200 rounded-md text-center font-mono font-semibold"
+                              type="text"
+                              readOnly
+                              disabled
+                              value={line.product_id ? line.carton_packing : "—"}
+                              className="w-16 px-1.5 py-1 border border-slate-200 rounded-md text-center font-mono font-semibold bg-slate-100 text-slate-600 cursor-not-allowed"
+                              title={t("shipments.modalArrival.packagingLockedTooltip", "Auto-populated from Product Master (Non-editable)")}
                             />
                           </td>
                           <td className="py-2 px-3 text-right">
                             <input
                               type="number"
                               min="1"
+                              disabled={!line.product_id}
                               value={line.cartons_dispatched}
                               onChange={(e) => updateTransferLine(idx, "cartons_dispatched", e.target.value)}
-                              className="w-20 px-1.5 py-1 border border-slate-200 rounded-md text-right font-mono font-bold"
+                              className="w-20 px-1.5 py-1 border border-slate-200 rounded-md text-right font-mono font-bold bg-white disabled:bg-slate-50"
                             />
                           </td>
                           <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700">
@@ -1579,6 +1781,7 @@ export default function ShipmentsTransfersPage() {
                     <th className="py-2.5 px-3 text-right text-rose-600">{t("shipments.colsArrivals.shortage", "Shortage")}</th>
                     <th className="py-2.5 px-3">{t("alerts.colsExpiry.batchNo", "Batch #")}</th>
                     <th className="py-2.5 px-3">{t("alerts.colsExpiry.expiryDate", "Expiry")}</th>
+                    <th className="py-2.5 px-3">{t("common.remarks", "Remarks")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -1603,8 +1806,9 @@ export default function ShipmentsTransfersPage() {
                           <span className="text-slate-400">0</span>
                         )}
                       </td>
-                      <td className="py-2 px-3 font-mono text-slate-700">{it.batch_number}</td>
-                      <td className="py-2 px-3 font-mono text-slate-600">{it.expiry_date}</td>
+                      <td className="py-2 px-3 font-mono text-slate-700">{it.batch_number || "—"}</td>
+                      <td className="py-2 px-3 font-mono text-slate-600">{it.expiry_date || "—"}</td>
+                      <td className="py-2 px-3 text-slate-600">{it.remarks || "—"}</td>
                     </tr>
                   ))}
                 </tbody>
@@ -1632,96 +1836,12 @@ export default function ShipmentsTransfersPage() {
         </div>
       )}
 
-      {/* ================= MODAL 5: QUICK REGISTER NEW SKU ================= */}
-      {showQuickAddModal && (
-        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bento-card max-w-md w-full p-6 space-y-4 my-8">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
-              <div>
-                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                  <Package className="w-4 h-4 text-emerald-600" />
-                  <span>{t("shipments.modalArrival.registerMedicineSku", "Register New Medicine SKU")}</span>
-                </h3>
-                <p className="text-[11px] text-slate-500">
-                  {t("shipments.modalArrival.registerSkuSubtitle", "Instantly registers this drug into the master catalog and appends it to your current manifest.")}
-                </p>
-              </div>
-              <button onClick={() => setShowQuickAddModal(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
-                <X className="w-4 h-4" />
-              </button>
-            </div>
-
-            <form onSubmit={handleQuickAddProduct} className="space-y-3 text-xs">
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">SKU Code</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. SKU-ART-80"
-                  value={quickSku}
-                  onChange={(e) => setQuickSku(e.target.value.toUpperCase())}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-xs"
-                />
-              </div>
-
-              <div>
-                <label className="block text-slate-700 font-bold mb-1">Medicine Name</label>
-                <input
-                  type="text"
-                  required
-                  placeholder="e.g. Artemether 80mg / Lumefantrine 480mg"
-                  value={quickName}
-                  onChange={(e) => setQuickName(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
-                />
-              </div>
-
-              <div className="grid grid-cols-2 gap-3">
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">Category</label>
-                  <input
-                    type="text"
-                    required
-                    placeholder="e.g. Antimalarials"
-                    value={quickCategory}
-                    onChange={(e) => setQuickCategory(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs"
-                  />
-                </div>
-                <div>
-                  <label className="block text-slate-700 font-bold mb-1">Packaging (Units/Ctn)</label>
-                  <input
-                    type="number"
-                    min="1"
-                    required
-                    placeholder="50"
-                    value={quickPackaging}
-                    onChange={(e) => setQuickPackaging(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono font-bold text-xs"
-                  />
-                </div>
-              </div>
-
-              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
-                <button
-                  type="button"
-                  onClick={() => setShowQuickAddModal(false)}
-                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="submit"
-                  className="px-4 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>{t("shipments.modalArrival.registerAndAdd", "Register & Add to Manifest")}</span>
-                </button>
-              </div>
-            </form>
-          </div>
-        </div>
-      )}
+      {/* ================= MODAL 5: SHARED ADD PRODUCT MODAL ================= */}
+      <ProductFormModal
+        isOpen={showQuickAddModal}
+        onClose={() => setShowQuickAddModal(false)}
+        onSuccess={handleProductCreated}
+      />
     </div>
   );
 }

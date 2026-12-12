@@ -151,6 +151,12 @@ def create_product(
         "sku": product.sku,
         "name": product.name,
         "product_type": product.product_type,
+        "product_packaging": product.product_packaging or "",
+        "category": product.category,
+        "units_per_carton": product.units_per_carton,
+        "unit_of_measure": product.unit_of_measure,
+        "unit_price": float(product.unit_price or 0.0),
+        "is_active": product.is_active,
         "message": f"{ptype[:-1] if ptype.endswith('s') else ptype} '{product.name}' added to catalog!"
     }
 

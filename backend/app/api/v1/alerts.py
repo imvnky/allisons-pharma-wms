@@ -65,6 +65,9 @@ def calculate_warehouse_fefo_batches(
     result = []
 
     for prod in products:
+        if (prod.product_type or "Medicines") == "Promotional Articles":
+            continue
+
         total_outflow = sales_by_product.get(prod.id, 0) + outward_trf_by_product.get(prod.id, 0)
 
         # Inflow 1: Verified arrivals at this warehouse
@@ -74,7 +77,8 @@ def calculate_warehouse_fefo_batches(
             .filter(
                 ShipmentArrival.warehouse_id == warehouse_id,
                 ShipmentArrivalItem.product_id == prod.id,
-                ShipmentArrival.status == "VERIFIED"
+                ShipmentArrival.status == "VERIFIED",
+                ShipmentArrivalItem.expiry_date.isnot(None)
             )
             .order_by(ShipmentArrivalItem.expiry_date.asc(), ShipmentArrivalItem.id.asc())
             .all()

@@ -219,8 +219,8 @@ class ShipmentArrivalItem(Base):
     id = Column(Integer, primary_key=True, index=True)
     arrival_id = Column(Integer, ForeignKey("shipment_arrivals.id", ondelete="CASCADE"), nullable=False)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
-    batch_number = Column(String(50), nullable=False)
-    expiry_date = Column(Date, nullable=False)
+    batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
     total_cartons = Column(Integer, default=0, nullable=False) # Expected / Manifest Cartons
     total_units = Column(Integer, default=0, nullable=False) # Expected Units
     cartons_received = Column(Integer, default=0, nullable=False)
