@@ -3046,27 +3046,39 @@ export default function ShipmentsTransfersPage() {
                   </div>
                 )}
 
-                {/* Physical Signatures Footer (Entreguei / Assinatura / Recebi) */}
-                <div className="grid grid-cols-3 gap-4 p-4 pt-5 text-xs">
-                  <div className="space-y-2">
-                    <div className="font-bold text-slate-900">{isPt ? "Entreguei" : "Dispatched By"}</div>
-                    <div className="border border-dashed border-slate-400 rounded p-2 text-[9px] text-slate-500 space-y-1">
-                      <div className="font-bold tracking-wider">{isPt ? "SAÍDA / CARIMBO" : "DISPATCH STAMP"}</div>
-                      <div>{isPt ? "DATA:" : "DATE:"} ____/____/20____</div>
-                      <div>{isPt ? "ASS.:" : "SIGN:"} ______________</div>
-                      <div className="font-semibold text-[8px]">AMALDINA COMÉRCIO GERAL</div>
+                {/* Physical Signatures & Stamp Footer (3 columns: Entreguei / Assinatura / Recebi) */}
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-4 p-4 pt-4 text-xs">
+                  {[
+                    {
+                      title: isPt ? "Entreguei" : "Handed Over By",
+                      stamp: isPt ? "CARIMBO (SAÍDA)" : "DISPATCH STAMP"
+                    },
+                    {
+                      title: isPt ? "Assinatura" : "Authorized Signature",
+                      stamp: isPt ? "CARIMBO (CONFERÊNCIA)" : "VERIFICATION STAMP"
+                    },
+                    {
+                      title: isPt ? "Recebi" : "Received By",
+                      stamp: isPt ? "CARIMBO (RECEÇÃO)" : "RECEIVING STAMP"
+                    }
+                  ].map((block, bIdx) => (
+                    <div
+                      key={bIdx}
+                      className="border border-slate-400 rounded p-2.5 space-y-2 bg-white flex flex-col justify-between"
+                    >
+                      <div className="font-black text-slate-900">{block.title}</div>
+                      <div className="text-[10px] text-slate-700 pt-2">
+                        {isPt ? "Ass.:" : "Sign:"} _______________________
+                      </div>
+                      <div className="text-[10px] text-slate-700">
+                        {isPt ? "Data:" : "Date:"} ____/____/20____
+                      </div>
+                      <div className="border border-dashed border-slate-400 rounded p-2 text-[9px] text-slate-500 text-center bg-slate-50/60 mt-1">
+                        <div className="font-bold tracking-wider">{block.stamp}</div>
+                        <div className="text-[8px] mt-0.5 text-slate-400">AMALDINA COMÉRCIO GERAL</div>
+                      </div>
                     </div>
-                  </div>
-
-                  <div className="flex flex-col justify-between items-center text-center pt-1">
-                    <div className="font-bold text-slate-900">{isPt ? "Assinatura" : "Signature"}</div>
-                    <div className="w-4/5 border-b border-slate-800 pt-10"></div>
-                  </div>
-
-                  <div className="flex flex-col justify-between items-center text-center pt-1">
-                    <div className="font-bold text-slate-900">{isPt ? "Recebi" : "Received By"}</div>
-                    <div className="w-4/5 border-b border-slate-800 pt-10"></div>
-                  </div>
+                  ))}
                 </div>
               </div>
             </div>
