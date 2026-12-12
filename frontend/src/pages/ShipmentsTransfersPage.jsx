@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import { exportToXlsx } from "../utils/exportUtils";
 import { downloadTransferNotePdf } from "../utils/transferNotePdf";
 import ProductSearchSelect from "../components/ProductSearchSelect";
 import ProductFormModal from "../components/ProductFormModal";
@@ -858,9 +858,16 @@ export default function ShipmentsTransfersPage() {
   }
 
   // --- Excel (.xlsx) Exporters (Strict EN / PT Localization) ---
-  function exportArrivalManifestToExcel(arr) {
-    const prefix = isPt ? "Chegada_Remessa" : "Shipment_Arrival";
-    const filename = `${prefix}_${(arr.shipment_number || "ARR").replace("/", "_")}_${arr.received_date}.xlsx`;
+  function exportConsolidatedArrivalsToExcel() {
+    if (activeFilteredArrivals.length === 0) {
+      alert(t("shipments.noArrivalsExport", "No active shipment arrivals match the selected filter."));
+      return;
+    }
+    const periodLabel = monthFilter === "all" ? (isPt ? "Todos" : "All_Months") : monthFilter;
+    const filename = isPt
+      ? `Chegadas_Consolidadas_${periodLabel}.xlsx`
+      : `Consolidated_Arrivals_${periodLabel}.xlsx`;
+
     const headers = isPt
       ? [
           "N.º da Remessa",
@@ -870,13 +877,13 @@ export default function ShipmentsTransfersPage() {
           "Modo de Transporte",
           "Contentor / Lote Aéreo",
           "BL / AWB #",
-          "Fornecedor / Porto",
+          "Armazém",
           "N.º",
           "Nome do Produto",
           "SKU",
           "Embalagem (Unid/Cx)",
-          "Total de Caixas",
-          "Total de Unidades",
+          "Caixas Manifestadas",
+          "Unidades Manifestadas",
           "Caixas Recebidas",
           "Unidades Recebidas",
           "Falta (Unidades)",
@@ -893,7 +900,7 @@ export default function ShipmentsTransfersPage() {
           "Freight Mode",
           "Container / Airlot #",
           "BL / AWB #",
-          "Supplier / Port",
+          "Warehouse",
           "Sr No",
           "Product Name",
           "SKU",
@@ -909,246 +916,39 @@ export default function ShipmentsTransfersPage() {
           "Status"
         ];
 
-    const statusText = arr.is_deleted
-      ? isPt ? "ELIMINADO" : "DELETED"
-      : arr.is_edited
-      ? isPt ? "EDITADO" : "EDITED"
-      : isPt ? "VERIFICADO" : "VERIFIED";
-
-    const rows = (arr.items || []).map((it, idx) => [
-      arr.shipment_number || arr.arrival_number,
-      arr.received_date,
-      arr.lot_size || "",
-      arr.invoice_number,
-      arr.freight_type || arr.arrival_type,
-      arr.container_number,
-      arr.tracking_bl_number,
-      arr.supplier_name || "",
-      idx + 1,
-      it.product_name,
-      it.sku,
-      it.packaging,
-      it.total_cartons,
-      it.total_units,
-      it.cartons_received,
-      it.units_received,
-      it.shortage_units,
-      it.batch_number || "",
-      it.expiry_date || "",
-      it.remarks || "",
-      statusText
-    ]);
-
-    exportToXlsx(filename, headers, rows, isPt ? "Chegada" : "Arrival");
-  }
-
-  function exportConsolidatedArrivalsToExcel() {
-    if (activeFilteredArrivals.length === 0) {
-      alert(t("shipments.noArrivalsExport", "No active shipment arrivals match the selected filter."));
-      return;
-    }
-    const periodLabel = monthFilter === "all" ? (isPt ? "Todos" : "All_Months") : monthFilter;
-    const filename = isPt
-      ? `Chegadas_Consolidadas_${periodLabel}.xlsx`
-      : `Consolidated_Arrivals_${periodLabel}.xlsx`;
-
-    const S = XLSX_STYLE;
-    const richRows = [];
-    const formatDdMmYyyy = (iso) => {
-      if (!iso) return "";
-      const parts = String(iso).slice(0, 10).split("-");
-      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : iso;
-    };
-
-    const greenHeaders = isPt
-      ? [
-          "Fatura N.º",
-          "Contentor / Lote Aéreo",
-          "Modo",
-          "BL / AWB e Produto",
-          "SKU",
-          "Embalagem",
-          "T. Cx.",
-          "T. Unid.",
-          "Cx. Rec.",
-          "Unid. Rec.",
-          "Faltas (Unid.)",
-          "Lote / Batch",
-          "Validade",
-          "Observações"
-        ]
-      : [
-          "Facture / Invoice No",
-          "Container / Airlot No",
-          "Freight Mode",
-          "BL No & Product",
-          "SKU",
-          "PKG",
-          "T.Ctns",
-          "T.Units",
-          "Rcvd.Ctns",
-          "Rcvd.Units",
-          "Shortage Units",
-          "Batch #",
-          "Expiry",
-          "Remarks"
-        ];
-
-    const colWidths = [18, 18, 13, 34, 18, 15, 11, 13, 12, 13, 14, 14, 13, 24];
-
-    let grandTotalCtns = 0;
-    let grandTotalUnits = 0;
-    let grandRecvCtns = 0;
-    let grandRecvUnits = 0;
-    let grandShortage = 0;
-
+    const rows = [];
     activeFilteredArrivals.forEach((arr) => {
-      const shipNum = arr.shipment_number || arr.arrival_number || "";
       const auditTag = arr.is_edited
         ? isPt ? `EDITADO (${arr.edit_count || 1}x)` : `EDITED (${arr.edit_count || 1}x)`
         : isPt ? "VERIFICADO" : "VERIFIED";
-      const whShort = (arr.warehouse_name || "").split("(")[0].trim() || `WH-${arr.warehouse_id}`;
-
-      // 1. Top Banner Row (Shipment #, Date, Lot, Warehouse, Audit Status)
-      richRows.push({
-        height: 22,
-        cells: [
-          { v: shipNum, s: S.BANNER_ID },
-          { v: isPt ? "Chegada -" : "Arrival -", s: S.BANNER_INFO },
-          { v: formatDdMmYyyy(arr.received_date), s: S.BANNER_HIGHLIGHT },
-          { v: `${isPt ? "Lote" : "Lot"}: ${arr.lot_size || "—"}`, s: S.BANNER_HIGHLIGHT },
-          { v: `${isPt ? "Armazém" : "Warehouse"}: ${whShort}`, s: S.BANNER_HIGHLIGHT },
-          { v: auditTag, s: S.BANNER_INFO },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN },
-          { v: "", s: S.PLAIN }
-        ]
+      (arr.items || []).forEach((it, idx) => {
+        rows.push([
+          arr.shipment_number || arr.arrival_number || "",
+          arr.received_date || "",
+          arr.lot_size || "",
+          arr.invoice_number || "",
+          arr.freight_type || arr.arrival_type || "",
+          arr.container_number || "",
+          arr.tracking_bl_number || "",
+          arr.warehouse_name || "",
+          idx + 1,
+          it.product_name || "",
+          it.sku || "",
+          it.product_packaging || `${it.packaging || 1}`,
+          Number(it.total_cartons) || 0,
+          Number(it.total_units) || 0,
+          Number(it.cartons_received) || 0,
+          Number(it.units_received) || 0,
+          Number(it.shortage_units) || 0,
+          it.batch_number || "",
+          it.expiry_date || "",
+          it.remarks || "",
+          auditTag
+        ]);
       });
-
-      // 2. Green Sub-Header Row
-      richRows.push({
-        height: 24,
-        cells: greenHeaders.map((h) => ({ v: h, s: S.GREEN_HEADER }))
-      });
-
-      // 3. BL / AWB Number Row right above line items
-      richRows.push({
-        height: 19,
-        cells: [
-          { v: "", s: S.CELL_LEFT },
-          { v: "", s: S.CELL_LEFT },
-          { v: "", s: S.CELL_LEFT },
-          { v: arr.tracking_bl_number ? `BL / AWB: ${arr.tracking_bl_number}` : "BL / AWB: —", s: S.BL_SUBHEADER },
-          ...Array.from({ length: 10 }, () => ({ v: "", s: S.CELL_LEFT }))
-        ]
-      });
-
-      let blkTotCtns = 0;
-      let blkTotUnits = 0;
-      let blkRecvCtns = 0;
-      let blkRecvUnits = 0;
-      let blkShortage = 0;
-
-      const itemsList = arr.items || [];
-      itemsList.forEach((it, idx) => {
-        const tc = Number(it.total_cartons) || 0;
-        const tu = Number(it.total_units) || 0;
-        const rc = Number(it.cartons_received) || 0;
-        const ru = Number(it.units_received) || 0;
-        const sh = Number(it.shortage_units) || 0;
-
-        blkTotCtns += tc;
-        blkTotUnits += tu;
-        blkRecvCtns += rc;
-        blkRecvUnits += ru;
-        blkShortage += sh;
-
-        const pkgText = it.product_packaging || it.unit_of_measure || `${it.packaging || 1} un/cx`;
-        richRows.push({
-          height: 19,
-          cells: [
-            { v: idx === 0 ? (arr.invoice_number || "") : "", s: idx === 0 ? S.CELL_BOLD_LEFT : S.CELL_LEFT },
-            { v: idx === 0 ? (arr.container_number || "") : "", s: idx === 0 ? S.CELL_BOLD_LEFT : S.CELL_LEFT },
-            { v: idx === 0 ? (arr.freight_type || arr.arrival_type || "") : "", s: S.CELL_CENTER },
-            { v: it.product_name || "", s: S.CELL_BOLD_LEFT },
-            { v: it.sku || "", s: S.CELL_CENTER },
-            { v: pkgText, s: S.CELL_CENTER },
-            { v: tc, s: S.CELL_RIGHT },
-            { v: tu, s: S.CELL_RIGHT },
-            { v: rc, s: S.CELL_RIGHT },
-            { v: ru, s: S.CELL_RIGHT },
-            { v: sh > 0 ? -sh : "NIL", s: S.CELL_RED_CENTER },
-            { v: it.batch_number || "—", s: S.CELL_CENTER },
-            { v: formatDdMmYyyy(it.expiry_date) || "—", s: S.CELL_CENTER },
-            { v: it.remarks || "", s: S.CELL_LEFT }
-          ]
-        });
-      });
-
-      grandTotalCtns += blkTotCtns;
-      grandTotalUnits += blkTotUnits;
-      grandRecvCtns += blkRecvCtns;
-      grandRecvUnits += blkRecvUnits;
-      grandShortage += blkShortage;
-
-      // 4. Shipment Block Totals Row
-      richRows.push({
-        height: 20,
-        cells: [
-          { v: "", s: S.TOTAL_LABEL },
-          { v: "", s: S.TOTAL_LABEL },
-          { v: "", s: S.TOTAL_LABEL },
-          { v: isPt ? "Total de Caixas e Unidades" : "Total Ctns & Units", s: S.TOTAL_LABEL },
-          { v: "", s: S.TOTAL_LABEL },
-          { v: "", s: S.TOTAL_LABEL },
-          { v: blkTotCtns, s: S.TOTAL_BLUE },
-          { v: blkTotUnits, s: S.TOTAL_BLUE },
-          { v: blkRecvCtns, s: S.TOTAL_GREEN },
-          { v: blkRecvUnits, s: S.TOTAL_GREEN },
-          { v: blkShortage > 0 ? -blkShortage : "NIL", s: S.TOTAL_RED_CENTER },
-          { v: "", s: S.TOTAL_LABEL },
-          { v: "", s: S.TOTAL_LABEL },
-          { v: "", s: S.TOTAL_LABEL }
-        ]
-      });
-
-      // Spacer Row between shipments
-      richRows.push({ height: 14, cells: [{ v: "", s: S.PLAIN }] });
     });
 
-    // 5. Grand Summary Row across all exported Shipments
-    richRows.push({
-      height: 24,
-      cells: [
-        { v: isPt ? "RESUMO GERAL" : "GRAND TOTAL", s: S.GRAND_SUMMARY },
-        { v: `${activeFilteredArrivals.length} ${isPt ? "Remessas" : "Shipments"}`, s: S.GRAND_SUMMARY },
-        { v: "", s: S.GRAND_SUMMARY },
-        { v: isPt ? "Total Consolidado do Período" : "Period Consolidated Total", s: S.GRAND_SUMMARY },
-        { v: "", s: S.GRAND_SUMMARY },
-        { v: "", s: S.GRAND_SUMMARY },
-        { v: grandTotalCtns, s: S.TOTAL_BLUE },
-        { v: grandTotalUnits, s: S.TOTAL_BLUE },
-        { v: grandRecvCtns, s: S.TOTAL_GREEN },
-        { v: grandRecvUnits, s: S.TOTAL_GREEN },
-        { v: grandShortage > 0 ? -grandShortage : "NIL", s: S.TOTAL_RED_CENTER },
-        { v: "", s: S.GRAND_SUMMARY },
-        { v: "", s: S.GRAND_SUMMARY },
-        { v: "", s: S.GRAND_SUMMARY }
-      ]
-    });
-
-    exportToXlsx(filename, [
-      {
-        name: isPt ? "Chegadas Consolidadas" : "Consolidated Arrivals",
-        colWidths,
-        richRows
-      }
-    ]);
+    exportToXlsx(filename, headers, rows, isPt ? "Chegadas" : "Arrivals");
   }
 
   function formatTransferStatusLabel(statusVal) {
@@ -1551,7 +1351,7 @@ export default function ShipmentsTransfersPage() {
                 className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>{t("shipments.exportConsolidatedExcel", "Export Consolidated Excel (.xlsx)")}</span>
+                <span>{t("common.exportExcel", "Export Excel")}</span>
               </button>
             </div>
           </div>
@@ -3270,14 +3070,6 @@ export default function ShipmentsTransfersPage() {
                 </div>
               </div>
               <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => exportArrivalManifestToExcel(viewArrivalModal)}
-                  className="px-3 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
-                >
-                  <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>{isPt ? "Exportar Excel (.xlsx)" : "Export Excel (.xlsx)"}</span>
-                </button>
                 <button
                   type="button"
                   onClick={() => setViewArrivalModal(null)}
