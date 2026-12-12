@@ -65,16 +65,20 @@ class LookupValueCreate(BaseModel):
     sort_order: Optional[int] = 0
 
 class ProductCreate(BaseModel):
-    sku: str
+    product_type: str = "Medicines" # 'Medicines' or 'Promotional Articles'
+    sku: Optional[str] = None
     name: str
-    category: str
+    product_packaging: Optional[str] = None
+    category: Optional[str] = None # Therapeutic Class / Category
     units_per_carton: int = 1
     unit_of_measure: Optional[str] = "Box"
     unit_price: Optional[float] = 0.0
 
 class ProductUpdate(BaseModel):
+    product_type: Optional[str] = None
     sku: Optional[str] = None
     name: Optional[str] = None
+    product_packaging: Optional[str] = None
     category: Optional[str] = None
     units_per_carton: Optional[int] = None
     unit_of_measure: Optional[str] = None

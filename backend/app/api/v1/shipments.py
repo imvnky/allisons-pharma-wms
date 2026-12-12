@@ -103,6 +103,11 @@ def create_arrival(
     for it in payload.items:
         prod = db.query(Product).filter(Product.id == it["product_id"]).first()
         if prod:
+            if not prod.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Product '{prod.name}' is discontinued and disabled for selection."
+                )
             units_per_carton = int(it.get("packaging") or prod.units_per_carton or 1)
             total_cartons = int(it.get("total_cartons", 0) or 0)
             cartons_received = int(it.get("cartons_received", 0) or 0)
@@ -214,6 +219,11 @@ def create_transfer(
     for it in payload.items:
         prod = db.query(Product).filter(Product.id == it["product_id"]).first()
         if prod:
+            if not prod.is_active:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Product '{prod.name}' is discontinued and disabled for selection."
+                )
             packing = int(it.get("carton_packing") or prod.units_per_carton or 1)
             cartons = int(it.get("cartons_dispatched", 0) or 0)
             dispatched_units = int(it.get("dispatched_qty", 0) or (cartons * packing))

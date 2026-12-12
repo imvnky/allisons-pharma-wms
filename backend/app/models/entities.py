@@ -121,9 +121,11 @@ class Product(Base):
     id = Column(Integer, primary_key=True, index=True)
     sku = Column(String(50), unique=True, index=True, nullable=False)
     name = Column(String(150), nullable=False)
-    category = Column(String(50), nullable=False)
+    product_type = Column(String(50), default="Medicines", nullable=False) # 'Medicines' or 'Promotional Articles'
+    product_packaging = Column(String(100), nullable=True) # e.g. '10x10 Blister', '100ml Bottle'
+    category = Column(String(100), nullable=False) # Therapeutic Class for Medicines, or 'Promotional Articles'
     units_per_carton = Column(Integer, default=1, nullable=False)
-    unit_of_measure = Column(String(20), default="Units")
+    unit_of_measure = Column(String(50), default="Units")
     unit_price = Column(Numeric(12, 2), default=0.00)
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())

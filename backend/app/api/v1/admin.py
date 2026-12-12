@@ -176,13 +176,14 @@ def reset_user_password(
 
 # ----------------- MASTER DROPDOWNS & LOOKUPS (Screen 8) -----------------
 @router.get("/lookups")
-def get_all_lookups(db: Session = Depends(get_db)):
+def get_all_lookups(active_only: bool = False, db: Session = Depends(get_db)):
     types = db.query(LookupType).all()
     result = []
     for t in types:
-        vals = db.query(LookupValue).filter(
-            LookupValue.lookup_type_code == t.code
-        ).order_by(LookupValue.sort_order.asc()).all()
+        q = db.query(LookupValue).filter(LookupValue.lookup_type_code == t.code)
+        if active_only:
+            q = q.filter(LookupValue.is_active == True)
+        vals = q.order_by(LookupValue.sort_order.asc()).all()
 
         result.append({
             "type_code": t.code,
@@ -211,10 +212,18 @@ def add_lookup_value(
     if not ltype:
         raise HTTPException(status_code=404, detail="Lookup type category not found")
 
+    key_clean = payload.key.upper().replace(" ", "_")
+    existing = db.query(LookupValue).filter(
+        LookupValue.lookup_type_code == payload.lookup_type_code,
+        LookupValue.key == key_clean
+    ).first()
+    if existing:
+        raise HTTPException(status_code=400, detail=f"Option with key '{key_clean}' already exists in this dropdown.")
+
     new_val = LookupValue(
         lookup_type_code=payload.lookup_type_code,
-        key=payload.key.upper().replace(" ", "_"),
-        label=payload.label,
+        key=key_clean,
+        label=payload.label.strip(),
         sort_order=payload.sort_order or 0,
         is_active=True
     )
@@ -222,6 +231,36 @@ def add_lookup_value(
     db.commit()
     db.refresh(new_val)
     return {"status": "success", "id": new_val.id, "key": new_val.key, "label": new_val.label}
+
+@router.patch("/lookups/values/{value_id}/toggle")
+def toggle_lookup_value(
+    value_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    check_super_admin(current_user)
+    val = db.query(LookupValue).filter(LookupValue.id == value_id).first()
+    if not val:
+        raise HTTPException(status_code=404, detail="Dropdown option not found")
+    val.is_active = not val.is_active
+    db.commit()
+    state = "enabled" if val.is_active else "disabled"
+    return {"status": "success", "is_active": val.is_active, "message": f"Option '{val.label}' {state}."}
+
+@router.delete("/lookups/values/{value_id}")
+def delete_lookup_value(
+    value_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    check_super_admin(current_user)
+    val = db.query(LookupValue).filter(LookupValue.id == value_id).first()
+    if not val:
+        raise HTTPException(status_code=404, detail="Dropdown option not found")
+    label = val.label
+    db.delete(val)
+    db.commit()
+    return {"status": "success", "message": f"Option '{label}' deleted permanently."}
 
 # ----------------- API & AUDIT LOGS (Screen 9) -----------------
 @router.get("/logs")

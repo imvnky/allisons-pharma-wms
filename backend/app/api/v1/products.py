@@ -4,13 +4,14 @@ from sqlalchemy import or_, func
 from typing import List, Optional
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
-from app.models.entities import User, Product
+from app.models.entities import User, Product, LookupValue
 from app.schemas.dto import ProductCreate, ProductUpdate, ProductBulkCreate
 
 router = APIRouter(prefix="/products", tags=["Product Master Catalog"])
 
 @router.get("")
 def list_products(
+    product_type: Optional[str] = None,
     category: Optional[str] = None,
     search: Optional[str] = None,
     include_inactive: bool = False,
@@ -20,15 +21,22 @@ def list_products(
     query = db.query(Product)
     if not include_inactive:
         query = query.filter(Product.is_active == True)
+    if product_type and product_type != "All":
+        query = query.filter(Product.product_type == product_type)
     if category and category != "All":
-        query = query.filter(Product.category == category)
+        if category in ("Medicines", "Promotional Articles"):
+            query = query.filter(Product.product_type == category)
+        else:
+            query = query.filter(Product.category == category)
     if search:
         search_filter = f"%{search}%"
         query = query.filter(
             or_(
                 Product.name.ilike(search_filter),
                 Product.sku.ilike(search_filter),
-                Product.category.ilike(search_filter)
+                Product.category.ilike(search_filter),
+                Product.product_type.ilike(search_filter),
+                Product.product_packaging.ilike(search_filter)
             )
         )
     products = query.order_by(Product.name.asc()).all()
@@ -38,6 +46,8 @@ def list_products(
             "id": p.id,
             "sku": p.sku,
             "name": p.name,
+            "product_type": p.product_type or "Medicines",
+            "product_packaging": p.product_packaging or "",
             "category": p.category,
             "units_per_carton": p.units_per_carton,
             "unit_of_measure": p.unit_of_measure,
@@ -53,7 +63,17 @@ def get_categories(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    cats = db.query(Product.category).distinct().filter(Product.is_active == True).all()
+    lookup_cats = db.query(LookupValue).filter(
+        LookupValue.lookup_type_code == "THERAPEUTIC_CLASS",
+        LookupValue.is_active == True
+    ).order_by(LookupValue.sort_order.asc()).all()
+    if lookup_cats:
+        return [c.label for c in lookup_cats]
+
+    cats = db.query(Product.category).distinct().filter(
+        Product.is_active == True,
+        Product.product_type == "Medicines"
+    ).all()
     existing_cats = [c[0] for c in cats if c[0]]
     if existing_cats:
         return sorted(list(set(existing_cats)))
@@ -67,27 +87,58 @@ def get_categories(
     ]
     return sorted(defaults)
 
+def _generate_promo_sku(db: Session) -> str:
+    count = db.query(Product).filter(Product.product_type == "Promotional Articles").count() + 1
+    while True:
+        candidate = f"PROMO-{count:03d}"
+        if not db.query(Product).filter(Product.sku == candidate).first():
+            return candidate
+        count += 1
+
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_product(
     payload: ProductCreate,
     current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "SUBMIT")),
     db: Session = Depends(get_db)
 ):
-    sku_clean = payload.sku.strip().upper()
+    ptype = (payload.product_type or "Medicines").strip()
+    if ptype not in ("Medicines", "Promotional Articles"):
+        ptype = "Medicines"
+
+    if ptype == "Promotional Articles":
+        sku_clean = payload.sku.strip().upper() if payload.sku and payload.sku.strip() else _generate_promo_sku(db)
+        category_clean = "Promotional Articles"
+        uom_clean = payload.unit_of_measure or "Piece / Unit"
+        packaging_clean = payload.product_packaging.strip() if payload.product_packaging else None
+        price_val = payload.unit_price or 0.0
+    else:
+        if not payload.sku or not payload.sku.strip():
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Product Code (SKU) is required for Medicines."
+            )
+        sku_clean = payload.sku.strip().upper()
+        category_clean = (payload.category or "General Medicine").strip()
+        uom_clean = payload.unit_of_measure or "Box"
+        packaging_clean = payload.product_packaging.strip() if payload.product_packaging else None
+        price_val = payload.unit_price or 0.0
+
     existing = db.query(Product).filter(Product.sku == sku_clean).first()
     if existing:
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Product with SKU '{sku_clean}' already exists ({existing.name})."
+            detail=f"Product with Code '{sku_clean}' already exists ({existing.name})."
         )
 
     product = Product(
         sku=sku_clean,
         name=payload.name.strip(),
-        category=payload.category.strip(),
+        product_type=ptype,
+        product_packaging=packaging_clean,
+        category=category_clean,
         units_per_carton=max(1, payload.units_per_carton),
-        unit_of_measure=payload.unit_of_measure or "Units",
-        unit_price=payload.unit_price or 0.0,
+        unit_of_measure=uom_clean,
+        unit_price=price_val,
         is_active=True
     )
     db.add(product)
@@ -99,7 +150,8 @@ def create_product(
         "id": product.id,
         "sku": product.sku,
         "name": product.name,
-        "message": f"Medicine '{product.name}' added to catalog!"
+        "product_type": product.product_type,
+        "message": f"{ptype[:-1] if ptype.endswith('s') else ptype} '{product.name}' added to catalog!"
     }
 
 @router.put("/{product_id}")
@@ -113,17 +165,24 @@ def update_product(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
-    if payload.sku is not None:
+    if payload.product_type is not None and payload.product_type in ("Medicines", "Promotional Articles"):
+        product.product_type = payload.product_type
+        if payload.product_type == "Promotional Articles":
+            product.category = "Promotional Articles"
+
+    if payload.sku is not None and payload.sku.strip():
         sku_clean = payload.sku.strip().upper()
         if sku_clean != product.sku:
             existing = db.query(Product).filter(Product.sku == sku_clean).first()
             if existing:
-                raise HTTPException(status_code=400, detail=f"SKU '{sku_clean}' is already assigned to another medicine.")
+                raise HTTPException(status_code=400, detail=f"Product Code '{sku_clean}' is already assigned to another item.")
             product.sku = sku_clean
 
     if payload.name is not None:
         product.name = payload.name.strip()
-    if payload.category is not None:
+    if payload.product_packaging is not None:
+        product.product_packaging = payload.product_packaging.strip()
+    if payload.category is not None and product.product_type != "Promotional Articles":
         product.category = payload.category.strip()
     if payload.units_per_carton is not None:
         product.units_per_carton = max(1, payload.units_per_carton)
@@ -137,9 +196,11 @@ def update_product(
     db.commit()
     return {"status": "success", "message": f"Product '{product.name}' updated successfully"}
 
+@router.patch("/{product_id}/status")
 @router.delete("/{product_id}")
 def toggle_product_status(
     product_id: int,
+    is_active: Optional[bool] = None,
     current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "APPROVE")),
     db: Session = Depends(get_db)
 ):
@@ -147,11 +208,18 @@ def toggle_product_status(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
-    # Soft toggle
-    product.is_active = not product.is_active
+    # Soft toggle only — products are never deleted
+    if is_active is not None:
+        product.is_active = is_active
+    else:
+        product.is_active = not product.is_active
     db.commit()
-    status_str = "activated" if product.is_active else "deactivated"
-    return {"status": "success", "message": f"Product '{product.name}' {status_str}."}
+    status_str = "enabled" if product.is_active else "discontinued"
+    return {
+        "status": "success",
+        "is_active": product.is_active,
+        "message": f"Product '{product.name}' has been {status_str}."
+    }
 
 @router.post("/bulk")
 def bulk_upload_products(

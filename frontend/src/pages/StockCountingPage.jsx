@@ -65,7 +65,7 @@ export default function StockCountingPage() {
       .catch(console.log);
 
     // Dynamically load lookup reasons for display changes
-    apiRequest("/admin/lookups")
+    apiRequest("/admin/lookups?active_only=true")
       .then((data) => {
         const found = data?.find((d) => d.type_code === "DISPLAY_REASON");
         if (found && found.values?.length > 0) {
