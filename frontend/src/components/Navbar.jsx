@@ -134,13 +134,13 @@ export default function Navbar({ currentView, setCurrentView }) {
   }
 
   return (
-    <header className="h-16 bg-white border-b border-slate-200/90 px-6 flex items-center justify-between sticky top-0 z-30 shadow-xs">
-      {/* Left: Brand & Breadcrumb */}
-      <div className="flex items-center gap-4">
+    <header className="h-16 shrink-0 bg-white border-b border-slate-200/90 px-6 flex items-center justify-between z-30 shadow-xs">
+      {/* Left: Brand + Universal Searchbar pulled to left */}
+      <div className="flex items-center gap-6 lg:gap-8 flex-1 max-w-2xl">
         <div
           onClick={() => setCurrentView && setCurrentView("dashboard")}
-          className="flex items-center gap-3 cursor-pointer group"
-          title="Amaldina Comércio Geral • Alisons African Pharma WMS"
+          className="flex items-center gap-3 cursor-pointer group shrink-0"
+          title="Amaldina Comércio Geral • Alisons WMS"
         >
           <div className="w-10 h-10 rounded-xl bg-white border border-slate-200 shadow-2xs p-1 flex items-center justify-center shrink-0 group-hover:border-indigo-400 group-hover:shadow-xs transition-all">
             <img
@@ -150,44 +150,29 @@ export default function Navbar({ currentView, setCurrentView }) {
             />
           </div>
           <div>
-            <div className="text-sm font-black text-slate-900 tracking-tight leading-none flex items-center gap-1.5">
-              <span>Amaldina</span>
-              <span className="text-[9px] font-bold text-indigo-600 bg-indigo-50 border border-indigo-100 px-1.5 py-0.2 rounded-md">
-                Alisons
-              </span>
+            <div className="text-sm font-black text-slate-900 tracking-tight leading-none">
+              Amaldina
             </div>
             <div className="text-[10px] font-semibold text-slate-500 tracking-wider uppercase mt-0.5">
-              African Pharma WMS
+              Alisons WMS
             </div>
           </div>
         </div>
 
-        {/* Vertical divider */}
-        <div className="hidden md:block w-px h-6 bg-slate-200"></div>
-
-        {/* Breadcrumb Path (PaceUI style) */}
-        <div className="hidden md:flex items-center gap-2 text-xs font-medium text-slate-500">
-          <span className="text-slate-400">Amaldina</span>
-          <span className="text-slate-300">/</span>
-          <span className="text-slate-900 font-bold bg-slate-100 px-2 py-0.5 rounded-md text-[11px]">
-            {t(`nav.viewTitles.${currentView}`, viewTitles[currentView] || "Overview")}
-          </span>
-        </div>
-      </div>
-
-      {/* Center: Universal Activity & Audit Tracking Search Pill */}
-      <div className="hidden lg:flex items-center flex-1 max-w-md mx-8">
-        <div
-          onClick={() => setShowTrackerModal(true)}
-          className="relative w-full cursor-pointer group"
-        >
-          <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-indigo-600 transition-colors" />
-          <div className="w-full pl-9 pr-16 py-1.5 bg-slate-50 hover:bg-slate-100/90 text-xs border border-slate-200 rounded-xl text-slate-400 flex items-center transition-all select-none">
-            <span>Track Request ID, TRN, GRN, Ticket, or SKU...</span>
-          </div>
-          <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1.5 py-0.5 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-400 shadow-2xs">
-            <Command className="w-2.5 h-2.5" />
-            <span>K</span>
+        {/* Universal Activity & Audit Tracking Search Pill (Pulled to Left) */}
+        <div className="hidden lg:flex items-center flex-1 max-w-md">
+          <div
+            onClick={() => setShowTrackerModal(true)}
+            className="relative w-full cursor-pointer group"
+          >
+            <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-indigo-600 transition-colors" />
+            <div className="w-full pl-9 pr-16 py-1.5 bg-slate-50 hover:bg-slate-100/90 text-xs border border-slate-200 rounded-xl text-slate-400 flex items-center transition-all select-none">
+              <span>{t("nav.searchTrackPlaceholder", "Track Request ID, TRN, GRN, Ticket, or SKU...")}</span>
+            </div>
+            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1.5 py-0.5 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-400 shadow-2xs">
+              <Command className="w-2.5 h-2.5" />
+              <span>K</span>
+            </div>
           </div>
         </div>
       </div>
@@ -362,7 +347,7 @@ export default function Navbar({ currentView, setCurrentView }) {
                 type="text"
                 value={trackerQuery}
                 onChange={(e) => setTrackerQuery(e.target.value)}
-                placeholder="Enter Request ID (REQ-), Transfer (TR-), Container/BL, Count (CNT-), or SKU..."
+                placeholder={t("tracking.placeholder", "Enter Request ID (REQ-), Transfer (TR-), Container/BL, Count (CNT-), or SKU...")}
                 className="w-full bg-transparent text-sm font-semibold text-slate-900 placeholder:text-slate-400 focus:outline-none"
               />
               {trackerQuery && (
@@ -383,7 +368,7 @@ export default function Navbar({ currentView, setCurrentView }) {
 
             {/* Quick Sample Queries Pill Bar */}
             <div className="px-4 py-2 border-b border-slate-100 bg-white flex items-center gap-2 overflow-x-auto text-[11px]">
-              <span className="text-slate-400 font-bold uppercase shrink-0">Try:</span>
+              <span className="text-slate-400 font-bold uppercase shrink-0">{t("tracking.try", "Try:")}</span>
               {["TR-2026-", "01/26", "CNT-2026-", "REQ-", "ALIS-ALAIZE", "ALIS-ALBENTEL"].map((sample) => (
                 <button
                   key={sample}
@@ -400,7 +385,7 @@ export default function Navbar({ currentView, setCurrentView }) {
               {searching ? (
                 <div className="py-12 text-center text-xs text-slate-400 flex flex-col items-center gap-2">
                   <div className="w-6 h-6 border-2 border-indigo-600 border-t-transparent rounded-full animate-spin"></div>
-                  <span>Searching across all activities, logs, and logistics records...</span>
+                  <span>{t("tracking.searching", "Searching across all activities, logs, and logistics records...")}</span>
                 </div>
               ) : trackerResults.length > 0 ? (
                 trackerResults.map((item, idx) => (
@@ -450,7 +435,7 @@ export default function Navbar({ currentView, setCurrentView }) {
                         onClick={() => handleNavigate(item.target_view)}
                         className="px-2.5 py-1 rounded-lg bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-[10px] flex items-center gap-1 shadow-2xs transition-colors cursor-pointer"
                       >
-                        <span>Open Details</span>
+                        <span>{t("tracking.openDetails", "Open Details")}</span>
                         <ArrowRight className="w-3 h-3" />
                       </button>
                     </div>
@@ -458,15 +443,17 @@ export default function Navbar({ currentView, setCurrentView }) {
                 ))
               ) : trackerQuery.trim().length >= 2 ? (
                 <div className="py-12 text-center text-xs text-slate-400 space-y-1">
-                  <p className="font-bold text-slate-700">No matching activities found for "{trackerQuery}"</p>
-                  <p>Try searching by Transfer Note (`TR-2026-`), Arrival (`01/26`), Request ID (`REQ-`), or Medicine SKU.</p>
+                  <p className="font-bold text-slate-700">
+                    {t("tracking.noResults", `No matching activities found for "${trackerQuery}"`, { query: trackerQuery })}
+                  </p>
+                  <p>{t("tracking.noResultsSub", "Try searching by Transfer Note (TR-2026-), Arrival (01/26), Request ID (REQ-), or Medicine SKU.")}</p>
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-slate-400 space-y-2">
                   <Activity className="w-8 h-8 text-slate-300 mx-auto" />
-                  <p className="font-bold text-slate-700">Unified Activity & Audit Identification Tracker</p>
+                  <p className="font-bold text-slate-700">{t("tracking.modalTitle", "Unified Activity & Audit Identification Tracker")}</p>
                   <p className="max-w-md mx-auto text-slate-500">
-                    Type any reference number, request correlation ID, transfer waybill, sea container BL, or pharmaceutical SKU to inspect its full lifecycle trail.
+                    {t("tracking.modalDesc", "Type any reference number, request correlation ID, transfer waybill, sea container BL, or pharmaceutical SKU to inspect its full lifecycle trail.")}
                   </p>
                 </div>
               )}
@@ -474,9 +461,9 @@ export default function Navbar({ currentView, setCurrentView }) {
 
             {/* Modal Footer */}
             <div className="p-3 bg-slate-50 border-t border-slate-100 flex items-center justify-between text-xs text-slate-400">
-              <span>PostgreSQL Audit Trail Grounded</span>
+              <span>{t("tracking.modalFooter", "PostgreSQL Audit Trail Grounded")}</span>
               <div className="flex items-center gap-3">
-                <span>Press <kbd className="font-mono bg-white px-1.5 py-0.5 border border-slate-200 rounded text-[10px]">ESC</kbd> to exit</span>
+                <span>{language === "pt" ? "Pressione" : "Press"} <kbd className="font-mono bg-white px-1.5 py-0.5 border border-slate-200 rounded text-[10px]">ESC</kbd> {language === "pt" ? "para sair" : "to exit"}</span>
               </div>
             </div>
           </div>
