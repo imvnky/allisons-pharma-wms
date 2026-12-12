@@ -83,11 +83,6 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
         sigDelivered: "Entreguei",
         sigDriver: "Assinatura",
         sigReceived: "Recebi",
-        signLine: "Ass.: ____________________",
-        dateLine: "Data: ____/____/20____",
-        stampBox1: "CARIMBO (SAÍDA)",
-        stampBox2: "CARIMBO (CONFERÊNCIA)",
-        stampBox3: "CARIMBO (RECEÇÃO)",
         statusLabel: "Estado",
         statusValue: transfer.status === "APPROVED" ? "APROVADO" : "EM TRÂNSITO",
       }
@@ -112,11 +107,6 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
         sigDelivered: "Handed Over By",
         sigDriver: "Authorized Signature",
         sigReceived: "Received By",
-        signLine: "Sign: ____________________",
-        dateLine: "Date: ____/____/20____",
-        stampBox1: "DISPATCH STAMP",
-        stampBox2: "VERIFICATION STAMP",
-        stampBox3: "RECEIVING STAMP",
         statusLabel: "Status",
         statusValue: transfer.status === "APPROVED" ? "APPROVED" : "IN TRANSIT",
       };
@@ -296,30 +286,17 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
   drawRect(margin + labelW + colWidths[3], curY - rowH - 2, colWidths[4], rowH + 2, [0.91, 0.93, 0.96], [0.15, 0.15, 0.15], 1.0);
   curY -= rowH + 2;
 
-  // Signature & Stamp Footer on final page (3 columns: Entreguei / Assinatura / Recebi)
-  const footerHeight = 96;
+  // Open Signature & Stamp Footer on final page (Entreguei / Assinatura / Recebi)
+  const footerHeight = 76;
   if (curY - (footerHeight + 12) < margin) {
     pages.push(cmds.join("\n"));
     cmds = [];
     curY = drawHeader();
   }
-  const sigY = Math.max(margin + 12, curY - footerHeight - 8);
-  const gap = 8;
-  const boxW = (contentWidth - gap * 2) / 3;
-  const sigColumns = [
-    { title: labels.sigDelivered, stamp: labels.stampBox1 },
-    { title: labels.sigDriver, stamp: labels.stampBox2 },
-    { title: labels.sigReceived, stamp: labels.stampBox3 },
-  ];
-  sigColumns.forEach((col, i) => {
-    const bx = margin + i * (boxW + gap);
-    drawRect(bx, sigY, boxW, footerHeight, null, [0.22, 0.28, 0.4], 0.8);
-    drawText(col.title, bx + 8, sigY + footerHeight - 14, "F2", 9.5, [0.08, 0.12, 0.25]);
-    drawText(labels.signLine, bx + 8, sigY + footerHeight - 34, "F1", 8);
-    drawText(labels.dateLine, bx + 8, sigY + footerHeight - 48, "F1", 8);
-    drawRect(bx + 8, sigY + 6, boxW - 16, 30, [0.97, 0.98, 0.99], [0.5, 0.55, 0.65], 0.5);
-    drawText(col.stamp, bx + 14, sigY + 18, "F2", 7.2, [0.4, 0.45, 0.55]);
-  });
+  const sigLabelY = Math.max(margin + 64, curY - 22);
+  drawText(labels.sigDelivered, margin + 28, sigLabelY, "F2", 9.5, [0.06, 0.09, 0.16]);
+  drawText(labels.sigDriver, margin + contentWidth * 0.43, sigLabelY, "F2", 9.5, [0.06, 0.09, 0.16]);
+  drawText(labels.sigReceived, margin + contentWidth * 0.80, sigLabelY, "F2", 9.5, [0.06, 0.09, 0.16]);
 
   pages.push(cmds.join("\n"));
 
