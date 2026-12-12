@@ -14,6 +14,7 @@ export default function ProductSearchSelect({
   onChange,
   placeholder,
   disabled = false,
+  fallbackLabel = "",
 }) {
   const { t } = useLanguage();
   const containerRef = useRef(null);
@@ -33,9 +34,9 @@ export default function ProductSearchSelect({
   // Sync display query when external value changes and dropdown is closed
   useEffect(() => {
     if (!isOpen) {
-      setQuery(selectedProduct ? `${selectedProduct.name} (${selectedProduct.sku})` : "");
+      setQuery(selectedProduct ? `${selectedProduct.name} (${selectedProduct.sku})` : (value ? fallbackLabel : ""));
     }
-  }, [selectedProduct, isOpen]);
+  }, [selectedProduct, isOpen, value, fallbackLabel]);
 
   const filtered = useMemo(() => {
     const q = query.trim().toLowerCase();
@@ -64,14 +65,22 @@ export default function ProductSearchSelect({
     if (!containerRef.current) return;
     const rect = containerRef.current.getBoundingClientRect();
     const spaceBelow = window.innerHeight - rect.bottom;
-    const estHeight = Math.min(264, filtered.length === 0 ? 64 : filtered.length * 52 + 12);
+    const estHeight = Math.min(288, filtered.length === 0 ? 64 : filtered.length * 56 + 12);
     const openUpwards = spaceBelow < estHeight && rect.top > estHeight;
+    const desiredWidth = Math.min(
+      window.innerWidth - 24,
+      Math.max(rect.width, 440)
+    );
+    const clampedLeft = Math.max(
+      12,
+      Math.min(rect.left, window.innerWidth - desiredWidth - 12)
+    );
 
     setCoords({
       top: openUpwards ? null : rect.bottom + 4,
       bottom: openUpwards ? window.innerHeight - rect.top + 4 : null,
-      left: rect.left,
-      width: Math.max(rect.width, 320),
+      left: clampedLeft,
+      width: desiredWidth,
       openUpwards,
     });
   }
@@ -155,6 +164,7 @@ export default function ProductSearchSelect({
           type="text"
           disabled={disabled}
           value={query}
+          title={selectedProduct ? selectedProduct.name : query}
           placeholder={
             placeholder ||
             t("shipments.searchProductPlaceholder", "Type product name or SKU...")
@@ -174,7 +184,7 @@ export default function ProductSearchSelect({
             setHighlightIdx(0);
           }}
           onKeyDown={handleKeyDown}
-          className={`w-full pl-8 pr-12 py-1.5 border rounded-lg text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 ${
+          className={`w-full pl-8 pr-11 py-2 border rounded-lg text-xs font-semibold transition-colors focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 ${
             disabled
               ? "bg-slate-100 text-slate-500 border-slate-200 cursor-not-allowed"
               : "bg-white text-slate-900 border-slate-200 hover:border-slate-300"
@@ -205,6 +215,11 @@ export default function ProductSearchSelect({
           </button>
         </div>
       </div>
+      {selectedProduct && !isOpen && selectedProduct.name.length > 38 && (
+        <p className="text-[10px] font-semibold text-indigo-700 leading-tight mt-1 break-words px-0.5">
+          {selectedProduct.name}
+        </p>
+      )}
 
       {isOpen &&
         !disabled &&
@@ -246,10 +261,10 @@ export default function ProductSearchSelect({
                       }`}
                     >
                       <div className="min-w-0 flex-1">
-                        <div className="flex items-center gap-1.5">
-                          <span className="font-bold text-slate-900 truncate">{p.name}</span>
+                        <div className="flex items-start justify-between gap-1.5">
+                          <span className="font-bold text-slate-900 break-words leading-snug">{p.name}</span>
                           <span
-                            className={`px-1.5 py-0.2 rounded text-[9px] font-bold border shrink-0 ${
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border shrink-0 mt-0.5 ${
                               isPromo
                                 ? "bg-amber-50 text-amber-700 border-amber-200"
                                 : "bg-indigo-50 text-indigo-700 border-indigo-200"
@@ -260,7 +275,7 @@ export default function ProductSearchSelect({
                               : t("products.medicines", "Medicine")}
                           </span>
                         </div>
-                        <div className="text-[10px] text-slate-500 font-mono mt-0.5 truncate">
+                        <div className="text-[10px] text-slate-500 font-mono mt-0.5 break-words">
                           {p.sku}
                           {p.product_packaging ? ` • ${p.product_packaging}` : ""}
                           {` • ${p.units_per_carton || 1} ${t("common.units", "units")}/ctn`}

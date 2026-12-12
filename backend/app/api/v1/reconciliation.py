@@ -111,12 +111,13 @@ def sync_session_calculations(db: Session, session: InventorySession):
         if display_entry:
             r.display_count = display_entry.quantity
 
-        # 4. Inward Arrivals (Verified Sea + Local Deliveries)
+        # 4. Inward Arrivals (Verified Sea + Local Deliveries, excluding soft-deleted)
         arr_sum = db.query(func.sum(ShipmentArrivalItem.units_received)).join(ShipmentArrival).filter(
             ShipmentArrival.warehouse_id == wh_id,
             ShipmentArrival.received_date == target_date,
             ShipmentArrivalItem.product_id == r.product_id,
-            ShipmentArrival.status == "VERIFIED"
+            ShipmentArrival.status == "VERIFIED",
+            ShipmentArrival.is_deleted == False
         ).scalar() or 0
 
         # Inward inter-warehouse transfers approved

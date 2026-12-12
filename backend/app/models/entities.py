@@ -210,8 +210,39 @@ class ShipmentArrival(Base):
     status = Column(String(30), default="VERIFIED")
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
+    is_edited = Column(Boolean, default=False, nullable=False)
+    edit_count = Column(Integer, default=0, nullable=False)
+    edited_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    edited_at = Column(DateTime(timezone=True), nullable=True)
+    edit_reason = Column(String(255), nullable=True)
+
+    is_deleted = Column(Boolean, default=False, nullable=False)
+    deleted_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    deleted_at = Column(DateTime(timezone=True), nullable=True)
+    delete_reason = Column(String(255), nullable=True)
+
     warehouse = relationship("Warehouse", back_populates="arrivals")
     items = relationship("ShipmentArrivalItem", back_populates="arrival", cascade="all, delete-orphan")
+    receiver = relationship("User", foreign_keys=[received_by])
+    editor = relationship("User", foreign_keys=[edited_by])
+    deleter = relationship("User", foreign_keys=[deleted_by])
+    audit_logs = relationship("ShipmentArrivalAuditLog", back_populates="arrival", cascade="all, delete-orphan")
+
+
+class ShipmentArrivalAuditLog(Base):
+    __tablename__ = "shipment_arrival_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    arrival_id = Column(Integer, ForeignKey("shipment_arrivals.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(30), nullable=False) # 'EDIT' or 'SOFT_DELETE'
+    performed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    performed_at = Column(DateTime(timezone=True), server_default=func.now())
+    reason = Column(String(255), nullable=False)
+    previous_snapshot = Column(JSON, nullable=True)
+    new_snapshot = Column(JSON, nullable=True)
+
+    arrival = relationship("ShipmentArrival", back_populates="audit_logs")
+    actor = relationship("User", foreign_keys=[performed_by])
 
 class ShipmentArrivalItem(Base):
     __tablename__ = "shipment_arrival_items"
@@ -240,6 +271,7 @@ class Transfer(Base):
     to_warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False)
     dispatched_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     transfer_date = Column(Date, nullable=True) # Selected Transfer Initiation Date
+    lot_size = Column(String(100), nullable=True)
     dispatched_at = Column(DateTime(timezone=True), server_default=func.now())
     driver_name = Column(String(100), nullable=True)
     vehicle_plate = Column(String(50), nullable=True)
@@ -257,7 +289,9 @@ class TransferItem(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     transfer_id = Column(Integer, ForeignKey("transfers.id", ondelete="CASCADE"), nullable=False)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=True)
+    item_category = Column(String(30), default="MEDICINE", nullable=False) # 'MEDICINE' or 'GIFT_ARTICLE'
+    custom_item_name = Column(String(150), nullable=True)
     batch_number = Column(String(50), nullable=True)
     carton_packing = Column(Integer, default=1, nullable=False) # Carton Packing (How much Qty in a Carton)
     cartons_dispatched = Column(Integer, default=0, nullable=False) # Quantity of Cartons

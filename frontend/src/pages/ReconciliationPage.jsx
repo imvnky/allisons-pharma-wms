@@ -22,7 +22,8 @@ import {
 
 export default function ReconciliationPage() {
   const { user, activeWarehouse } = useAuth();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
   const [sheetData, setSheetData] = useState(null);
   const [search, setSearch] = useState("");
@@ -159,7 +160,7 @@ export default function ReconciliationPage() {
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{t("common.exportCsv", "Export CSV")}</span>
+            <span>{isPt ? "Imprimir / PDF" : t("common.printPdf", "Print / PDF")}</span>
           </button>
 
           {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") && (
@@ -311,7 +312,9 @@ export default function ReconciliationPage() {
                     {/* 2. Description & Pack */}
                     <td className="p-3">
                       <div className="font-bold text-slate-900">{r.product_name}</div>
-                      <div className="text-[10px] text-slate-400">Pack of {r.pack_size} units</div>
+                      <div className="text-[10px] text-slate-400">
+                        {isPt ? `Emb. de ${r.pack_size} unid.` : `Pack of ${r.pack_size} units`}
+                      </div>
                     </td>
 
                     {/* 3. Opening */}
@@ -399,7 +402,7 @@ export default function ReconciliationPage() {
                       <div className="flex items-center gap-1">
                         <input
                           type="text"
-                          placeholder="Supervisor note..."
+                          placeholder={t("common.remarks", "Remarks...")}
                           value={editingRemarks[r.record_id] ?? r.remarks ?? ""}
                           onChange={(e) =>
                             setEditingRemarks({

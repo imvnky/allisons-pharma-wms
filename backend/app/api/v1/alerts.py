@@ -57,7 +57,10 @@ def calculate_warehouse_fefo_batches(
             func.coalesce(func.sum(TransferItem.dispatched_qty), 0)
         )
         .join(Transfer, TransferItem.transfer_id == Transfer.id)
-        .filter(Transfer.from_warehouse_id == warehouse_id)
+        .filter(
+            Transfer.from_warehouse_id == warehouse_id,
+            TransferItem.product_id.isnot(None)
+        )
         .group_by(TransferItem.product_id)
         .all()
     )
@@ -70,7 +73,7 @@ def calculate_warehouse_fefo_batches(
 
         total_outflow = sales_by_product.get(prod.id, 0) + outward_trf_by_product.get(prod.id, 0)
 
-        # Inflow 1: Verified arrivals at this warehouse
+        # Inflow 1: Verified arrivals at this warehouse (excluding soft-deleted)
         arrival_items = (
             db.query(ShipmentArrivalItem)
             .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
@@ -78,6 +81,7 @@ def calculate_warehouse_fefo_batches(
                 ShipmentArrival.warehouse_id == warehouse_id,
                 ShipmentArrivalItem.product_id == prod.id,
                 ShipmentArrival.status == "VERIFIED",
+                ShipmentArrival.is_deleted == False,
                 ShipmentArrivalItem.expiry_date.isnot(None)
             )
             .order_by(ShipmentArrivalItem.expiry_date.asc(), ShipmentArrivalItem.id.asc())

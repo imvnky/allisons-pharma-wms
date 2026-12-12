@@ -9,7 +9,12 @@ from app.models.entities import (
 )
 
 def run_migrations():
-    """Idempotently adds any newly introduced columns to existing PostgreSQL production tables."""
+    """Idempotently creates new tables and adds newly introduced columns to PostgreSQL."""
+    try:
+        Base.metadata.create_all(bind=engine)
+    except Exception as e:
+        print(f"[Table Create Notice] {e}")
+
     try:
         with engine.connect() as conn:
             if engine.dialect.name == "postgresql":
@@ -18,6 +23,18 @@ def run_migrations():
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS lot_size VARCHAR(100);
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS freight_type VARCHAR(50) DEFAULT 'CONTAINER';
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS is_edited BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS edit_count INTEGER DEFAULT 0;
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS edited_by INTEGER REFERENCES users(id);
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS edited_at TIMESTAMPTZ;
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS edit_reason VARCHAR(255);
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS is_deleted BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS deleted_by INTEGER REFERENCES users(id);
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS deleted_at TIMESTAMPTZ;
+                    ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS delete_reason VARCHAR(255);
+                    UPDATE shipment_arrivals SET is_edited = FALSE WHERE is_edited IS NULL;
+                    UPDATE shipment_arrivals SET edit_count = 0 WHERE edit_count IS NULL;
+                    UPDATE shipment_arrivals SET is_deleted = FALSE WHERE is_deleted IS NULL;
 
                     ALTER TABLE shipment_arrival_items ADD COLUMN IF NOT EXISTS total_cartons INTEGER DEFAULT 0;
                     ALTER TABLE shipment_arrival_items ADD COLUMN IF NOT EXISTS total_units INTEGER DEFAULT 0;
@@ -27,9 +44,14 @@ def run_migrations():
                     ALTER TABLE shipment_arrival_items ALTER COLUMN expiry_date DROP NOT NULL;
 
                     ALTER TABLE transfers ADD COLUMN IF NOT EXISTS transfer_date DATE;
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS lot_size VARCHAR(100);
 
                     ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS carton_packing INTEGER DEFAULT 1;
                     ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS cartons_dispatched INTEGER DEFAULT 0;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS item_category VARCHAR(30) DEFAULT 'MEDICINE';
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS custom_item_name VARCHAR(150);
+                    ALTER TABLE transfer_items ALTER COLUMN product_id DROP NOT NULL;
+                    UPDATE transfer_items SET item_category = 'MEDICINE' WHERE item_category IS NULL;
 
                     ALTER TABLE inventory_sessions ADD COLUMN IF NOT EXISTS audit_cycle_number VARCHAR(50);
                     ALTER TABLE physical_counts ADD COLUMN IF NOT EXISTS ticket_number VARCHAR(50);
