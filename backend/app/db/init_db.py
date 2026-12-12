@@ -34,11 +34,65 @@ def run_migrations():
                     ALTER TABLE physical_counts ADD COLUMN IF NOT EXISTS request_id VARCHAR(50);
                     ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS docket_number VARCHAR(50);
                     ALTER TABLE api_logs ADD COLUMN IF NOT EXISTS request_id VARCHAR(50);
+
+                    ALTER TABLE products ADD COLUMN IF NOT EXISTS product_type VARCHAR(50) DEFAULT 'Medicines';
+                    ALTER TABLE products ADD COLUMN IF NOT EXISTS product_packaging VARCHAR(100);
+                    ALTER TABLE products ALTER COLUMN category TYPE VARCHAR(100);
+                    ALTER TABLE products ALTER COLUMN unit_of_measure TYPE VARCHAR(50);
+                    UPDATE products SET product_type = 'Medicines' WHERE product_type IS NULL;
                 """))
                 conn.commit()
                 print("Database columns verified and migrated successfully.")
     except Exception as e:
         print(f"[Migration Notice] {e}")
+
+    ensure_product_lookups()
+
+
+def ensure_product_lookups():
+    """Idempotently ensures THERAPEUTIC_CLASS and UNIT_OF_MEASURE lookup dictionaries exist."""
+    db: Session = SessionLocal()
+    try:
+        # 1. Therapeutic Class / Category
+        if not db.query(LookupType).filter(LookupType.code == "THERAPEUTIC_CLASS").first():
+            db.add(LookupType(code="THERAPEUTIC_CLASS", name="Therapeutic Class / Category"))
+            db.flush()
+            default_classes = [
+                "Antibiotics", "Analgesics & Anti-inflammatory", "Antimalarials",
+                "Anthelmintics (Desparasitantes)", "Antifungals (Dermatologia)",
+                "Vitamins & Nutritional Supplements", "Gastrointestinal & Antiulcer",
+                "Respiratory & Cough", "Medical Devices & Consumables",
+                "Electrolytes & Rehydration", "Appetite Stimulants & Tonics",
+                "ENT / Nasal Decongestants", "General Medicine"
+            ]
+            # Also include any existing distinct categories from products table
+            prod_cats = [c[0] for c in db.query(Product.category).distinct().all() if c[0] and c[0] != "Promotional Articles"]
+            all_classes = sorted(list(set(default_classes + prod_cats)))
+            for idx, cls_name in enumerate(all_classes, start=1):
+                key = cls_name.upper().replace("&", "AND").replace("/", "_").replace("(", "").replace(")", "").replace(" ", "_")[:50]
+                db.add(LookupValue(lookup_type_code="THERAPEUTIC_CLASS", key=key, label=cls_name, sort_order=idx))
+
+        # 2. Unit of Measure
+        if not db.query(LookupType).filter(LookupType.code == "UNIT_OF_MEASURE").first():
+            db.add(LookupType(code="UNIT_OF_MEASURE", name="Unit of Measure"))
+            db.flush()
+            uoms = [
+                ("BOX", "Box (Carton Internal)"),
+                ("BOTTLE", "Syrup Bottle"),
+                ("VIAL", "Injectable Vial"),
+                ("BLISTER_STRIP", "Blister / Strip"),
+                ("SACHET", "Sachet"),
+                ("PIECE_UNIT", "Piece / Unit"),
+            ]
+            for idx, (k, lbl) in enumerate(uoms, start=1):
+                db.add(LookupValue(lookup_type_code="UNIT_OF_MEASURE", key=k, label=lbl, sort_order=idx))
+
+        db.commit()
+    except Exception as e:
+        db.rollback()
+        print(f"[Lookup Seed Notice] {e}")
+    finally:
+        db.close()
 
 def init_db():
     print("Creating all database tables...")

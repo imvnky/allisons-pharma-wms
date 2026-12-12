@@ -387,11 +387,12 @@ export default function ShipmentsTransfersPage() {
     e.preventDefault();
     try {
       const res = await apiRequest("/products", "POST", {
+        product_type: "Medicines",
         sku: quickSku.trim().toUpperCase(),
         name: quickName.trim(),
         category: quickCategory.trim(),
         units_per_carton: parseInt(quickPackaging, 10) || 50,
-        unit_of_measure: "Box",
+        unit_of_measure: "Box (Carton Internal)",
         unit_price: 1000
       });
       alert(`Medicine '${quickName}' added to master catalog!`);

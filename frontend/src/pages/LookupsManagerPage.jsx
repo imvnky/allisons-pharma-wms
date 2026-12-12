@@ -10,7 +10,10 @@ import {
   CheckCircle2,
   X,
   Sparkles,
-  BookOpen
+  BookOpen,
+  Trash2,
+  Ban,
+  RotateCcw
 } from "lucide-react";
 
 export default function LookupsManagerPage() {
@@ -56,6 +59,27 @@ export default function LookupsManagerPage() {
       loadLookups();
     } catch (err) {
       alert("Error adding value: " + err.message);
+    }
+  }
+
+  async function handleToggleValue(val) {
+    try {
+      await apiRequest(`/admin/lookups/values/${val.id}/toggle`, "PATCH");
+      loadLookups();
+    } catch (err) {
+      alert("Error toggling option: " + err.message);
+    }
+  }
+
+  async function handleDeleteValue(val) {
+    if (!confirm(`Delete dropdown option "${val.label}" (${val.key})? This will remove it from all dropdowns.`)) {
+      return;
+    }
+    try {
+      await apiRequest(`/admin/lookups/values/${val.id}`, "DELETE");
+      loadLookups();
+    } catch (err) {
+      alert("Error deleting option: " + err.message);
     }
   }
 
@@ -146,11 +170,12 @@ export default function LookupsManagerPage() {
                       <th className="py-3 px-4">Database Key</th>
                       <th className="py-3 px-4">Display Label (Shown in UI Dropdown)</th>
                       <th className="py-3 px-4 text-center">Active Status</th>
+                      <th className="py-3 px-4 text-right">Actions</th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 text-slate-700">
                     {selectedType.values?.map((val) => (
-                      <tr key={val.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={val.id} className={`hover:bg-slate-50/70 transition-colors ${!val.is_active ? "opacity-60 bg-slate-50/40" : ""}`}>
                         <td className="py-3 px-4 text-center font-mono font-bold text-slate-400">
                           {val.sort_order}
                         </td>
@@ -161,10 +186,35 @@ export default function LookupsManagerPage() {
                           {val.label}
                         </td>
                         <td className="py-3 px-4 text-center">
-                          <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                            <Check className="w-3 h-3 text-emerald-600" />
-                            <span>Enabled</span>
-                          </span>
+                          {val.is_active ? (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                              <Check className="w-3 h-3 text-emerald-600" />
+                              <span>Enabled</span>
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                              <Ban className="w-3 h-3 text-slate-400" />
+                              <span>Disabled</span>
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-3 px-4 text-right">
+                          <div className="flex items-center justify-end gap-1.5">
+                            <button
+                              onClick={() => handleToggleValue(val)}
+                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                              title={val.is_active ? "Disable Option" : "Enable Option"}
+                            >
+                              {val.is_active ? <Ban className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                            </button>
+                            <button
+                              onClick={() => handleDeleteValue(val)}
+                              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                              title="Delete Option"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          </div>
                         </td>
                       </tr>
                     ))}

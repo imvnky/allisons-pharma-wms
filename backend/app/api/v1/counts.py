@@ -31,6 +31,11 @@ def submit_physical_count(
     product = db.query(Product).filter(Product.id == payload.product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
+    if not product.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Product '{product.name}' is discontinued and disabled for selection."
+        )
 
     session = get_or_create_session(db, current_user.warehouse_id, date.today())
     if session.status == "INVENTORY_DONE":
