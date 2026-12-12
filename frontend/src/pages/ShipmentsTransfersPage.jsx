@@ -3,7 +3,7 @@ import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import { exportToXlsx } from "../utils/exportUtils";
+import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import { downloadTransferNotePdf } from "../utils/transferNotePdf";
 import ProductSearchSelect from "../components/ProductSearchSelect";
 import ProductFormModal from "../components/ProductFormModal";
@@ -857,7 +857,7 @@ export default function ShipmentsTransfersPage() {
     }
   }
 
-  // --- Excel (.xlsx) Exporters (Strict EN / PT Localization) ---
+  // --- Excel (.xlsx) Exporters (Clean Standard Block Layout, Strict EN / PT) ---
   function exportConsolidatedArrivalsToExcel() {
     if (activeFilteredArrivals.length === 0) {
       alert(t("shipments.noArrivalsExport", "No active shipment arrivals match the selected filter."));
@@ -868,87 +868,155 @@ export default function ShipmentsTransfersPage() {
       ? `Chegadas_Consolidadas_${periodLabel}.xlsx`
       : `Consolidated_Arrivals_${periodLabel}.xlsx`;
 
-    const headers = isPt
+    const S = XLSX_STYLE;
+    const richRows = [];
+    const formatDdMmYyyy = (iso) => {
+      if (!iso) return "";
+      const parts = String(iso).slice(0, 10).split("-");
+      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : iso;
+    };
+
+    const colHeaders = isPt
       ? [
-          "N.º da Remessa",
-          "Data de Chegada",
-          "Tamanho do Lote",
-          "N.º da Fatura",
-          "Modo de Transporte",
+          "Fatura N.º",
           "Contentor / Lote Aéreo",
-          "BL / AWB #",
-          "Armazém",
-          "N.º",
-          "Nome do Produto",
+          "Modo",
+          "BL / AWB e Produto",
           "SKU",
-          "Embalagem (Unid/Cx)",
-          "Caixas Manifestadas",
-          "Unidades Manifestadas",
-          "Caixas Recebidas",
-          "Unidades Recebidas",
-          "Falta (Unidades)",
+          "Embalagem",
+          "T. Cx.",
+          "T. Unid.",
+          "Cx. Rec.",
+          "Unid. Rec.",
+          "Faltas (Unid.)",
           "Lote / Batch",
           "Validade",
-          "Observações",
-          "Estado"
+          "Observações"
         ]
       : [
-          "Shipment Number",
-          "Arrival Date",
-          "Lot Size",
-          "Invoice Number",
+          "Invoice No",
+          "Container / Airlot No",
           "Freight Mode",
-          "Container / Airlot #",
-          "BL / AWB #",
-          "Warehouse",
-          "Sr No",
-          "Product Name",
+          "BL No & Product",
           "SKU",
-          "Packaging (Units/Ctn)",
-          "Total Cartons",
-          "Total Units",
-          "Received Cartons",
-          "Received Units",
+          "PKG",
+          "T.Ctns",
+          "T.Units",
+          "Rcvd.Ctns",
+          "Rcvd.Units",
           "Shortage Units",
-          "Lot / Batch #",
-          "Expiry Date",
-          "Remarks",
-          "Status"
+          "Batch #",
+          "Expiry",
+          "Remarks"
         ];
 
-    const rows = [];
-    activeFilteredArrivals.forEach((arr) => {
+    const colWidths = [18, 18, 13, 34, 18, 15, 11, 13, 12, 13, 14, 14, 13, 24];
+
+    activeFilteredArrivals.forEach((arr, arrIdx) => {
+      const shipNum = arr.shipment_number || arr.arrival_number || "";
       const auditTag = arr.is_edited
         ? isPt ? `EDITADO (${arr.edit_count || 1}x)` : `EDITED (${arr.edit_count || 1}x)`
         : isPt ? "VERIFICADO" : "VERIFIED";
-      (arr.items || []).forEach((it, idx) => {
-        rows.push([
-          arr.shipment_number || arr.arrival_number || "",
-          arr.received_date || "",
-          arr.lot_size || "",
-          arr.invoice_number || "",
-          arr.freight_type || arr.arrival_type || "",
-          arr.container_number || "",
-          arr.tracking_bl_number || "",
-          arr.warehouse_name || "",
-          idx + 1,
-          it.product_name || "",
-          it.sku || "",
-          it.product_packaging || `${it.packaging || 1}`,
-          Number(it.total_cartons) || 0,
-          Number(it.total_units) || 0,
-          Number(it.cartons_received) || 0,
-          Number(it.units_received) || 0,
-          Number(it.shortage_units) || 0,
-          it.batch_number || "",
-          it.expiry_date || "",
-          it.remarks || "",
-          auditTag
-        ]);
+      const whShort = (arr.warehouse_name || "").split("(")[0].trim() || `WH-${arr.warehouse_id}`;
+
+      // 1. Simple Info Banner Row (Light Neutral Slate, black bold text)
+      richRows.push({
+        height: 21,
+        cells: [
+          { v: shipNum, s: S.BANNER_CENTER_BOLD },
+          { v: `${isPt ? "Chegada" : "Arrival"}: ${formatDdMmYyyy(arr.received_date)}`, s: S.BANNER_INFO },
+          { v: `${isPt ? "Lote" : "Lot"}: ${arr.lot_size || "—"}`, s: S.BANNER_INFO },
+          { v: `${isPt ? "Armazém" : "Warehouse"}: ${whShort}`, s: S.BANNER_INFO },
+          { v: `BL / AWB: ${arr.tracking_bl_number || "—"}`, s: S.BANNER_INFO },
+          { v: auditTag, s: S.BANNER_CENTER_BOLD },
+          ...Array.from({ length: 8 }, () => ({ v: "", s: S.BANNER_INFO }))
+        ]
       });
+
+      // 2. Single Colored Column Heading Row
+      richRows.push({
+        height: 23,
+        cells: colHeaders.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+      });
+
+      let blkTotCtns = 0;
+      let blkTotUnits = 0;
+      let blkRecvCtns = 0;
+      let blkRecvUnits = 0;
+      let blkShortage = 0;
+
+      // 3. Normal Plain Data Rows
+      (arr.items || []).forEach((it, idx) => {
+        const tc = Number(it.total_cartons) || 0;
+        const tu = Number(it.total_units) || 0;
+        const rc = Number(it.cartons_received) || 0;
+        const ru = Number(it.units_received) || 0;
+        const sh = Number(it.shortage_units) || 0;
+
+        blkTotCtns += tc;
+        blkTotUnits += tu;
+        blkRecvCtns += rc;
+        blkRecvUnits += ru;
+        blkShortage += sh;
+
+        const pkgText = it.product_packaging || it.unit_of_measure || `${it.packaging || 1}`;
+        richRows.push({
+          height: 19,
+          cells: [
+            { v: idx === 0 ? (arr.invoice_number || "") : "", s: S.CELL_LEFT },
+            { v: idx === 0 ? (arr.container_number || "") : "", s: S.CELL_LEFT },
+            { v: idx === 0 ? (arr.freight_type || arr.arrival_type || "") : "", s: S.CELL_CENTER },
+            { v: it.product_name || "", s: S.CELL_LEFT },
+            { v: it.sku || "", s: S.CELL_CENTER },
+            { v: pkgText, s: S.CELL_CENTER },
+            { v: tc, s: S.CELL_RIGHT },
+            { v: tu, s: S.CELL_RIGHT },
+            { v: rc, s: S.CELL_RIGHT },
+            { v: ru, s: S.CELL_RIGHT },
+            { v: sh > 0 ? sh : 0, s: S.CELL_RIGHT },
+            { v: it.batch_number || "—", s: S.CELL_CENTER },
+            { v: formatDdMmYyyy(it.expiry_date) || "—", s: S.CELL_CENTER },
+            { v: it.remarks || "", s: S.CELL_LEFT }
+          ]
+        });
+      });
+
+      // 4. Clean Neutral Block Totals Row
+      richRows.push({
+        height: 20,
+        cells: [
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: isPt ? "Total" : "Total", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: blkTotCtns, s: S.TOTAL_PLAIN_RIGHT },
+          { v: blkTotUnits, s: S.TOTAL_PLAIN_RIGHT },
+          { v: blkRecvCtns, s: S.TOTAL_PLAIN_RIGHT },
+          { v: blkRecvUnits, s: S.TOTAL_PLAIN_RIGHT },
+          { v: blkShortage, s: S.TOTAL_PLAIN_RIGHT },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL }
+        ]
+      });
+
+      // 5. 3 Blank Rows Gap between every Arrival entry
+      if (arrIdx < activeFilteredArrivals.length - 1) {
+        richRows.push({ height: 16, cells: [] });
+        richRows.push({ height: 16, cells: [] });
+        richRows.push({ height: 16, cells: [] });
+      }
     });
 
-    exportToXlsx(filename, headers, rows, isPt ? "Chegadas" : "Arrivals");
+    exportToXlsx(filename, [
+      {
+        name: isPt ? "Chegadas Consolidadas" : "Consolidated Arrivals",
+        colWidths,
+        richRows
+      }
+    ]);
   }
 
   function formatTransferStatusLabel(statusVal) {
@@ -956,38 +1024,27 @@ export default function ShipmentsTransfersPage() {
     return isPt ? "Em Trânsito" : "In Transit";
   }
 
-  function exportTransferManifestToExcel(trf) {
-    const safeNum = (trf.transfer_number || "TR").replace("/", "_");
-    const filename = isPt
-      ? `Nota_Transferencia_${safeNum}_${trf.transfer_date}.xlsx`
-      : `Transfer_Note_${safeNum}_${trf.transfer_date}.xlsx`;
+  function buildTransferSheetSpec(transferList, sheetName) {
+    const S = XLSX_STYLE;
+    const richRows = [];
+    const formatDdMmYyyy = (iso) => {
+      if (!iso) return "";
+      const parts = String(iso).slice(0, 10).split("-");
+      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : iso;
+    };
 
-    const headers = isPt
+    const colHeaders = isPt
       ? [
-          "N.º da Nota",
-          "Data de Transferência",
-          "Tamanho do Lote",
-          "Armazém de Origem",
-          "Armazém de Destino",
-          "Motorista",
-          "Matrícula do Veículo",
           "Categoria",
           "N.º",
           "Nome do Produto / Artigo",
           "SKU",
-          "Qtd. por Caixa",
+          "Embalagem (Unid/Cx)",
           "Caixas",
           "Unidades",
-          "Estado"
+          "Observações / Notas"
         ]
       : [
-          "Transfer Number",
-          "Transfer Date",
-          "Lot Size",
-          "From Warehouse",
-          "To Warehouse",
-          "Driver Name",
-          "Vehicle Plate",
           "Category",
           "Sr No",
           "Product / Article Name",
@@ -995,53 +1052,114 @@ export default function ShipmentsTransfersPage() {
           "Carton Packing",
           "Quantity of Cartons",
           "Units (Cartons x Packing)",
-          "Status"
+          "Remarks / Notes"
         ];
 
-    const statusLabel = formatTransferStatusLabel(trf.status || "IN_TRANSIT");
-    const rows = [];
+    const colWidths = [24, 10, 36, 18, 20, 18, 22, 26];
 
-    (trf.items || []).forEach((it, idx) => {
-      rows.push([
-        trf.transfer_number,
-        trf.transfer_date,
-        trf.lot_size || "",
-        trf.from_warehouse_name,
-        trf.to_warehouse_name,
-        trf.driver_name,
-        trf.vehicle_plate,
-        isPt ? "Medicamento" : "Medicine",
-        idx + 1,
-        it.product_name,
-        it.sku,
-        it.carton_packing,
-        it.cartons_dispatched,
-        it.dispatched_qty,
-        statusLabel
-      ]);
+    transferList.forEach((trf, trfIdx) => {
+      const statusLabel = formatTransferStatusLabel(trf.status || "IN_TRANSIT");
+      const fromShort = (trf.from_warehouse_name || "").split("(")[0].trim();
+      const toShort = (trf.to_warehouse_name || "").split("(")[0].trim();
+
+      // 1. Simple Info Banner Row
+      richRows.push({
+        height: 21,
+        cells: [
+          { v: trf.transfer_number || "", s: S.BANNER_CENTER_BOLD },
+          { v: `${isPt ? "Data" : "Date"}: ${formatDdMmYyyy(trf.transfer_date)}`, s: S.BANNER_INFO },
+          { v: `${fromShort} -> ${toShort}`, s: S.BANNER_INFO },
+          { v: `${isPt ? "Lote" : "Lot"}: ${trf.lot_size || "—"}`, s: S.BANNER_INFO },
+          { v: `${trf.driver_name || ""} | ${trf.vehicle_plate || ""}`, s: S.BANNER_INFO },
+          { v: statusLabel, s: S.BANNER_CENTER_BOLD },
+          { v: "", s: S.BANNER_INFO },
+          { v: "", s: S.BANNER_INFO }
+        ]
+      });
+
+      // 2. Single Colored Column Heading Row
+      richRows.push({
+        height: 23,
+        cells: colHeaders.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+      });
+
+      let blkCartons = 0;
+      let blkUnits = 0;
+
+      // 3. Normal Plain Medicine Rows
+      (trf.items || []).forEach((it, idx) => {
+        const c = Number(it.cartons_dispatched) || 0;
+        const u = Number(it.dispatched_qty) || 0;
+        blkCartons += c;
+        blkUnits += u;
+        richRows.push({
+          height: 19,
+          cells: [
+            { v: isPt ? "Medicamento" : "Medicine", s: S.CELL_CENTER },
+            { v: idx + 1, s: S.CELL_CENTER },
+            { v: it.product_name || "", s: S.CELL_LEFT },
+            { v: it.sku || "", s: S.CELL_CENTER },
+            { v: Number(it.carton_packing) || 1, s: S.CELL_CENTER },
+            { v: c, s: S.CELL_RIGHT },
+            { v: u, s: S.CELL_RIGHT },
+            { v: idx === 0 ? (trf.notes || "") : "", s: S.CELL_LEFT }
+          ]
+        });
+      });
+
+      // 4. Normal Plain Gift / Substitution Rows
+      (trf.gift_items || []).forEach((g, idx) => {
+        const gc = Number(g.cartons_dispatched) || 0;
+        blkCartons += gc;
+        richRows.push({
+          height: 19,
+          cells: [
+            { v: isPt ? "Artigo para Substituição" : "Gift / Substitution", s: S.CELL_CENTER },
+            { v: idx + 1, s: S.CELL_CENTER },
+            { v: g.custom_item_name || g.product_name || "", s: S.CELL_LEFT },
+            { v: g.sku || "GIFT", s: S.CELL_CENTER },
+            { v: "—", s: S.CELL_CENTER },
+            { v: gc, s: S.CELL_RIGHT },
+            { v: "—", s: S.CELL_CENTER },
+            { v: "", s: S.CELL_LEFT }
+          ]
+        });
+      });
+
+      // 5. Clean Neutral Block Totals Row
+      richRows.push({
+        height: 20,
+        cells: [
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: isPt ? "Total" : "Total", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: blkCartons, s: S.TOTAL_PLAIN_RIGHT },
+          { v: blkUnits, s: S.TOTAL_PLAIN_RIGHT },
+          { v: "", s: S.TOTAL_LABEL }
+        ]
+      });
+
+      // 6. 3 Blank Rows Gap between every Transfer entry
+      if (trfIdx < transferList.length - 1) {
+        richRows.push({ height: 16, cells: [] });
+        richRows.push({ height: 16, cells: [] });
+        richRows.push({ height: 16, cells: [] });
+      }
     });
 
-    (trf.gift_items || []).forEach((g, idx) => {
-      rows.push([
-        trf.transfer_number,
-        trf.transfer_date,
-        trf.lot_size || "",
-        trf.from_warehouse_name,
-        trf.to_warehouse_name,
-        trf.driver_name,
-        trf.vehicle_plate,
-        isPt ? "Artigos para Substituição / Brinde" : "Gift / Promotional Article",
-        idx + 1,
-        g.custom_item_name || g.product_name,
-        g.sku || "GIFT",
-        "—",
-        g.cartons_dispatched,
-        "—",
-        statusLabel
-      ]);
-    });
+    return { name: sheetName, colWidths, richRows };
+  }
 
-    exportToXlsx(filename, headers, rows, isPt ? "Nota de Transferência" : "Transfer Note");
+  function exportTransferManifestToExcel(trf) {
+    const safeNum = (trf.transfer_number || "TR").replace("/", "_");
+    const filename = isPt
+      ? `Nota_Transferencia_${safeNum}_${trf.transfer_date}.xlsx`
+      : `Transfer_Note_${safeNum}_${trf.transfer_date}.xlsx`;
+    exportToXlsx(filename, [
+      buildTransferSheetSpec([trf], isPt ? "Nota de Transferência" : "Transfer Note")
+    ]);
   }
 
   function exportConsolidatedTransfersToExcel() {
@@ -1053,87 +1171,9 @@ export default function ShipmentsTransfersPage() {
     const filename = isPt
       ? `Transferencias_Consolidadas_${periodLabel}.xlsx`
       : `Consolidated_Transfers_${periodLabel}.xlsx`;
-
-    const headers = isPt
-      ? [
-          "N.º da Nota",
-          "Data de Transferência",
-          "Tamanho do Lote",
-          "Armazém de Origem",
-          "Armazém de Destino",
-          "Motorista",
-          "Matrícula",
-          "Categoria",
-          "N.º",
-          "Nome do Produto / Artigo",
-          "SKU",
-          "Qtd. por Caixa",
-          "Caixas",
-          "Unidades",
-          "Estado"
-        ]
-      : [
-          "Transfer Number",
-          "Transfer Date",
-          "Lot Size",
-          "From Warehouse",
-          "To Warehouse",
-          "Driver Name",
-          "Vehicle Plate",
-          "Category",
-          "Sr No",
-          "Product / Article Name",
-          "SKU",
-          "Carton Packing",
-          "Quantity of Cartons",
-          "Units (Cartons x Packing)",
-          "Status"
-        ];
-
-    const rows = [];
-    filteredTransfers.forEach((trf) => {
-      const statusLabel = formatTransferStatusLabel(trf.status || "IN_TRANSIT");
-      (trf.items || []).forEach((it, idx) => {
-        rows.push([
-          trf.transfer_number,
-          trf.transfer_date,
-          trf.lot_size || "",
-          trf.from_warehouse_name,
-          trf.to_warehouse_name,
-          trf.driver_name,
-          trf.vehicle_plate,
-          isPt ? "Medicamento" : "Medicine",
-          idx + 1,
-          it.product_name,
-          it.sku,
-          it.carton_packing,
-          it.cartons_dispatched,
-          it.dispatched_qty,
-          statusLabel
-        ]);
-      });
-      (trf.gift_items || []).forEach((g, idx) => {
-        rows.push([
-          trf.transfer_number,
-          trf.transfer_date,
-          trf.lot_size || "",
-          trf.from_warehouse_name,
-          trf.to_warehouse_name,
-          trf.driver_name,
-          trf.vehicle_plate,
-          isPt ? "Artigos para Substituição" : "Gift / Promotional Article",
-          idx + 1,
-          g.custom_item_name || g.product_name,
-          g.sku || "GIFT",
-          "—",
-          g.cartons_dispatched,
-          "—",
-          statusLabel
-        ]);
-      });
-    });
-
-    exportToXlsx(filename, headers, rows, isPt ? "Transferências" : "Consolidated Transfers");
+    exportToXlsx(filename, [
+      buildTransferSheetSpec(filteredTransfers, isPt ? "Transferências" : "Consolidated Transfers")
+    ]);
   }
 
   async function handleProductCreated(newProd) {
@@ -1542,7 +1582,7 @@ export default function ShipmentsTransfersPage() {
                 className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
               >
                 <FileSpreadsheet className="w-3.5 h-3.5" />
-                <span>{t("shipments.exportConsolidatedTransfers", "Export Consolidated Excel (.xlsx)")}</span>
+                <span>{t("common.exportExcel", "Export Excel")}</span>
               </button>
             </div>
           </div>

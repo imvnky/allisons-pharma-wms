@@ -334,6 +334,9 @@ export const XLSX_STYLE = {
   TOTAL_RED_CENTER: 14,
   GRAND_SUMMARY: 15,
   BL_SUBHEADER: 16,
+  SLATE_HEADER: 17,
+  TOTAL_PLAIN_RIGHT: 18,
+  BANNER_CENTER_BOLD: 19,
 };
 
 function buildStylesXml() {
@@ -393,6 +396,9 @@ function buildStylesXml() {
     `<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 14 TOTAL_RED_CENTER
     `<xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 15 GRAND_SUMMARY
     `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 16 BL_SUBHEADER
+    `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`, // 17 SLATE_HEADER
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 18 TOTAL_PLAIN_RIGHT
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 19 BANNER_CENTER_BOLD
   ];
 
   return (
