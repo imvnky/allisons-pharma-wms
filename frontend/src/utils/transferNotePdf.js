@@ -64,7 +64,6 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
   const labels = isPt
     ? {
         company: "AMALDINA COMÉRCIO GERAL, LDA",
-        subtitle: "Divisão Farmacêutica • Alisons WMS",
         addr1: "Rua Direita de Cacuaco, Km 9, Bairro Mulemba",
         addr2: "Contribuinte Nº 5417088921 • Luanda, Angola",
         dateLabel: "Data",
@@ -91,7 +90,6 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
       }
     : {
         company: "AMALDINA COMÉRCIO GERAL, LDA",
-        subtitle: "Pharmaceutical Division • Alisons WMS",
         addr1: "Rua Direita de Cacuaco, Km 9, Bairro Mulemba",
         addr2: "Tax ID (NIF): 5417088921 • Luanda, Angola",
         dateLabel: "Date",
@@ -163,11 +161,10 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
     drawRect(margin, yTop - headerH, leftW, headerH, null, [0.15, 0.15, 0.15], 1.1);
     drawRect(margin + leftW, yTop - headerH, rightW, headerH, null, [0.15, 0.15, 0.15], 1.1);
 
-    drawText(labels.company, margin + 8, yTop - 18, "F2", 13, [0.72, 0.12, 0.12]);
-    drawText(labels.subtitle, margin + 8, yTop - 32, "F2", 8.5, [0.22, 0.25, 0.55]);
-    drawText(labels.addr1, margin + 8, yTop - 46, "F1", 8.5);
-    drawText(labels.addr2, margin + 8, yTop - 58, "F1", 8.5);
-    drawText(`${labels.driverLabel}: ${transfer.driver_name || "-"}   |   ${labels.plateLabel}: ${transfer.vehicle_plate || "-"}`, margin + 8, yTop - 72, "F1", 8);
+    drawText(labels.company, margin + 8, yTop - 20, "F2", 13.5, [0.72, 0.12, 0.12]);
+    drawText(labels.addr1, margin + 8, yTop - 38, "F1", 8.5);
+    drawText(labels.addr2, margin + 8, yTop - 52, "F1", 8.5);
+    drawText(`${labels.driverLabel}: ${transfer.driver_name || "-"}   |   ${labels.plateLabel}: ${transfer.vehicle_plate || "-"}`, margin + 8, yTop - 68, "F1", 8);
 
     // Right Box rows (Date / Tr. Note / Lot)
     const rx = margin + leftW;

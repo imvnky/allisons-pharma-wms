@@ -1,8 +1,9 @@
 import React, { useState, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import { exportToXlsx } from "../utils/exportUtils";
+import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import { downloadTransferNotePdf } from "../utils/transferNotePdf";
 import ProductSearchSelect from "../components/ProductSearchSelect";
 import ProductFormModal from "../components/ProductFormModal";
@@ -951,87 +952,203 @@ export default function ShipmentsTransfersPage() {
       ? `Chegadas_Consolidadas_${periodLabel}.xlsx`
       : `Consolidated_Arrivals_${periodLabel}.xlsx`;
 
-    const headers = isPt
+    const S = XLSX_STYLE;
+    const richRows = [];
+    const formatDdMmYyyy = (iso) => {
+      if (!iso) return "";
+      const parts = String(iso).slice(0, 10).split("-");
+      return parts.length === 3 ? `${parts[2]}-${parts[1]}-${parts[0]}` : iso;
+    };
+
+    const greenHeaders = isPt
       ? [
-          "N.º da Remessa",
-          "Data de Chegada",
-          "Tamanho do Lote",
-          "N.º da Fatura",
-          "Modo de Transporte",
+          "Fatura N.º",
           "Contentor / Lote Aéreo",
-          "BL / AWB #",
-          "Fornecedor / Porto",
-          "N.º",
-          "Nome do Produto",
+          "Modo",
+          "BL / AWB e Produto",
           "SKU",
-          "Embalagem (Unid/Cx)",
-          "Caixas Manifestadas",
-          "Unidades Manifestadas",
-          "Caixas Recebidas",
-          "Unidades Recebidas",
-          "Falta (Unidades)",
+          "Embalagem",
+          "T. Cx.",
+          "T. Unid.",
+          "Cx. Rec.",
+          "Unid. Rec.",
+          "Faltas (Unid.)",
           "Lote / Batch",
           "Validade",
-          "Observações",
-          "Estado de Auditoria"
+          "Observações"
         ]
       : [
-          "Shipment Number",
-          "Arrival Date",
-          "Lot Size",
-          "Invoice Number",
+          "Facture / Invoice No",
+          "Container / Airlot No",
           "Freight Mode",
-          "Container / Airlot #",
-          "BL / AWB #",
-          "Supplier / Port",
-          "Sr No",
-          "Product Name",
+          "BL No & Product",
           "SKU",
-          "Packaging (Units/Ctn)",
-          "Total Cartons",
-          "Total Units",
-          "Received Cartons",
-          "Received Units",
+          "PKG",
+          "T.Ctns",
+          "T.Units",
+          "Rcvd.Ctns",
+          "Rcvd.Units",
           "Shortage Units",
-          "Lot / Batch #",
-          "Expiry Date",
-          "Remarks",
-          "Audit Status"
+          "Batch #",
+          "Expiry",
+          "Remarks"
         ];
 
-    const rows = [];
+    const colWidths = [18, 18, 13, 34, 18, 15, 11, 13, 12, 13, 14, 14, 13, 24];
+
+    let grandTotalCtns = 0;
+    let grandTotalUnits = 0;
+    let grandRecvCtns = 0;
+    let grandRecvUnits = 0;
+    let grandShortage = 0;
+
     activeFilteredArrivals.forEach((arr) => {
+      const shipNum = arr.shipment_number || arr.arrival_number || "";
       const auditTag = arr.is_edited
         ? isPt ? `EDITADO (${arr.edit_count || 1}x)` : `EDITED (${arr.edit_count || 1}x)`
         : isPt ? "VERIFICADO" : "VERIFIED";
-      (arr.items || []).forEach((it, idx) => {
-        rows.push([
-          arr.shipment_number || arr.arrival_number,
-          arr.received_date,
-          arr.lot_size || "",
-          arr.invoice_number,
-          arr.freight_type || arr.arrival_type,
-          arr.container_number,
-          arr.tracking_bl_number,
-          arr.supplier_name || "",
-          idx + 1,
-          it.product_name,
-          it.sku,
-          it.packaging,
-          it.total_cartons,
-          it.total_units,
-          it.cartons_received,
-          it.units_received,
-          it.shortage_units,
-          it.batch_number || "",
-          it.expiry_date || "",
-          it.remarks || "",
-          auditTag
-        ]);
+      const whShort = (arr.warehouse_name || "").split("(")[0].trim() || `WH-${arr.warehouse_id}`;
+
+      // 1. Top Banner Row (Shipment #, Date, Lot, Warehouse, Audit Status)
+      richRows.push({
+        height: 22,
+        cells: [
+          { v: shipNum, s: S.BANNER_ID },
+          { v: isPt ? "Chegada -" : "Arrival -", s: S.BANNER_INFO },
+          { v: formatDdMmYyyy(arr.received_date), s: S.BANNER_HIGHLIGHT },
+          { v: `${isPt ? "Lote" : "Lot"}: ${arr.lot_size || "—"}`, s: S.BANNER_HIGHLIGHT },
+          { v: `${isPt ? "Armazém" : "Warehouse"}: ${whShort}`, s: S.BANNER_HIGHLIGHT },
+          { v: auditTag, s: S.BANNER_INFO },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN },
+          { v: "", s: S.PLAIN }
+        ]
       });
+
+      // 2. Green Sub-Header Row
+      richRows.push({
+        height: 24,
+        cells: greenHeaders.map((h) => ({ v: h, s: S.GREEN_HEADER }))
+      });
+
+      // 3. BL / AWB Number Row right above line items
+      richRows.push({
+        height: 19,
+        cells: [
+          { v: "", s: S.CELL_LEFT },
+          { v: "", s: S.CELL_LEFT },
+          { v: "", s: S.CELL_LEFT },
+          { v: arr.tracking_bl_number ? `BL / AWB: ${arr.tracking_bl_number}` : "BL / AWB: —", s: S.BL_SUBHEADER },
+          ...Array.from({ length: 10 }, () => ({ v: "", s: S.CELL_LEFT }))
+        ]
+      });
+
+      let blkTotCtns = 0;
+      let blkTotUnits = 0;
+      let blkRecvCtns = 0;
+      let blkRecvUnits = 0;
+      let blkShortage = 0;
+
+      const itemsList = arr.items || [];
+      itemsList.forEach((it, idx) => {
+        const tc = Number(it.total_cartons) || 0;
+        const tu = Number(it.total_units) || 0;
+        const rc = Number(it.cartons_received) || 0;
+        const ru = Number(it.units_received) || 0;
+        const sh = Number(it.shortage_units) || 0;
+
+        blkTotCtns += tc;
+        blkTotUnits += tu;
+        blkRecvCtns += rc;
+        blkRecvUnits += ru;
+        blkShortage += sh;
+
+        const pkgText = it.product_packaging || it.unit_of_measure || `${it.packaging || 1} un/cx`;
+        richRows.push({
+          height: 19,
+          cells: [
+            { v: idx === 0 ? (arr.invoice_number || "") : "", s: idx === 0 ? S.CELL_BOLD_LEFT : S.CELL_LEFT },
+            { v: idx === 0 ? (arr.container_number || "") : "", s: idx === 0 ? S.CELL_BOLD_LEFT : S.CELL_LEFT },
+            { v: idx === 0 ? (arr.freight_type || arr.arrival_type || "") : "", s: S.CELL_CENTER },
+            { v: it.product_name || "", s: S.CELL_BOLD_LEFT },
+            { v: it.sku || "", s: S.CELL_CENTER },
+            { v: pkgText, s: S.CELL_CENTER },
+            { v: tc, s: S.CELL_RIGHT },
+            { v: tu, s: S.CELL_RIGHT },
+            { v: rc, s: S.CELL_RIGHT },
+            { v: ru, s: S.CELL_RIGHT },
+            { v: sh > 0 ? -sh : "NIL", s: S.CELL_RED_CENTER },
+            { v: it.batch_number || "—", s: S.CELL_CENTER },
+            { v: formatDdMmYyyy(it.expiry_date) || "—", s: S.CELL_CENTER },
+            { v: it.remarks || "", s: S.CELL_LEFT }
+          ]
+        });
+      });
+
+      grandTotalCtns += blkTotCtns;
+      grandTotalUnits += blkTotUnits;
+      grandRecvCtns += blkRecvCtns;
+      grandRecvUnits += blkRecvUnits;
+      grandShortage += blkShortage;
+
+      // 4. Shipment Block Totals Row
+      richRows.push({
+        height: 20,
+        cells: [
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: isPt ? "Total de Caixas e Unidades" : "Total Ctns & Units", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: blkTotCtns, s: S.TOTAL_BLUE },
+          { v: blkTotUnits, s: S.TOTAL_BLUE },
+          { v: blkRecvCtns, s: S.TOTAL_GREEN },
+          { v: blkRecvUnits, s: S.TOTAL_GREEN },
+          { v: blkShortage > 0 ? -blkShortage : "NIL", s: S.TOTAL_RED_CENTER },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL }
+        ]
+      });
+
+      // Spacer Row between shipments
+      richRows.push({ height: 14, cells: [{ v: "", s: S.PLAIN }] });
     });
 
-    exportToXlsx(filename, headers, rows, isPt ? "Chegadas Consolidadas" : "Consolidated Arrivals");
+    // 5. Grand Summary Row across all exported Shipments
+    richRows.push({
+      height: 24,
+      cells: [
+        { v: isPt ? "RESUMO GERAL" : "GRAND TOTAL", s: S.GRAND_SUMMARY },
+        { v: `${activeFilteredArrivals.length} ${isPt ? "Remessas" : "Shipments"}`, s: S.GRAND_SUMMARY },
+        { v: "", s: S.GRAND_SUMMARY },
+        { v: isPt ? "Total Consolidado do Período" : "Period Consolidated Total", s: S.GRAND_SUMMARY },
+        { v: "", s: S.GRAND_SUMMARY },
+        { v: "", s: S.GRAND_SUMMARY },
+        { v: grandTotalCtns, s: S.TOTAL_BLUE },
+        { v: grandTotalUnits, s: S.TOTAL_BLUE },
+        { v: grandRecvCtns, s: S.TOTAL_GREEN },
+        { v: grandRecvUnits, s: S.TOTAL_GREEN },
+        { v: grandShortage > 0 ? -grandShortage : "NIL", s: S.TOTAL_RED_CENTER },
+        { v: "", s: S.GRAND_SUMMARY },
+        { v: "", s: S.GRAND_SUMMARY },
+        { v: "", s: S.GRAND_SUMMARY }
+      ]
+    });
+
+    exportToXlsx(filename, [
+      {
+        name: isPt ? "Chegadas Consolidadas" : "Consolidated Arrivals",
+        colWidths,
+        richRows
+      }
+    ]);
   }
 
   function formatTransferStatusLabel(statusVal) {
@@ -1472,8 +1589,10 @@ export default function ShipmentsTransfersPage() {
                     return (
                       <tr
                         key={a.id}
-                        className={`transition-colors ${
-                          isDeleted ? "bg-slate-50/80 opacity-65" : "hover:bg-slate-50/60"
+                        onClick={() => setViewArrivalModal(a)}
+                        title={t("shipments.clickManifestHint", "Click to view full arrival manifest")}
+                        className={`transition-colors cursor-pointer ${
+                          isDeleted ? "bg-slate-50/80 opacity-65 hover:bg-slate-100/80" : "hover:bg-indigo-50/35"
                         }`}
                       >
                         <td className="py-3 px-4">
@@ -1566,7 +1685,7 @@ export default function ShipmentsTransfersPage() {
                           </span>
                         </td>
                         {isSuperAdmin && (
-                          <td className="py-3 px-4 text-right">
+                          <td className="py-3 px-4 text-right" onClick={(e) => e.stopPropagation()}>
                             {isDeleted ? (
                               <span className="text-[10px] text-slate-400 italic font-semibold">
                                 {t("shipments.audit.archivedRow", "Reversed & Archived")}
@@ -2845,9 +2964,15 @@ export default function ShipmentsTransfersPage() {
           giftItems.reduce((s, g) => s + (parseInt(g.cartons_dispatched, 10) || 0), 0);
         const grandCartons = viewTransferModal.total_cartons ?? medCartons + giftCartons;
 
-        return (
-          <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto print-modal-backdrop">
-            <div className="bento-card max-w-3xl w-full p-6 sm:p-8 space-y-5 my-8 print-portrait-card bg-white shadow-2xl">
+        return createPortal(
+          <div
+            onClick={() => setViewTransferModal(null)}
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto print-modal-backdrop"
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="bento-card max-w-3xl w-full p-6 sm:p-8 space-y-5 my-auto print-portrait-card bg-white shadow-2xl"
+            >
               {/* Action Bar (Hidden on print) */}
               <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 no-print">
                 <div className="flex items-center gap-2">
@@ -2907,7 +3032,6 @@ export default function ShipmentsTransfersPage() {
                       <h1 className="text-base sm:text-lg font-black text-rose-800 tracking-tight uppercase">
                         AMALDINA COMÉRCIO GERAL, LDA
                       </h1>
-                      <div className="text-[11px] font-bold text-slate-800">Alisons WMS</div>
                       <div className="text-[10px] text-slate-700 leading-snug">
                         Rua Direita de Cacuaco, Km 9, Bairro Mulemba
                         <br />
@@ -3106,14 +3230,21 @@ export default function ShipmentsTransfersPage() {
                 </div>
               </div>
             </div>
-          </div>
+          </div>,
+          document.body
         );
       })()}
 
       {/* ================= MODAL 4: VIEW FULL ARRIVAL MANIFEST (READ-ONLY) ================= */}
-      {viewArrivalModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bento-card max-w-4xl w-full p-6 sm:p-8 space-y-5 my-8 bg-white shadow-2xl">
+      {viewArrivalModal && createPortal(
+        <div
+          onClick={() => setViewArrivalModal(null)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bento-card max-w-4xl w-full p-6 sm:p-8 space-y-5 my-auto bg-white shadow-2xl"
+          >
             <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2">
                 <Ship className="w-5 h-5 text-emerald-600" />
@@ -3275,13 +3406,20 @@ export default function ShipmentsTransfersPage() {
               </div>
             </div>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ================= MODAL 4B: SUPER ADMIN SOFT-DELETE CONFIRMATION & IMPACT CHECK ================= */}
-      {deleteArrivalModal && (
-        <div className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-          <div className="bento-card max-w-lg w-full p-6 space-y-4 my-8 bg-white shadow-2xl border-rose-200">
+      {deleteArrivalModal && createPortal(
+        <div
+          onClick={() => setDeleteArrivalModal(null)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bento-card max-w-lg w-full p-6 space-y-4 my-auto bg-white shadow-2xl border-rose-200"
+          >
             <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
               <div className="flex items-center gap-2.5">
                 <div className="w-9 h-9 rounded-xl bg-rose-100 text-rose-700 flex items-center justify-center shrink-0">
@@ -3389,7 +3527,8 @@ export default function ShipmentsTransfersPage() {
               </div>
             </form>
           </div>
-        </div>
+        </div>,
+        document.body
       )}
 
       {/* ================= MODAL 5: SHARED ADD PRODUCT MODAL ================= */}

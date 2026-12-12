@@ -1,8 +1,8 @@
 /**
- * Utilities for exporting structured table rows to CSV and genuine OpenXML Excel (.xlsx).
+ * Utilities for exporting structured table rows and rich styled blocks to CSV and genuine OpenXML Excel (.xlsx).
  * buildXlsxBytes constructs a valid OOXML Workbook (.xlsx) ZIP archive using STORE compression
  * (no external dependencies required), supporting multiple worksheets, auto-sized columns,
- * bold dark-slate header styling, numbers, and UTF-8 XML escaping.
+ * custom cell styles (colors, bold fonts, grid borders, alignment), numbers, and UTF-8 XML escaping.
  */
 
 export function exportToCsv(filename, headers, rows) {
@@ -66,7 +66,75 @@ function sanitizeSheetName(name, fallbackIdx) {
   return cleaned || `Sheet${fallbackIdx + 1}`;
 }
 
-function buildWorksheetXml(headers, rows) {
+function renderXmlCell(val, rIdx, cIdx, styleId) {
+  const ref = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
+  if (typeof val === "number" && Number.isFinite(val)) {
+    return `<c r="${ref}" s="${styleId}"><v>${val}</v></c>`;
+  }
+  const str = val === null || val === undefined ? "" : String(val);
+  return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t xml:space="preserve">${escapeXml(
+    str
+  )}</t></is></c>`;
+}
+
+function buildWorksheetXml(sheet) {
+  // Rich styled worksheet mode (e.g. Consolidated Arrivals block layout)
+  if (Array.isArray(sheet.richRows)) {
+    const richRows = sheet.richRows;
+    const maxCols = richRows.reduce((m, r) => Math.max(m, (r.cells || []).length), 1);
+    const colWidths = Array.from({ length: maxCols }, (_, i) =>
+      sheet.colWidths && sheet.colWidths[i] ? sheet.colWidths[i] : 14
+    );
+
+    if (!sheet.colWidths) {
+      richRows.forEach((r) => {
+        (r.cells || []).forEach((c, idx) => {
+          const val = c && typeof c === "object" && "v" in c ? c.v : c;
+          const len = String(val ?? "").length + 3;
+          if (len > colWidths[idx]) colWidths[idx] = Math.min(len, 42);
+        });
+      });
+    }
+
+    const colsXml = colWidths
+      .map(
+        (w, idx) =>
+          `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`
+      )
+      .join("");
+
+    const rowsXml = richRows.map((rowObj, rIdx) => {
+      const cells = rowObj.cells || [];
+      const htAttr = rowObj.height ? ` ht="${rowObj.height}" customHeight="1"` : "";
+      const cellsXml = cells
+        .map((cell, cIdx) => {
+          if (cell && typeof cell === "object" && "v" in cell) {
+            return renderXmlCell(cell.v, rIdx, cIdx, cell.s ?? 0);
+          }
+          return renderXmlCell(cell, rIdx, cIdx, 0);
+        })
+        .join("");
+      return `<row r="${rIdx + 1}"${htAttr}>${cellsXml}</row>`;
+    });
+
+    const lastCol = colIndexToLetter(Math.max(0, maxCols - 1));
+    const lastRow = Math.max(1, richRows.length);
+
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+      `<dimension ref="A1:${lastCol}${lastRow}"/>` +
+      `<sheetViews><sheetView workbookViewId="0"/></sheetViews>` +
+      `<sheetFormatPr defaultRowHeight="18"/>` +
+      `<cols>${colsXml}</cols>` +
+      `<sheetData>${rowsXml.join("")}</sheetData>` +
+      `</worksheet>`
+    );
+  }
+
+  // Standard flat tabular worksheet mode
+  const headers = sheet.headers || [];
+  const rows = sheet.rows || [];
   const colWidths = headers.map((h) => Math.max(12, String(h ?? "").length + 4));
   rows.forEach((row) => {
     row.forEach((cell, idx) => {
@@ -84,35 +152,24 @@ function buildWorksheetXml(headers, rows) {
     )
     .join("");
 
-  const renderCell = (val, rIdx, cIdx, styleId) => {
-    const ref = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
-    if (typeof val === "number" && Number.isFinite(val)) {
-      return `<c r="${ref}" s="${styleId}"><v>${val}</v></c>`;
-    }
-    const str = val === null || val === undefined ? "" : String(val);
-    return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t xml:space="preserve">${escapeXml(
-      str
-    )}</t></is></c>`;
-  };
-
   const rowsXml = [];
-  if (headers && headers.length) {
+  if (headers.length) {
     const headerCells = headers
-      .map((h, cIdx) => renderCell(h, 0, cIdx, 1))
+      .map((h, cIdx) => renderXmlCell(h, 0, cIdx, 1))
       .join("");
     rowsXml.push(`<row r="1" ht="22" customHeight="1">${headerCells}</row>`);
   }
 
-  const startRowIdx = headers && headers.length ? 1 : 0;
+  const startRowIdx = headers.length ? 1 : 0;
   rows.forEach((row, rOffset) => {
     const rIdx = startRowIdx + rOffset;
     const rowCells = row
-      .map((cell, cIdx) => renderCell(cell, rIdx, cIdx, 0))
+      .map((cell, cIdx) => renderXmlCell(cell, rIdx, cIdx, 0))
       .join("");
     rowsXml.push(`<row r="${rIdx + 1}">${rowCells}</row>`);
   });
 
-  const lastCol = colIndexToLetter(Math.max(0, (headers?.length || 1) - 1));
+  const lastCol = colIndexToLetter(Math.max(0, (headers.length || 1) - 1));
   const lastRow = Math.max(1, startRowIdx + rows.length);
 
   return (
@@ -171,13 +228,12 @@ function createZipBytes(files) {
     const crc = crc32(dataBytes);
     const size = dataBytes.length;
 
-    // Local file header (30 bytes + name)
     const localHeader = new Uint8Array(30 + nameBytes.length);
     const lv = new DataView(localHeader.buffer);
     lv.setUint32(0, 0x04034b50, true);
-    lv.setUint16(4, 20, true); // version needed
-    lv.setUint16(6, 0x0800, true); // UTF-8 filename flag
-    lv.setUint16(8, 0, true); // STORE (uncompressed)
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
     lv.setUint16(10, dosTime, true);
     lv.setUint16(12, dosDate, true);
     lv.setUint32(14, crc, true);
@@ -187,7 +243,6 @@ function createZipBytes(files) {
     lv.setUint16(28, 0, true);
     localHeader.set(nameBytes, 30);
 
-    // Central directory header (46 bytes + name)
     const centralHeader = new Uint8Array(46 + nameBytes.length);
     const cv = new DataView(centralHeader.buffer);
     cv.setUint32(0, 0x02014b50, true);
@@ -242,14 +297,124 @@ function createZipBytes(files) {
 }
 
 /**
+ * Shared style indices for richRows worksheets:
+ *  0: Plain
+ *  1: Dark Slate Bold Header (white text)
+ *  2: Arrival Banner ID Badge (Sky-blue bold centered, thin border)
+ *  3: Arrival Banner Text (Light gray bold left, thin border)
+ *  4: Arrival Banner Yellow Highlight (Yellow bg, red bold left, thin border)
+ *  5: Green Section Column Header (Leaf green #92D050, black bold centered, thin border)
+ *  6: Grid Cell Left (thin border)
+ *  7: Grid Cell Center (thin border)
+ *  8: Grid Cell Right (thin border)
+ *  9: Grid Cell Bold Left (thin border)
+ * 10: Grid Cell Red Bold Center (NIL / Shortage alert, thin border)
+ * 11: Block Total Label (Light slate #F1F5F9 bold right, thin border)
+ * 12: Block Total Blue Bold Right (thin border)
+ * 13: Block Total Green Bold Right (thin border)
+ * 14: Block Total Red Bold Center (thin border)
+ * 15: Grand Summary Row (Indigo tint #E0E7FF bold dark, thin border)
+ * 16: BL / AWB Banner Cell (Soft tint #F8FAFC bold center, thin border)
+ */
+export const XLSX_STYLE = {
+  PLAIN: 0,
+  DARK_HEADER: 1,
+  BANNER_ID: 2,
+  BANNER_INFO: 3,
+  BANNER_HIGHLIGHT: 4,
+  GREEN_HEADER: 5,
+  CELL_LEFT: 6,
+  CELL_CENTER: 7,
+  CELL_RIGHT: 8,
+  CELL_BOLD_LEFT: 9,
+  CELL_RED_CENTER: 10,
+  TOTAL_LABEL: 11,
+  TOTAL_BLUE: 12,
+  TOTAL_GREEN: 13,
+  TOTAL_RED_CENTER: 14,
+  GRAND_SUMMARY: 15,
+  BL_SUBHEADER: 16,
+};
+
+function buildStylesXml() {
+  // Fonts: 0=Normal, 1=WhiteBold, 2=BlackBold, 3=RedBold, 4=BlueBold, 5=GreenBold, 6=IndigoBold
+  const fontsXml =
+    `<fonts count="7">` +
+    `<font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FFDC2626"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF1D4ED8"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF047857"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF1E1B4B"/><name val="Calibri"/></font>` +
+    `</fonts>`;
+
+  // Fills: 0=none, 1=gray125, 2=SlateDark, 3=SkyBlue, 4=LightSlate, 5=Yellow, 6=LeafGreen, 7=IndigoTint
+  const fillsXml =
+    `<fills count="8">` +
+    `<fill><patternFill patternType="none"/></fill>` +
+    `<fill><patternFill patternType="gray125"/></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFBAE6FD"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFFEF08A"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FF92D050"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>` +
+    `</fills>`;
+
+  // Borders: 0=none, 1=thin grid border
+  const bordersXml =
+    `<borders count="2">` +
+    `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+    `<border>` +
+    `<left style="thin"><color rgb="FF334155"/></left>` +
+    `<right style="thin"><color rgb="FF334155"/></right>` +
+    `<top style="thin"><color rgb="FF334155"/></top>` +
+    `<bottom style="thin"><color rgb="FF334155"/></bottom>` +
+    `<diagonal/>` +
+    `</border>` +
+    `</borders>`;
+
+  const xfs = [
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`, // 0 PLAIN
+    `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>`, // 1 DARK_HEADER
+    `<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 2 BANNER_ID
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 3 BANNER_INFO
+    `<xf numFmtId="0" fontId="3" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 4 BANNER_HIGHLIGHT
+    `<xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`, // 5 GREEN_HEADER
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 6 CELL_LEFT
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 7 CELL_CENTER
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 8 CELL_RIGHT
+    `<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 9 CELL_BOLD_LEFT
+    `<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 10 CELL_RED_CENTER
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 11 TOTAL_LABEL
+    `<xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 12 TOTAL_BLUE
+    `<xf numFmtId="0" fontId="5" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 13 TOTAL_GREEN
+    `<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 14 TOTAL_RED_CENTER
+    `<xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 15 GRAND_SUMMARY
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 16 BL_SUBHEADER
+  ];
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    fontsXml +
+    fillsXml +
+    bordersXml +
+    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+    `<cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs>` +
+    `</styleSheet>`
+  );
+}
+
+/**
  * Builds an .xlsx byte array from an array of sheet specs:
- * [{ name: "Arrivals", headers: [...], rows: [[...], ...] }]
+ * [{ name: "Arrivals", headers: [...], rows: [[...], ...] }] OR richRows worksheets.
  */
 export function buildXlsxBytes(sheets) {
   const normalizedSheets = sheets.map((s, idx) => ({
+    ...s,
     name: sanitizeSheetName(s.name, idx),
-    headers: s.headers || [],
-    rows: s.rows || [],
   }));
 
   const contentTypesOverrides = normalizedSheets
@@ -309,25 +474,7 @@ export function buildXlsxBytes(sheets) {
     `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
     `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRels}</Relationships>`;
 
-  const stylesXml =
-    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
-    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
-    `<fonts count="2">` +
-    `<font><sz val="10"/><name val="Calibri"/></font>` +
-    `<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
-    `</fonts>` +
-    `<fills count="3">` +
-    `<fill><patternFill patternType="none"/></fill>` +
-    `<fill><patternFill patternType="gray125"/></fill>` +
-    `<fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>` +
-    `</fills>` +
-    `<borders count="1"><border><left/><right/><top/><bottom/><diagonal/></border></borders>` +
-    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
-    `<cellXfs count="2">` +
-    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>` +
-    `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>` +
-    `</cellXfs>` +
-    `</styleSheet>`;
+  const stylesXml = buildStylesXml();
 
   const files = [
     { path: "[Content_Types].xml", content: contentTypesXml },
@@ -337,7 +484,7 @@ export function buildXlsxBytes(sheets) {
     { path: "xl/styles.xml", content: stylesXml },
     ...normalizedSheets.map((s, idx) => ({
       path: `xl/worksheets/sheet${idx + 1}.xml`,
-      content: buildWorksheetXml(s.headers, s.rows),
+      content: buildWorksheetXml(s),
     })),
   ];
 
@@ -345,7 +492,7 @@ export function buildXlsxBytes(sheets) {
 }
 
 /**
- * Exports rows to a genuine Excel (.xlsx) file.
+ * Exports rows or rich styled sheets to a genuine Excel (.xlsx) file.
  * Accepts either (filename, headers, rows, sheetName) or (filename, sheetsArray).
  */
 export function exportToXlsx(filename, headersOrSheets, rows, sheetName = "Sheet1") {
