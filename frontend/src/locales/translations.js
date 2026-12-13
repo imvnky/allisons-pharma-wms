@@ -87,7 +87,8 @@ export const translations = {
       "printPdf": "Print / PDF",
       "saving": "Saving...",
       "deleting": "Reversing...",
-      "remove": "Remove"
+      "remove": "Remove",
+      "reason": "Reason"
     },
     "nav": {
       "dashboardsSection": "DASHBOARDS",
@@ -826,7 +827,18 @@ export const translations = {
       "populatedSkus": "Populated SKUs",
       "totalBaselineUnits": "Total Baseline Units",
       "restrictedTitle": "Super Admin Access Only",
-      "restrictedDesc": "Initial Opening Stock setup and baseline locking are restricted exclusively to Super Admin."
+      "restrictedDesc": "Initial Opening Stock setup and baseline locking are restricted exclusively to Super Admin.",
+      "amendedBadge": "Amended",
+      "unlockBtn": "Unlock to Edit",
+      "unlockModalTitle": "Unlock Opening Stock for Amendment",
+      "unlockModalDesc": "Provide a mandatory audit reason to unlock this warehouse's opening stock and baseline date. Live Daily/Monthly ledgers keep the previous baseline until you click Commit & Lock again.",
+      "unlockReasonLabel": "Mandatory Audit Reason",
+      "unlockReasonPlaceholder": "e.g., Typo in Paracetamol count or wrong baseline date selected...",
+      "unlockHistoryWarning": "Warning: This warehouse already has finalized audit history ({daily} daily sessions, {monthly} monthly cycles). Re-locking will automatically re-sync open records and log a full forensic diff.",
+      "confirmUnlockBtn": "Confirm Unlock",
+      "unlockedNotice": "Unlocked for amendment — Live ledgers remain on the previous baseline until you click Commit & Lock.",
+      "auditTrailTitle": "Opening Stock Governance & Audit Trail",
+      "dateChangedLabel": "Baseline Date Changed"
     }
   },
   "pt": {
@@ -910,7 +922,8 @@ export const translations = {
       "printPdf": "Imprimir / PDF",
       "saving": "A guardar...",
       "deleting": "A reverter...",
-      "remove": "Remover"
+      "remove": "Remover",
+      "reason": "Motivo"
     },
     "nav": {
       "dashboardsSection": "PAINÉIS DE CONTROLO",
@@ -1649,7 +1662,18 @@ export const translations = {
       "populatedSkus": "SKUs Preenchidos",
       "totalBaselineUnits": "Total de Unidades Base",
       "restrictedTitle": "Acesso Exclusivo de Super Admin",
-      "restrictedDesc": "A configuração e o bloqueio do Estoque Inicial são restritos exclusivamente ao Super Admin."
+      "restrictedDesc": "A configuração e o bloqueio do Estoque Inicial são restritos exclusivamente ao Super Admin.",
+      "amendedBadge": "Retificado",
+      "unlockBtn": "Desbloquear para Editar",
+      "unlockModalTitle": "Desbloquear Estoque Inicial para Retificação",
+      "unlockModalDesc": "Indique um motivo obrigatório para auditoria para desbloquear o estoque inicial e a data base deste armazém. Os relatórios ativos mantêm os valores anteriores até clicar novamente em Confirmar e Bloquear.",
+      "unlockReasonLabel": "Motivo Obrigatório de Auditoria",
+      "unlockReasonPlaceholder": "ex.: Erro na contagem de Paracetamol ou data base incorreta...",
+      "unlockHistoryWarning": "Aviso: Este armazém já possui histórico finalizado ({daily} sessões diárias, {monthly} ciclos mensais). Voltar a bloquear irá resincronizar registos abertos e registar auditoria forense.",
+      "confirmUnlockBtn": "Confirmar Desbloqueio",
+      "unlockedNotice": "Desbloqueado para edição — Os saldos ativos mantêm o valor anterior até clicar em Confirmar e Bloquear.",
+      "auditTrailTitle": "Histórico e Auditoria de Estoque Inicial",
+      "dateChangedLabel": "Data Base Alterada"
     }
   }
 };

@@ -15,16 +15,22 @@ class Warehouse(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    # One-time Go-Live / UAT Opening Stock initialization lock
+    # One-time Go-Live / UAT Opening Stock initialization lock + governed unlock audit
     opening_stock_locked = Column(Boolean, default=False, nullable=False)
     opening_stock_date = Column(Date, nullable=True)
     opening_stock_locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     opening_stock_locked_at = Column(DateTime(timezone=True), nullable=True)
+    opening_stock_amended = Column(Boolean, default=False, nullable=False)
+    opening_stock_edit_count = Column(Integer, default=0, nullable=False)
+    opening_stock_last_unlocked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    opening_stock_last_unlocked_at = Column(DateTime(timezone=True), nullable=True)
+    opening_stock_last_unlock_reason = Column(String(255), nullable=True)
 
     users = relationship("User", back_populates="warehouse", foreign_keys="User.warehouse_id")
     sessions = relationship("InventorySession", back_populates="warehouse")
     arrivals = relationship("ShipmentArrival", back_populates="warehouse")
     opening_locker = relationship("User", foreign_keys=[opening_stock_locked_by])
+    opening_unlocker = relationship("User", foreign_keys=[opening_stock_last_unlocked_by])
 
 class Role(Base):
     __tablename__ = "roles"
@@ -437,4 +443,20 @@ class WarehouseOpeningStock(Base):
     warehouse = relationship("Warehouse")
     product = relationship("Product")
     actor = relationship("User", foreign_keys=[entered_by])
+
+
+class WarehouseOpeningStockAuditLog(Base):
+    __tablename__ = "warehouse_opening_stock_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(30), nullable=False)  # 'COMMIT_LOCK', 'UNLOCK', 'RECOMMIT_LOCK'
+    performed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    performed_at = Column(DateTime(timezone=True), server_default=func.now())
+    reason = Column(String(255), nullable=True)
+    previous_snapshot = Column(JSON, nullable=True)
+    new_snapshot = Column(JSON, nullable=True)
+
+    warehouse = relationship("Warehouse")
+    actor = relationship("User", foreign_keys=[performed_by])
 

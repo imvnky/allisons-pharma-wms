@@ -132,5 +132,10 @@ class OpeningStockItemInput(BaseModel):
 class OpeningStockSaveRequest(BaseModel):
     opening_date: date
     finalize_and_lock: bool = False
+    amendment_reason: Optional[str] = None
     items: List[OpeningStockItemInput]
+
+
+class OpeningStockUnlockRequest(BaseModel):
+    reason: str
 

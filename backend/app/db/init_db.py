@@ -6,7 +6,7 @@ from app.core.security import hash_password
 from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
     TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
-    WarehouseOpeningStock
+    WarehouseOpeningStock, WarehouseOpeningStockAuditLog
 )
 
 def run_migrations():
@@ -81,6 +81,13 @@ def run_migrations():
                     ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_locked_at TIMESTAMPTZ;
                     UPDATE warehouses SET opening_stock_locked = FALSE WHERE opening_stock_locked IS NULL;
                     ALTER TABLE warehouses ALTER COLUMN opening_stock_locked SET NOT NULL;
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_amended BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_edit_count INTEGER DEFAULT 0;
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_last_unlocked_by INTEGER REFERENCES users(id);
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_last_unlocked_at TIMESTAMPTZ;
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_last_unlock_reason VARCHAR(255);
+                    UPDATE warehouses SET opening_stock_amended = FALSE WHERE opening_stock_amended IS NULL;
+                    UPDATE warehouses SET opening_stock_edit_count = 0 WHERE opening_stock_edit_count IS NULL;
                 """))
                 conn.commit()
                 Base.metadata.create_all(bind=engine)

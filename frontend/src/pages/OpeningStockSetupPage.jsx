@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useMemo } from "react";
+import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest, API_BASE_URL } from "../services/api";
@@ -6,6 +6,7 @@ import { exportToXlsx } from "../utils/exportUtils";
 import {
   Database,
   Lock,
+  Unlock,
   CheckCircle2,
   Building2,
   Upload,
@@ -14,26 +15,42 @@ import {
   Search,
   RefreshCw,
   AlertTriangle,
-  Calendar
+  Calendar,
+  History,
+  X
 } from "lucide-react";
+
+function getLocalTodayIso() {
+  const d = new Date();
+  const y = d.getFullYear();
+  const m = String(d.getMonth() + 1).padStart(2, "0");
+  const day = String(d.getDate()).padStart(2, "0");
+  return `${y}-${m}-${day}`;
+}
 
 export default function OpeningStockSetupPage() {
   const { user } = useAuth();
   const { language, t } = useLanguage();
   const isPt = language === "pt";
   const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
+  const dateInputRef = useRef(null);
 
   const [statusData, setStatusData] = useState(null);
   const [selectedWhId, setSelectedWhId] = useState(null);
   const [whMeta, setWhMeta] = useState(null);
-  const [openingDate, setOpeningDate] = useState(new Date().toISOString().split("T")[0]);
+  const [openingDate, setOpeningDate] = useState(getLocalTodayIso());
   const [items, setItems] = useState([]);
+  const [auditLogs, setAuditLogs] = useState([]);
+  const [showAuditTrail, setShowAuditTrail] = useState(false);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
   const [sheetLoading, setSheetLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [excelSummary, setExcelSummary] = useState(null);
+  const [unlockModal, setUnlockModal] = useState(false);
+  const [unlockReason, setUnlockReason] = useState("");
+  const [unlocking, setUnlocking] = useState(false);
 
   useEffect(() => {
     if (isSuperAdmin) {
@@ -75,8 +92,9 @@ export default function OpeningStockSetupPage() {
     try {
       const data = await apiRequest(`/opening-stock/${whId}`);
       setWhMeta(data.warehouse);
-      setOpeningDate(data.warehouse?.opening_stock_date || new Date().toISOString().split("T")[0]);
+      setOpeningDate(data.warehouse?.opening_stock_date || getLocalTodayIso());
       setItems(data.items || []);
+      setAuditLogs(data.audit_logs || []);
     } catch (err) {
       console.error("Failed to load warehouse opening stock:", err);
     } finally {
@@ -188,11 +206,15 @@ export default function OpeningStockSetupPage() {
 
   async function handleSave(finalizeAndLock = false) {
     if (!selectedWhId || whMeta?.opening_stock_locked) return;
+    if (!openingDate) {
+      alert(isPt ? "Selecione uma data base de abertura válida." : "Please select a valid Baseline Opening Date.");
+      return;
+    }
 
     if (finalizeAndLock) {
       const msg = isPt
-        ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação é única por armazém. Depois de bloqueado, não poderá editar o estoque inicial e os saldos serão aplicados ao Resumo Diário e Inventário Mensal.`
-        : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nThis is a one-time setup per warehouse. Once locked, edits/uploads are permanently disabled and baselines propagate to Daily Approx Summary and Monthly Inventory.`;
+        ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação aplica os saldos ao Resumo Diário e Inventário Mensal e bloqueia novas edições.`
+        : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nBaselines will propagate to Daily Approx Summary and Monthly Inventory and lock against further edits.`;
       if (!confirm(msg)) return;
     }
 
@@ -201,6 +223,7 @@ export default function OpeningStockSetupPage() {
       const payload = {
         opening_date: openingDate,
         finalize_and_lock: finalizeAndLock,
+        amendment_reason: whMeta?.last_unlock_reason || null,
         items: items.map((it) => ({
           product_id: it.product_id,
           carton_qty: 0,
@@ -217,6 +240,27 @@ export default function OpeningStockSetupPage() {
       alert((isPt ? "Erro ao guardar: " : "Save error: ") + err.message);
     } finally {
       setSaving(false);
+    }
+  }
+
+  async function handleUnlockConfirm(e) {
+    e.preventDefault();
+    const cleanReason = unlockReason.trim();
+    if (cleanReason.length < 5) {
+      alert(isPt ? "Introduza um motivo válido (mínimo 5 caracteres)." : "Please enter a valid audit reason (minimum 5 characters).");
+      return;
+    }
+    setUnlocking(true);
+    try {
+      const res = await apiRequest(`/opening-stock/${selectedWhId}/unlock`, "POST", { reason: cleanReason });
+      setUnlockModal(false);
+      setUnlockReason("");
+      alert(res.message || "Unlocked.");
+      await Promise.all([loadStatus(), loadWarehouseSheet(selectedWhId)]);
+    } catch (err) {
+      alert((isPt ? "Erro ao desbloquear: " : "Unlock error: ") + err.message);
+    } finally {
+      setUnlocking(false);
     }
   }
 
@@ -321,6 +365,11 @@ export default function OpeningStockSetupPage() {
                         {t("openingStock.selectedBadge", "Selected")}
                       </span>
                     )}
+                    {w.opening_stock_amended && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black uppercase">
+                        {t("openingStock.amendedBadge", "Amended")}
+                      </span>
+                    )}
                     {w.opening_stock_locked ? (
                       <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase flex items-center gap-1">
                         <Lock className="w-2.5 h-2.5" />
@@ -376,7 +425,7 @@ export default function OpeningStockSetupPage() {
             )}
           </div>
           {isLocked ? (
-            <div className="p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-900">
+            <div className="p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900">
               <div className="flex items-center gap-2 font-bold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
@@ -385,10 +434,43 @@ export default function OpeningStockSetupPage() {
                     "Opening stock for this warehouse is permanently locked and read-only."
                   )}{" "}
                   — <strong>{whMeta.warehouse_name}</strong> ({whMeta.opening_stock_date})
+                  {whMeta.opening_stock_amended && (
+                    <span className="ml-2 px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-300 text-[10px] font-black uppercase">
+                      {t("openingStock.amendedBadge", "Amended")} ×{whMeta.opening_stock_edit_count || 1}
+                    </span>
+                  )}
                 </span>
               </div>
-              <span className="text-[11px] font-mono text-emerald-700">
-                {whMeta.locked_by_name ? `${t("openingStock.lockedBy", "By")}: ${whMeta.locked_by_name}` : ""}
+              <div className="flex items-center gap-3 shrink-0">
+                <span className="text-[11px] font-mono text-emerald-700">
+                  {whMeta.locked_by_name ? `${t("openingStock.lockedBy", "By")}: ${whMeta.locked_by_name}` : ""}
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setUnlockReason("");
+                    setUnlockModal(true);
+                  }}
+                  className="px-3 py-1.5 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-900 border border-amber-300 font-bold text-xs flex items-center gap-1.5 cursor-pointer shadow-2xs"
+                >
+                  <Unlock className="w-3.5 h-3.5 text-amber-700" />
+                  <span>{t("openingStock.unlockBtn", "Unlock to Edit")}</span>
+                </button>
+              </div>
+            </div>
+          ) : whMeta?.last_unlock_reason ? (
+            <div className="p-4 bg-amber-50/90 border-b border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+              <div className="flex items-center gap-2 font-bold">
+                <Unlock className="w-4 h-4 text-amber-700 shrink-0" />
+                <span>
+                  {t(
+                    "openingStock.unlockedNotice",
+                    "Unlocked for amendment — Live ledgers remain on the previous baseline until you click Commit & Lock."
+                  )}
+                </span>
+              </div>
+              <span className="text-[11px] font-mono text-amber-800">
+                {whMeta.last_unlocked_by_name}: &ldquo;{whMeta.last_unlock_reason}&rdquo;
               </span>
             </div>
           ) : (
@@ -397,7 +479,7 @@ export default function OpeningStockSetupPage() {
               <span>
                 {t(
                   "openingStock.oneTimeNotice",
-                  "One-time setup: Enter Cartons / Loose / Display (auto-calculates Total Units) or direct Total Units, or upload via Excel. Clicking 'Commit & Lock' will permanently finalize this warehouse."
+                  "One-time baseline setup: enter Direct Total Opening Units per SKU or upload via Excel. Once committed & locked, edits are disabled until explicitly unlocked with an audit reason."
                 )}
               </span>
             </div>
@@ -406,15 +488,29 @@ export default function OpeningStockSetupPage() {
           {/* Controls Bar */}
           <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
-              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
-                <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-                <span className="font-bold text-slate-600">{t("openingStock.baselineDate", "Opening Date:")}</span>
+              <div
+                onClick={() => {
+                  if (!isLocked) dateInputRef.current?.showPicker?.();
+                }}
+                className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border ${
+                  isLocked
+                    ? "bg-slate-100 border-slate-200 cursor-not-allowed opacity-80"
+                    : "bg-slate-50 border-slate-200 hover:border-indigo-400 cursor-pointer"
+                }`}
+              >
+                <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="font-bold text-slate-600 select-none">
+                  {t("openingStock.baselineDate", "Opening Date:")}
+                </span>
                 <input
+                  ref={dateInputRef}
                   type="date"
                   disabled={isLocked}
                   value={openingDate}
-                  onChange={(e) => setOpeningDate(e.target.value)}
-                  className="font-mono font-bold text-slate-900 bg-transparent focus:outline-none disabled:cursor-not-allowed"
+                  onChange={(e) => {
+                    if (e.target.value) setOpeningDate(e.target.value);
+                  }}
+                  className="font-mono font-bold text-slate-900 bg-transparent focus:outline-none cursor-pointer disabled:cursor-not-allowed"
                 />
               </div>
 
@@ -530,17 +626,169 @@ export default function OpeningStockSetupPage() {
 
           {/* Summary Footer */}
           <div className="p-3.5 bg-slate-100 border-t border-slate-200 flex flex-wrap items-center justify-between gap-4 text-xs font-bold text-slate-800">
-            <span>
-              {t("openingStock.populatedSkus", "SKUs with Stock > 0:")}{" "}
-              <span className="font-mono text-indigo-700">
-                {nonZeroSkus} / {items.length}
+            <div className="flex items-center gap-4">
+              <span>
+                {t("openingStock.populatedSkus", "SKUs with Stock > 0:")}{" "}
+                <span className="font-mono text-indigo-700">
+                  {nonZeroSkus} / {items.length}
+                </span>
               </span>
-            </span>
+              {auditLogs.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() => setShowAuditTrail((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg bg-white border border-slate-300 text-slate-700 hover:bg-slate-50 flex items-center gap-1.5 text-[11px] font-bold cursor-pointer"
+                >
+                  <History className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>
+                    {t("openingStock.auditTrailTitle", "Opening Stock Governance & Audit Trail")} ({auditLogs.length})
+                  </span>
+                </button>
+              )}
+            </div>
             <span>
               {t("openingStock.totalBaselineUnits", "Total Warehouse Opening Units:")}{" "}
               <span className="font-mono text-emerald-700 text-sm">{totalEnteredUnits.toLocaleString()}</span>
             </span>
           </div>
+
+          {showAuditTrail && auditLogs.length > 0 && (
+            <div className="border-t border-slate-200 bg-slate-50/70 p-4 space-y-2.5">
+              <div className="text-xs font-black text-slate-800 flex items-center gap-2">
+                <History className="w-4 h-4 text-indigo-600" />
+                <span>{t("openingStock.auditTrailTitle", "Opening Stock Governance & Audit Trail")}</span>
+              </div>
+              <div className="space-y-2">
+                {auditLogs.map((lg) => (
+                  <div key={lg.id} className="p-3 rounded-xl bg-white border border-slate-200 text-xs space-y-1.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2">
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-black uppercase border ${
+                            lg.action === "UNLOCK"
+                              ? "bg-amber-50 text-amber-800 border-amber-200"
+                              : lg.action === "RECOMMIT_LOCK"
+                              ? "bg-indigo-50 text-indigo-800 border-indigo-200"
+                              : "bg-emerald-50 text-emerald-800 border-emerald-200"
+                          }`}
+                        >
+                          {lg.action}
+                        </span>
+                        <span className="font-bold text-slate-900">{lg.actor_name}</span>
+                      </div>
+                      <span className="text-[11px] font-mono text-slate-500">{lg.performed_at}</span>
+                    </div>
+                    {lg.reason && (
+                      <div className="text-slate-700">
+                        <span className="font-semibold text-slate-500">{t("common.reason", "Reason")}: </span>
+                        {lg.reason}
+                      </div>
+                    )}
+                    {lg.diff && (lg.diff.date_changed || (lg.diff.changed_items || []).length > 0) && (
+                      <div className="pt-1 border-t border-slate-100 text-[11px] font-mono space-y-1">
+                        {lg.diff.date_changed && (
+                          <div className="text-indigo-700 font-bold">
+                            {t("openingStock.dateChangedLabel", "Baseline Date Changed")}: {lg.diff.previous_date} &rarr;{" "}
+                            {lg.diff.new_date}
+                          </div>
+                        )}
+                        {(lg.diff.changed_items || []).map((ci) => (
+                          <div key={ci.sku} className="text-slate-700">
+                            <span className="font-bold">{ci.sku}</span> ({ci.product_name}): {ci.old_units} &rarr;{" "}
+                            <span className="font-bold">{ci.new_units}</span>{" "}
+                            <span className={ci.delta >= 0 ? "text-emerald-700" : "text-rose-700"}>
+                              ({ci.delta >= 0 ? `+${ci.delta}` : ci.delta})
+                            </span>
+                          </div>
+                        ))}
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* Super Admin Governed Unlock Modal */}
+      {unlockModal && (
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <form onSubmit={handleUnlockConfirm} className="bento-card max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                <Unlock className="w-4 h-4 text-amber-600" />
+                <span>{t("openingStock.unlockModalTitle", "Unlock Opening Stock for Amendment")}</span>
+              </h3>
+              <button
+                type="button"
+                onClick={() => setUnlockModal(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="text-xs text-slate-600 space-y-2">
+              <p>
+                <strong>{whMeta?.warehouse_name}</strong> ({whMeta?.opening_stock_date})
+              </p>
+              <p>
+                {t(
+                  "openingStock.unlockModalDesc",
+                  "Provide a mandatory audit reason to unlock this warehouse's opening stock and baseline date. Live Daily/Monthly ledgers keep the previous baseline until you click Commit & Lock again."
+                )}
+              </p>
+            </div>
+
+            {whMeta?.has_finalized_history && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-[11px] text-rose-900 font-semibold flex items-start gap-2">
+                <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
+                <span>
+                  {t(
+                    "openingStock.unlockHistoryWarning",
+                    "Warning: This warehouse already has finalized audit history ({daily} daily sessions, {monthly} monthly cycles). Re-locking will automatically re-sync open records and log a full forensic diff."
+                  )
+                    .replace("{daily}", whMeta.finalized_daily_count || 0)
+                    .replace("{monthly}", whMeta.completed_monthly_count || 0)}
+                </span>
+              </div>
+            )}
+
+            <div className="space-y-1.5">
+              <label className="text-xs font-bold text-slate-700 block">
+                {t("openingStock.unlockReasonLabel", "Mandatory Audit Reason")} *
+              </label>
+              <textarea
+                rows={3}
+                required
+                value={unlockReason}
+                onChange={(e) => setUnlockReason(e.target.value)}
+                placeholder={t(
+                  "openingStock.unlockReasonPlaceholder",
+                  "e.g., Typo in Paracetamol count or wrong baseline date selected..."
+                )}
+                className="w-full px-3 py-2 border border-slate-300 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-amber-500/30 focus:border-amber-500"
+              />
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => setUnlockModal(false)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-bold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                {t("common.cancel", "Cancel")}
+              </button>
+              <button
+                type="submit"
+                disabled={unlocking || unlockReason.trim().length < 5}
+                className="px-4 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer disabled:opacity-50"
+              >
+                {unlocking ? t("common.loading", "Unlocking...") : t("openingStock.confirmUnlockBtn", "Confirm Unlock")}
+              </button>
+            </div>
+          </form>
         </div>
       )}
     </div>

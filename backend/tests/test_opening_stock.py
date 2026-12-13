@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, timedelta
 import io
 import openpyxl
 
@@ -8,6 +8,7 @@ from app.models.entities import (
     Product,
     ProductCodeAlias,
     WarehouseOpeningStock,
+    WarehouseOpeningStockAuditLog,
     InventorySession,
     DailyReconciliationRecord,
     MonthlyInventoryCycle,
@@ -207,3 +208,105 @@ def test_opening_stock_excel_preview_matches_sku_and_warehouse_alias(client, db_
     assert data["rows"][0]["display_qty"] == 3
     assert data["rows"][0]["remarks"] == "Por SKU"
     assert data["rows"][1]["total_units"] == 250
+
+
+def test_opening_stock_unlock_amend_date_change_and_audit_trail(client, db_session):
+    """
+    Verifies governed Super-Admin Unlock & Re-Commit workflow:
+    1. Unlock requires valid non-empty reason (400 if short/missing) and SUPER_ADMIN role.
+    2. Unlocking sets opening_stock_locked=False without changing live ledgers during draft.
+    3. Changing opening_date forward and editing quantities on Re-Commit & Lock:
+       - Resets stale opening_stock on old date session
+       - Propagates new baseline into new date session
+       - Sets opening_stock_amended=True, increments edit_count, and logs forensic diff.
+    """
+    palanca = db_session.query(Warehouse).filter_by(code="PALANCA").first()
+    sa = db_session.query(User).filter_by(username="admin.test").first()
+    sup = db_session.query(User).filter_by(username="supervisor.palanca").first()
+    sa_headers = make_auth_headers(sa.username, sa.role.code, sa.id, None)
+    sup_headers = make_auth_headers(sup.username, sup.role.code, sup.id, palanca.id)
+    product = db_session.query(Product).first()
+
+    d1 = date.today() - timedelta(days=2)
+    d2 = date.today() - timedelta(days=1)
+
+    # Initial Commit & Lock on d1 with 100 units
+    resp = client.post(
+        f"/api/v1/opening-stock/{palanca.id}/save",
+        json={
+            "opening_date": str(d1),
+            "finalize_and_lock": True,
+            "items": [{"product_id": product.id, "total_units": 100}],
+        },
+        headers=sa_headers,
+    )
+    assert resp.status_code == 200
+
+    # Non-SuperAdmin cannot unlock (403)
+    assert client.post(
+        f"/api/v1/opening-stock/{palanca.id}/unlock",
+        json={"reason": "Supervisor attempt"},
+        headers=sup_headers,
+    ).status_code == 403
+
+    # Short/blank reason rejected (400)
+    assert client.post(
+        f"/api/v1/opening-stock/{palanca.id}/unlock",
+        json={"reason": "abc"},
+        headers=sa_headers,
+    ).status_code == 400
+
+    # Valid Super Admin Unlock
+    unlock_resp = client.post(
+        f"/api/v1/opening-stock/{palanca.id}/unlock",
+        json={"reason": "Wrong baseline date and count typo"},
+        headers=sa_headers,
+    )
+    assert unlock_resp.status_code == 200
+    assert unlock_resp.json()["locked"] is False
+
+    # Live d1 session remains at 100 during draft isolation
+    draft_save = client.post(
+        f"/api/v1/opening-stock/{palanca.id}/save",
+        json={
+            "opening_date": str(d2),
+            "finalize_and_lock": False,
+            "items": [{"product_id": product.id, "total_units": 350}],
+        },
+        headers=sa_headers,
+    )
+    assert draft_save.status_code == 200
+    db_session.expire_all()
+    sess_d1 = db_session.query(InventorySession).filter_by(warehouse_id=palanca.id, audit_date=d1).first()
+    rec_d1 = db_session.query(DailyReconciliationRecord).filter_by(session_id=sess_d1.id, product_id=product.id).first()
+    assert rec_d1.opening_stock == 100
+
+    # Re-Commit & Lock on d2 with 350 units
+    recommit = client.post(
+        f"/api/v1/opening-stock/{palanca.id}/save",
+        json={
+            "opening_date": str(d2),
+            "finalize_and_lock": True,
+            "items": [{"product_id": product.id, "total_units": 350}],
+        },
+        headers=sa_headers,
+    )
+    assert recommit.status_code == 200
+
+    db_session.expire_all()
+    palanca = db_session.query(Warehouse).filter_by(id=palanca.id).first()
+    assert palanca.opening_stock_locked is True
+    assert palanca.opening_stock_date == d2
+    assert palanca.opening_stock_amended is True
+    assert palanca.opening_stock_edit_count == 1
+
+    # d1 stale opening reset to 0, d2 opening updated to 350
+    rec_d1 = db_session.query(DailyReconciliationRecord).filter_by(session_id=sess_d1.id, product_id=product.id).first()
+    assert rec_d1.opening_stock == 0
+    sess_d2 = db_session.query(InventorySession).filter_by(warehouse_id=palanca.id, audit_date=d2).first()
+    rec_d2 = db_session.query(DailyReconciliationRecord).filter_by(session_id=sess_d2.id, product_id=product.id).first()
+    assert rec_d2.opening_stock == 350
+
+    logs = db_session.query(WarehouseOpeningStockAuditLog).filter_by(warehouse_id=palanca.id).all()
+    assert [l.action for l in logs] == ["COMMIT_LOCK", "UNLOCK", "RECOMMIT_LOCK"]
+    assert logs[1].reason == "Wrong baseline date and count typo"

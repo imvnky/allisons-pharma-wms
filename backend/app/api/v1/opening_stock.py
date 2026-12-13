@@ -1,4 +1,4 @@
-from datetime import date
+from datetime import date, datetime
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, status
 from sqlalchemy.orm import Session
@@ -8,10 +8,10 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.entities import (
     User, Warehouse, Product, ProductCodeAlias, WarehouseOpeningStock,
-    InventorySession, DailyReconciliationRecord, MonthlyInventoryCycle,
-    MonthlyInventoryItem, PhysicalCount
+    WarehouseOpeningStockAuditLog, InventorySession, DailyReconciliationRecord,
+    MonthlyInventoryCycle, MonthlyInventoryItem, PhysicalCount
 )
-from app.schemas.dto import OpeningStockSaveRequest
+from app.schemas.dto import OpeningStockSaveRequest, OpeningStockUnlockRequest
 from app.api.v1.reconciliation import get_or_create_session, recalculate_record
 from app.api.v1.inventory_cycles import _recalc_monthly_item
 from app.services.excel_sales_parser import _normalize_text, _read_excel_rows, _find_col
@@ -42,17 +42,111 @@ def _compute_total_units(
     return 0
 
 
+def _build_opening_snapshot(
+    opening_date: Optional[date],
+    opening_map: Dict[int, WarehouseOpeningStock],
+    product_map: Dict[int, Product],
+) -> Dict[str, Any]:
+    sku_totals: Dict[str, Any] = {}
+    for pid, row in opening_map.items():
+        prod = product_map.get(pid)
+        if prod and row.total_units > 0:
+            sku_totals[prod.sku] = {
+                "product_id": pid,
+                "product_name": prod.name,
+                "total_units": row.total_units,
+            }
+    return {
+        "opening_date": str(opening_date) if opening_date else None,
+        "total_units": sum(r.total_units for r in opening_map.values()),
+        "non_zero_skus": len(sku_totals),
+        "sku_totals": sku_totals,
+    }
+
+
+def _compute_snapshot_diff(
+    prev_snap: Optional[Dict[str, Any]],
+    new_snap: Optional[Dict[str, Any]],
+) -> Dict[str, Any]:
+    if not prev_snap or not new_snap:
+        return {"date_changed": False, "changed_items": []}
+    prev_date = prev_snap.get("opening_date")
+    new_date = new_snap.get("opening_date")
+    prev_skus = prev_snap.get("sku_totals") or {}
+    new_skus = new_snap.get("sku_totals") or {}
+    all_skus = sorted(set(prev_skus.keys()) | set(new_skus.keys()))
+    changed_items = []
+    for sku in all_skus:
+        old_u = int((prev_skus.get(sku) or {}).get("total_units") or 0)
+        new_u = int((new_skus.get(sku) or {}).get("total_units") or 0)
+        if old_u != new_u:
+            name = (new_skus.get(sku) or prev_skus.get(sku) or {}).get("product_name") or sku
+            changed_items.append({
+                "sku": sku,
+                "product_name": name,
+                "old_units": old_u,
+                "new_units": new_u,
+                "delta": new_u - old_u,
+            })
+    return {
+        "date_changed": prev_date != new_date,
+        "previous_date": prev_date,
+        "new_date": new_date,
+        "previous_total_units": int(prev_snap.get("total_units") or 0),
+        "new_total_units": int(new_snap.get("total_units") or 0),
+        "changed_items": changed_items,
+    }
+
+
 def _propagate_opening_stock_baselines(
     db: Session,
     warehouse_id: int,
     opening_date: date,
     opening_map: Dict[int, WarehouseOpeningStock],
+    previous_opening_date: Optional[date] = None,
 ):
     """
     Applies locked Go-Live opening stock cleanly into:
-      1) Daily Approx Summary session on opening_date + any open subsequent daily sessions.
-      2) Any currently ACTIVE Monthly Physical Inventory cycle for this warehouse.
+      1) Clears stale baseline values on open sessions if opening_date moved forward.
+      2) Daily Approx Summary session on opening_date + any open subsequent daily sessions.
+      3) Any currently ACTIVE Monthly Physical Inventory cycle for this warehouse.
     """
+    if previous_opening_date and previous_opening_date < opening_date:
+        stale_sessions = db.query(InventorySession).filter(
+            InventorySession.warehouse_id == warehouse_id,
+            InventorySession.audit_date >= previous_opening_date,
+            InventorySession.audit_date < opening_date,
+        ).order_by(InventorySession.audit_date.asc()).all()
+        for ss in stale_sessions:
+            if ss.status == "INVENTORY_DONE":
+                continue
+            prior = db.query(InventorySession).filter(
+                InventorySession.warehouse_id == warehouse_id,
+                InventorySession.audit_date < ss.audit_date,
+            ).order_by(InventorySession.audit_date.desc()).first()
+            prior_recs = (
+                {
+                    r.product_id: r
+                    for r in db.query(DailyReconciliationRecord).filter(
+                        DailyReconciliationRecord.session_id == prior.id
+                    ).all()
+                }
+                if prior
+                else {}
+            )
+            stale_recs = db.query(DailyReconciliationRecord).filter(
+                DailyReconciliationRecord.session_id == ss.id
+            ).all()
+            for sr in stale_recs:
+                pr = prior_recs.get(sr.product_id)
+                if pr:
+                    has_phys = bool(pr.physical_stock > 0 or pr.carton_count > 0 or pr.loose_count > 0)
+                    use_phys = bool(pr.is_physical_reset or (prior.status == "INVENTORY_DONE" and has_phys))
+                    sr.opening_stock = pr.physical_stock if use_phys else pr.required_stock
+                else:
+                    sr.opening_stock = 0
+                recalculate_record(sr, sr.product)
+
     base_session = get_or_create_session(db, warehouse_id, opening_date)
     if base_session.status != "INVENTORY_DONE":
         base_records = db.query(DailyReconciliationRecord).filter(
@@ -144,18 +238,28 @@ def get_opening_stock_status(
             MonthlyInventoryCycle.warehouse_id == w.id,
             MonthlyInventoryCycle.status == "COMPLETED",
         ).count()
+        effective_date = getattr(w, "opening_stock_date", None)
+        if not effective_date and entries:
+            effective_date = entries[0].opening_date
 
         wh_list.append({
             "warehouse_id": w.id,
             "warehouse_code": w.code,
             "warehouse_name": w.name,
             "opening_stock_locked": bool(getattr(w, "opening_stock_locked", False)),
-            "opening_stock_date": str(w.opening_stock_date) if getattr(w, "opening_stock_date", None) else None,
+            "opening_stock_date": str(effective_date) if effective_date else None,
             "locked_by_name": w.opening_locker.full_name if getattr(w, "opening_locker", None) else None,
             "locked_at": str(w.opening_stock_locked_at) if getattr(w, "opening_stock_locked_at", None) else None,
+            "opening_stock_amended": bool(getattr(w, "opening_stock_amended", False)),
+            "opening_stock_edit_count": int(getattr(w, "opening_stock_edit_count", 0) or 0),
+            "last_unlocked_by_name": w.opening_unlocker.full_name if getattr(w, "opening_unlocker", None) else None,
+            "last_unlocked_at": str(w.opening_stock_last_unlocked_at) if getattr(w, "opening_stock_last_unlocked_at", None) else None,
+            "last_unlock_reason": getattr(w, "opening_stock_last_unlock_reason", None),
             "total_active_products": total_active_products,
             "entered_products_count": entered_count,
             "total_opening_units": total_units,
+            "finalized_daily_count": finalized_daily,
+            "completed_monthly_count": completed_monthly,
             "has_finalized_history": (finalized_daily + completed_monthly) > 0,
         })
 
@@ -203,17 +307,112 @@ def get_warehouse_opening_stock(
             "has_entry": row is not None,
         })
 
+    finalized_daily = db.query(InventorySession).filter(
+        InventorySession.warehouse_id == wh.id,
+        InventorySession.status == "INVENTORY_DONE",
+    ).count()
+    completed_monthly = db.query(MonthlyInventoryCycle).filter(
+        MonthlyInventoryCycle.warehouse_id == wh.id,
+        MonthlyInventoryCycle.status == "COMPLETED",
+    ).count()
+
+    effective_date = getattr(wh, "opening_stock_date", None)
+    if not effective_date and saved_rows:
+        effective_date = next(iter(saved_rows.values())).opening_date
+
+    raw_logs = db.query(WarehouseOpeningStockAuditLog).filter(
+        WarehouseOpeningStockAuditLog.warehouse_id == wh.id
+    ).order_by(WarehouseOpeningStockAuditLog.id.desc()).limit(25).all()
+
+    audit_logs = []
+    for lg in raw_logs:
+        audit_logs.append({
+            "id": lg.id,
+            "action": lg.action,
+            "actor_name": lg.actor.full_name if lg.actor else "Super Admin",
+            "performed_at": str(lg.performed_at) if lg.performed_at else None,
+            "reason": lg.reason or "",
+            "previous_snapshot": lg.previous_snapshot,
+            "new_snapshot": lg.new_snapshot,
+            "diff": _compute_snapshot_diff(lg.previous_snapshot, lg.new_snapshot) if lg.action == "RECOMMIT_LOCK" else None,
+        })
+
     return {
         "warehouse": {
             "warehouse_id": wh.id,
             "warehouse_code": wh.code,
             "warehouse_name": wh.name,
             "opening_stock_locked": bool(getattr(wh, "opening_stock_locked", False)),
-            "opening_stock_date": str(wh.opening_stock_date) if getattr(wh, "opening_stock_date", None) else str(date.today()),
+            "opening_stock_date": str(effective_date) if effective_date else str(date.today()),
             "locked_by_name": wh.opening_locker.full_name if getattr(wh, "opening_locker", None) else None,
             "locked_at": str(wh.opening_stock_locked_at) if getattr(wh, "opening_stock_locked_at", None) else None,
+            "opening_stock_amended": bool(getattr(wh, "opening_stock_amended", False)),
+            "opening_stock_edit_count": int(getattr(wh, "opening_stock_edit_count", 0) or 0),
+            "last_unlocked_by_name": wh.opening_unlocker.full_name if getattr(wh, "opening_unlocker", None) else None,
+            "last_unlocked_at": str(wh.opening_stock_last_unlocked_at) if getattr(wh, "opening_stock_last_unlocked_at", None) else None,
+            "last_unlock_reason": getattr(wh, "opening_stock_last_unlock_reason", None),
+            "finalized_daily_count": finalized_daily,
+            "completed_monthly_count": completed_monthly,
+            "has_finalized_history": (finalized_daily + completed_monthly) > 0,
         },
         "items": items,
+        "audit_logs": audit_logs,
+    }
+
+
+@router.post("/{warehouse_id}/unlock")
+def unlock_warehouse_opening_stock(
+    warehouse_id: int,
+    payload: OpeningStockUnlockRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    _require_super_admin(current_user)
+
+    wh = db.query(Warehouse).filter(Warehouse.id == warehouse_id, Warehouse.is_active == True).first()
+    if not wh:
+        raise HTTPException(status_code=404, detail="Warehouse not found.")
+    if not getattr(wh, "opening_stock_locked", False):
+        raise HTTPException(status_code=400, detail="Opening stock for this warehouse is not locked.")
+
+    reason = (payload.reason or "").strip()
+    if len(reason) < 5:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide a valid audit reason (minimum 5 characters) to unlock opening stock."
+        )
+
+    products = db.query(Product).filter(Product.is_active == True).all()
+    product_map = {p.id: p for p in products}
+    existing_map = {
+        row.product_id: row
+        for row in db.query(WarehouseOpeningStock).filter(
+            WarehouseOpeningStock.warehouse_id == warehouse_id
+        ).all()
+    }
+    snap = _build_opening_snapshot(wh.opening_stock_date, existing_map, product_map)
+
+    db.add(WarehouseOpeningStockAuditLog(
+        warehouse_id=wh.id,
+        action="UNLOCK",
+        performed_by=current_user.id,
+        reason=reason[:255],
+        previous_snapshot=snap,
+        new_snapshot=None,
+    ))
+
+    wh.opening_stock_locked = False
+    wh.opening_stock_last_unlocked_by = current_user.id
+    wh.opening_stock_last_unlocked_at = func.now()
+    wh.opening_stock_last_unlock_reason = reason[:255]
+    db.commit()
+
+    return {
+        "status": "success",
+        "locked": False,
+        "warehouse_id": wh.id,
+        "reason": reason[:255],
+        "message": f"Opening stock unlocked for {wh.name}. Edit figures or baseline date, then click Commit & Lock.",
     }
 
 
@@ -431,6 +630,9 @@ def save_warehouse_opening_stock(
             db.add(rec)
             existing_map[prod.id] = rec
 
+    # Persist selected date on warehouse even when saving draft so it survives reload
+    wh.opening_stock_date = payload.opening_date
+
     if payload.finalize_and_lock:
         # Ensure every active product in the catalog has an entry (defaulting omitted items to 0)
         for p in active_products:
@@ -452,7 +654,49 @@ def save_warehouse_opening_stock(
                 existing_map[p.id].opening_date = payload.opening_date
 
         db.flush()
-        _propagate_opening_stock_baselines(db, warehouse_id, payload.opening_date, existing_map)
+
+        last_log = db.query(WarehouseOpeningStockAuditLog).filter(
+            WarehouseOpeningStockAuditLog.warehouse_id == warehouse_id
+        ).order_by(WarehouseOpeningStockAuditLog.id.desc()).first()
+        is_recommit = bool(last_log and last_log.action == "UNLOCK")
+
+        prev_locked_date: Optional[date] = None
+        if is_recommit and last_log.previous_snapshot and last_log.previous_snapshot.get("opening_date"):
+            try:
+                prev_locked_date = datetime.strptime(last_log.previous_snapshot["opening_date"], "%Y-%m-%d").date()
+            except ValueError:
+                prev_locked_date = None
+
+        _propagate_opening_stock_baselines(
+            db,
+            warehouse_id,
+            payload.opening_date,
+            existing_map,
+            previous_opening_date=prev_locked_date,
+        )
+
+        new_snap = _build_opening_snapshot(payload.opening_date, existing_map, product_map)
+        if is_recommit:
+            wh.opening_stock_amended = True
+            wh.opening_stock_edit_count = int(getattr(wh, "opening_stock_edit_count", 0) or 0) + 1
+            reason_text = (payload.amendment_reason or wh.opening_stock_last_unlock_reason or "Amended and re-locked")[:255]
+            db.add(WarehouseOpeningStockAuditLog(
+                warehouse_id=wh.id,
+                action="RECOMMIT_LOCK",
+                performed_by=current_user.id,
+                reason=reason_text,
+                previous_snapshot=last_log.previous_snapshot,
+                new_snapshot=new_snap,
+            ))
+        else:
+            db.add(WarehouseOpeningStockAuditLog(
+                warehouse_id=wh.id,
+                action="COMMIT_LOCK",
+                performed_by=current_user.id,
+                reason="Initial Go-Live / Baseline Opening Stock Lock",
+                previous_snapshot=None,
+                new_snapshot=new_snap,
+            ))
 
         wh.opening_stock_locked = True
         wh.opening_stock_date = payload.opening_date
