@@ -140,6 +140,8 @@ def create_product(
     current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "SUBMIT")),
     db: Session = Depends(get_db)
 ):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can add products.")
     ptype = (payload.product_type or "Medicines").strip()
     if ptype not in ("Medicines", "Promotional Articles"):
         ptype = "Medicines"
@@ -209,6 +211,8 @@ def update_product(
     current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "EDIT_OWN")),
     db: Session = Depends(get_db)
 ):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can edit products.")
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -254,6 +258,8 @@ def toggle_product_status(
     current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "APPROVE")),
     db: Session = Depends(get_db)
 ):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can discontinue or enable products.")
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")

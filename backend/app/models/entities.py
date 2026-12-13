@@ -1,5 +1,5 @@
 from sqlalchemy import (
-    Column, Integer, String, Text, Boolean, Numeric, Date, DateTime, ForeignKey, JSON
+    Column, Integer, String, Text, Boolean, Numeric, Date, DateTime, ForeignKey, JSON, UniqueConstraint
 )
 from sqlalchemy.orm import relationship
 from sqlalchemy.sql import func
@@ -15,9 +15,22 @@ class Warehouse(Base):
     is_active = Column(Boolean, default=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
-    users = relationship("User", back_populates="warehouse")
+    # One-time Go-Live / UAT Opening Stock initialization lock + governed unlock audit
+    opening_stock_locked = Column(Boolean, default=False, nullable=False)
+    opening_stock_date = Column(Date, nullable=True)
+    opening_stock_locked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    opening_stock_locked_at = Column(DateTime(timezone=True), nullable=True)
+    opening_stock_amended = Column(Boolean, default=False, nullable=False)
+    opening_stock_edit_count = Column(Integer, default=0, nullable=False)
+    opening_stock_last_unlocked_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    opening_stock_last_unlocked_at = Column(DateTime(timezone=True), nullable=True)
+    opening_stock_last_unlock_reason = Column(String(255), nullable=True)
+
+    users = relationship("User", back_populates="warehouse", foreign_keys="User.warehouse_id")
     sessions = relationship("InventorySession", back_populates="warehouse")
     arrivals = relationship("ShipmentArrival", back_populates="warehouse")
+    opening_locker = relationship("User", foreign_keys=[opening_stock_locked_by])
+    opening_unlocker = relationship("User", foreign_keys=[opening_stock_last_unlocked_by])
 
 class Role(Base):
     __tablename__ = "roles"
@@ -47,7 +60,7 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     role = relationship("Role", back_populates="users")
-    warehouse = relationship("Warehouse", back_populates="users")
+    warehouse = relationship("Warehouse", back_populates="users", foreign_keys=[warehouse_id])
 
 class DashboardTile(Base):
     __tablename__ = "dashboard_tiles"
@@ -407,4 +420,43 @@ class SalesUploadLog(Base):
 
     warehouse = relationship("Warehouse")
     uploader = relationship("User")
+
+
+class WarehouseOpeningStock(Base):
+    __tablename__ = "warehouse_opening_stocks"
+    __table_args__ = (
+        UniqueConstraint("warehouse_id", "product_id", name="uq_opening_stock_wh_prod"),
+    )
+
+    id = Column(Integer, primary_key=True, index=True)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    opening_date = Column(Date, nullable=False)
+    carton_qty = Column(Integer, default=0, nullable=False)
+    loose_qty = Column(Integer, default=0, nullable=False)
+    display_qty = Column(Integer, default=0, nullable=False)
+    total_units = Column(Integer, default=0, nullable=False)
+    remarks = Column(String(255), nullable=True)
+    entered_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    warehouse = relationship("Warehouse")
+    product = relationship("Product")
+    actor = relationship("User", foreign_keys=[entered_by])
+
+
+class WarehouseOpeningStockAuditLog(Base):
+    __tablename__ = "warehouse_opening_stock_audit_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True)
+    action = Column(String(30), nullable=False)  # 'COMMIT_LOCK', 'UNLOCK', 'RECOMMIT_LOCK'
+    performed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    performed_at = Column(DateTime(timezone=True), server_default=func.now())
+    reason = Column(String(255), nullable=True)
+    previous_snapshot = Column(JSON, nullable=True)
+    new_snapshot = Column(JSON, nullable=True)
+
+    warehouse = relationship("Warehouse")
+    actor = relationship("User", foreign_keys=[performed_by])
 

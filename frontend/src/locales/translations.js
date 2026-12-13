@@ -87,7 +87,8 @@ export const translations = {
       "printPdf": "Print / PDF",
       "saving": "Saving...",
       "deleting": "Reversing...",
-      "remove": "Remove"
+      "remove": "Remove",
+      "reason": "Reason"
     },
     "nav": {
       "dashboardsSection": "DASHBOARDS",
@@ -103,6 +104,7 @@ export const translations = {
       "differencesExpiry": "Differences & Expiry",
       "hqMasterAngola": "HQ Master Angola Stock",
       "rolesAuth": "Roles & Authorization",
+      "openingStock": "Initial Opening Stock",
       "masterDropdowns": "Master Dropdowns",
       "apiLogs": "API Observability Logs",
       "searchTrackPlaceholder": "Track Request ID, TRN, GRN, Ticket, or SKU...",
@@ -116,7 +118,8 @@ export const translations = {
         "hq": "HQ Master Angola Stock",
         "roles": "Roles & Authorization",
         "lookups": "Master Dropdowns",
-        "logs": "API & System Observability"
+        "logs": "API & System Observability",
+        "opening_stock": "Initial Opening Stock Setup"
       },
       "core": "Core",
       "dashboard": "Home / Dashboard",
@@ -257,6 +260,7 @@ export const translations = {
       "title": "Daily Reconciliation Sheet",
       "masterTitle": "Daily Reconciliation Master Sheet",
       "subtitle": "13 Core Ledger Columns with Live Automatic Calculations",
+      "approxSubtitle": "7 Core Ledger Columns • Daily Approx Stock Formula & Sales Excel Sync",
       "auditLocked": "Audit Finalized & Locked",
       "underProcess": "UNDER PROCESS",
       "finalized": "INVENTORY_DONE",
@@ -271,6 +275,7 @@ export const translations = {
       "calculatedLedgerBalance": "Calculated ledger balance",
       "formulaTitle": "Core Mathematical Formulas:",
       "formulaRequired": "Required = Opening + Arrivals - Transfers - Sales",
+      "formulaApprox": "Approx = Opening + Arrivals - Transfers - Sales",
       "formulaPhysical": "Physical = (Cartons × Pack Size) + Loose + Display",
       "formulaDiff": "Difference = Physical - Required",
       "filterDiffOnly": "Show Discrepancies Only",
@@ -281,10 +286,12 @@ export const translations = {
       "colArrivals": "4. Arrivals",
       "colTransfers": "5. Transfers",
       "colSales": "6. Sales ✍️",
+      "colSalesReadOnly": "6. Sales",
       "colCartons": "7. Cartons",
       "colLoose": "8. Loose",
       "colDisplay": "9. Display",
       "colRequired": "10. Required",
+      "colApprox": "7. Approx",
       "colPhysical": "11. Physical",
       "colDifference": "12. Difference",
       "colRemarks": "13. Remarks ✍️",
@@ -306,6 +313,11 @@ export const translations = {
       "printedOn": "Printed On",
       "auditProgress": "Audit Progress",
       "requiredBookStock": "Required Book Stock",
+      "approxStockCard": "Approx Stock Balance",
+      "totalSkusCard": "Tracked SKUs",
+      "totalOpeningCard": "Total Opening Stock",
+      "netMovementsCard": "Daily Movements",
+      "salesFromExcelSub": "Synced from Daily Sales Excel",
       "physicalCounted": "Physical Counted",
       "finalizeModal": {
         "title": "Confirm Final Daily Sign-Off",
@@ -446,7 +458,8 @@ export const translations = {
         "blAwb": "BL / AWB #",
         "supplierPort": "Supplier / Port",
         "receivedUnits": "Received Units",
-        "shortage": "Shortage"
+        "shortage": "Shortage",
+        "shortageSurplus": "Shortage / Surplus"
       },
       "colsTransfers": {
         "trn": "TRANSFER REF",
@@ -502,7 +515,20 @@ export const translations = {
         "summaryTotals": "Summary Totals:",
         "manifested": "Manifested",
         "received": "Received",
-        "netShortage": "Net Shortage:"
+        "netShortage": "Net Shortage:",
+        "netVarianceLabel": "Net Variance:",
+        "surplusTag": "Surplus"
+      },
+      "approveModal": {
+        "title": "Review & Approve Inter-Warehouse Receipt",
+        "subtitle": "Read-only inspection of dispatched items prior to confirming physical receipt into warehouse stock.",
+        "packCol": "Packing",
+        "qtyCol": "Total Units",
+        "itemTypeMed": "Medicine",
+        "itemTypeGift": "Gift Article",
+        "verifyNotice": "Approving confirms receipt of all items above and credits them to your warehouse stock.",
+        "confirmBtn": "Confirm & Approve Receipt",
+        "approvingBtn": "Approving..."
       },
       "modalTransfer": {
         "title": "Dispatch Inter-Warehouse Transfer",
@@ -789,6 +815,44 @@ export const translations = {
       "keepMeSignedIn": "Keep me signed in",
       "signInBtn": "Sign In to Portal",
       "portalBadge": "Multi-Warehouse Inventory & Audit Portal • Angola"
+    },
+    "openingStock": {
+      "title": "Initial Opening Stock Setup",
+      "subtitle": "One-time baseline opening stock setup per warehouse. Auto-locks permanently after Commit & Lock.",
+      "allLockedBadge": "All Warehouses Locked",
+      "lockedStatus": "Locked",
+      "draftStatus": "Draft Saved",
+      "pendingStatus": "Pending Setup",
+      "effectiveDate": "Effective Date",
+      "lockedBanner": "Opening stock for this warehouse is permanently locked and read-only.",
+      "lockedBy": "Locked by",
+      "selectedBadge": "Selected",
+      "oneTimeNotice": "One-time baseline setup: enter Direct Total Opening Units per SKU or upload via Excel. Once committed & locked, all edits and Excel uploads for this warehouse are permanently disabled.",
+      "baselineDate": "Baseline Opening Date",
+      "searchPlaceholder": "Search SKU or medicine name...",
+      "downloadTemplate": "Download Template (.xlsx)",
+      "uploadExcel": "Upload Excel (.xls/.xlsx)",
+      "saveDraftBtn": "Save Draft",
+      "commitLockBtn": "Commit & Lock Opening Stock",
+      "matchedRows": "matched rows",
+      "unmatchedRows": "unmatched rows",
+      "reviewBeforeLock": "Review matched rows and values below before clicking Commit & Lock.",
+      "totalOpeningUnits": "Total Opening Units",
+      "populatedSkus": "Populated SKUs",
+      "totalBaselineUnits": "Total Baseline Units",
+      "restrictedTitle": "Super Admin Access Only",
+      "restrictedDesc": "Initial Opening Stock setup and baseline locking are restricted exclusively to Super Admin.",
+      "amendedBadge": "Amended",
+      "unlockBtn": "Unlock to Edit",
+      "unlockModalTitle": "Unlock Opening Stock for Amendment",
+      "unlockModalDesc": "Provide a mandatory audit reason to unlock this warehouse's opening stock and baseline date. Live Daily/Monthly ledgers keep the previous baseline until you click Commit & Lock again.",
+      "unlockReasonLabel": "Mandatory Audit Reason",
+      "unlockReasonPlaceholder": "e.g., Typo in Paracetamol count or wrong baseline date selected...",
+      "unlockHistoryWarning": "Warning: This warehouse already has finalized audit history ({daily} daily sessions, {monthly} monthly cycles). Re-locking will automatically re-sync open records and log a full forensic diff.",
+      "confirmUnlockBtn": "Confirm Unlock",
+      "unlockedNotice": "Unlocked for amendment — Live ledgers remain on the previous baseline until you click Commit & Lock.",
+      "auditTrailTitle": "Opening Stock Governance & Audit Trail",
+      "dateChangedLabel": "Baseline Date Changed"
     }
   },
   "pt": {
@@ -872,7 +936,8 @@ export const translations = {
       "printPdf": "Imprimir / PDF",
       "saving": "A guardar...",
       "deleting": "A reverter...",
-      "remove": "Remover"
+      "remove": "Remover",
+      "reason": "Motivo"
     },
     "nav": {
       "dashboardsSection": "PAINÉIS DE CONTROLO",
@@ -888,6 +953,7 @@ export const translations = {
       "differencesExpiry": "Diferenças e Validades",
       "hqMasterAngola": "Estoque Geral Angola (HQ)",
       "rolesAuth": "Cargos e Permissões",
+      "openingStock": "Estoque Inicial de Abertura",
       "masterDropdowns": "Listas Mestras",
       "apiLogs": "Registos da API",
       "searchTrackPlaceholder": "Pesquisar ID de Pedido, TRN, GRN, Ticket ou SKU...",
@@ -901,7 +967,8 @@ export const translations = {
         "hq": "Estoque Consolidado Nacional (HQ)",
         "roles": "Gestão de Perfis e Permissões",
         "lookups": "Listas e Tabelas de Apoio",
-        "logs": "Observabilidade e Registos de Sistema"
+        "logs": "Observabilidade e Registos de Sistema",
+        "opening_stock": "Configuração de Estoque Inicial"
       },
       "core": "Principal",
       "dashboard": "Painel Principal",
@@ -1042,6 +1109,7 @@ export const translations = {
       "title": "Folha de Reconciliação Diária",
       "masterTitle": "Folha Mestra de Reconciliação Diária",
       "subtitle": "13 Colunas do Livro de Razão com Cálculos Automáticos em Tempo Real",
+      "approxSubtitle": "7 Colunas do Livro de Razão • Fórmula de Estoque Aproximado e Vendas Excel",
       "auditLocked": "Auditoria Finalizada e Bloqueada",
       "underProcess": "EM ANDAMENTO",
       "finalized": "INVENTÁRIO CONCLUÍDO",
@@ -1056,6 +1124,7 @@ export const translations = {
       "calculatedLedgerBalance": "Saldo calculado do razão",
       "formulaTitle": "Fórmulas Matemáticas Fundamentais:",
       "formulaRequired": "Calculado = Abertura + Chegadas - Transferências - Vendas",
+      "formulaApprox": "Aprox. = Abertura + Chegadas - Transferências - Vendas",
       "formulaPhysical": "Físico = (Caixas × Rácio de Embalagem) + Solto + Vitrine",
       "formulaDiff": "Diferença = Físico - Calculado",
       "filterDiffOnly": "Mostrar Apenas Divergências",
@@ -1066,10 +1135,12 @@ export const translations = {
       "colArrivals": "4. Entradas",
       "colTransfers": "5. Transferências",
       "colSales": "6. Vendas ✍️",
+      "colSalesReadOnly": "6. Vendas",
       "colCartons": "7. Caixas",
       "colLoose": "8. Solto",
       "colDisplay": "9. Vitrine",
       "colRequired": "10. Calculado",
+      "colApprox": "7. Aproximado",
       "colPhysical": "11. Físico",
       "colDifference": "12. Diferença",
       "colRemarks": "13. Observações ✍️",
@@ -1091,6 +1162,11 @@ export const translations = {
       "printedOn": "Impresso em",
       "auditProgress": "Progresso da Auditoria",
       "requiredBookStock": "Estoque Calculado / Razão",
+      "approxStockCard": "Saldo de Estoque Aproximado",
+      "totalSkusCard": "SKUs Monitorizados",
+      "totalOpeningCard": "Estoque Inicial Total",
+      "netMovementsCard": "Movimentos do Dia",
+      "salesFromExcelSub": "Sincronizado do Excel de Vendas",
       "physicalCounted": "Contagem Física",
       "finalizeModal": {
         "title": "Confirmar Encerramento Diário Final",
@@ -1231,7 +1307,8 @@ export const translations = {
         "blAwb": "Nº de BL / Conhecimento",
         "supplierPort": "Fornecedor / Porto",
         "receivedUnits": "Unidades Recebidas",
-        "shortage": "Faltas / Avarias"
+        "shortage": "Faltas / Avarias",
+        "shortageSurplus": "Falta / Excesso"
       },
       "colsTransfers": {
         "trn": "REF. TRANSFERÊNCIA",
@@ -1287,7 +1364,20 @@ export const translations = {
         "summaryTotals": "Totais do Resumo:",
         "manifested": "Manifestadas",
         "received": "Recebidas",
-        "netShortage": "Faltas Líquidas:"
+        "netShortage": "Faltas Líquidas:",
+        "netVarianceLabel": "Diferença Líquida:",
+        "surplusTag": "Excesso"
+      },
+      "approveModal": {
+        "title": "Rever e Aprovar Receção entre Armazéns",
+        "subtitle": "Inspeção apenas de leitura dos artigos despachados antes de confirmar a receção física no estoque do armazém.",
+        "packCol": "Embalagem",
+        "qtyCol": "Total de Unidades",
+        "itemTypeMed": "Medicamento",
+        "itemTypeGift": "Artigo Promocional",
+        "verifyNotice": "Ao aprovar, confirma a receção de todos os artigos acima e credita-os nas chegadas do seu armazém.",
+        "confirmBtn": "Confirmar e Aprovar Receção",
+        "approvingBtn": "A aprovar..."
       },
       "modalTransfer": {
         "title": "Despachar Transferência entre Armazéns",
@@ -1574,6 +1664,44 @@ export const translations = {
       "keepMeSignedIn": "Manter sessão iniciada",
       "signInBtn": "Entrar no Sistema",
       "portalBadge": "Portal de Gestão de Inventário e Auditoria • Angola"
+    },
+    "openingStock": {
+      "title": "Configuração de Estoque Inicial",
+      "subtitle": "Configuração única do estoque inicial por armazém. Bloqueia automaticamente após Confirmar e Bloquear.",
+      "allLockedBadge": "Todos os Armazéns Bloqueados",
+      "lockedStatus": "Bloqueado",
+      "draftStatus": "Rascunho Guardado",
+      "pendingStatus": "Pendente",
+      "effectiveDate": "Data Efetiva",
+      "lockedBanner": "O estoque inicial deste armazém está permanentemente bloqueado e só de leitura.",
+      "lockedBy": "Bloqueado por",
+      "selectedBadge": "Selecionado",
+      "oneTimeNotice": "Configuração única de linha de base: introduza o Total de Unidades de Abertura por SKU ou carregue por Excel. Após confirmar e bloquear, edições e carregamentos ficam permanentemente desativados.",
+      "baselineDate": "Data Base de Abertura",
+      "searchPlaceholder": "Pesquisar SKU ou nome do medicamento...",
+      "downloadTemplate": "Descarregar Modelo (.xlsx)",
+      "uploadExcel": "Carregar Excel (.xls/.xlsx)",
+      "saveDraftBtn": "Guardar Rascunho",
+      "commitLockBtn": "Confirmar e Bloquear Estoque",
+      "matchedRows": "linhas correspondidas",
+      "unmatchedRows": "linhas sem correspondência",
+      "reviewBeforeLock": "Reveja as linhas e valores abaixo antes de clicar em Confirmar e Bloquear.",
+      "totalOpeningUnits": "Total de Unidades Iniciais",
+      "populatedSkus": "SKUs Preenchidos",
+      "totalBaselineUnits": "Total de Unidades Base",
+      "restrictedTitle": "Acesso Exclusivo de Super Admin",
+      "restrictedDesc": "A configuração e o bloqueio do Estoque Inicial são restritos exclusivamente ao Super Admin.",
+      "amendedBadge": "Retificado",
+      "unlockBtn": "Desbloquear para Editar",
+      "unlockModalTitle": "Desbloquear Estoque Inicial para Retificação",
+      "unlockModalDesc": "Indique um motivo obrigatório para auditoria para desbloquear o estoque inicial e a data base deste armazém. Os relatórios ativos mantêm os valores anteriores até clicar novamente em Confirmar e Bloquear.",
+      "unlockReasonLabel": "Motivo Obrigatório de Auditoria",
+      "unlockReasonPlaceholder": "ex.: Erro na contagem de Paracetamol ou data base incorreta...",
+      "unlockHistoryWarning": "Aviso: Este armazém já possui histórico finalizado ({daily} sessões diárias, {monthly} ciclos mensais). Voltar a bloquear irá resincronizar registos abertos e registar auditoria forense.",
+      "confirmUnlockBtn": "Confirmar Desbloqueio",
+      "unlockedNotice": "Desbloqueado para edição — Os saldos ativos mantêm o valor anterior até clicar em Confirmar e Bloquear.",
+      "auditTrailTitle": "Histórico e Auditoria de Estoque Inicial",
+      "dateChangedLabel": "Data Base Alterada"
     }
   }
 };

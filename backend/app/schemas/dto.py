@@ -119,3 +119,23 @@ class ProductUpdate(BaseModel):
 class ProductBulkCreate(BaseModel):
     products: List[ProductCreate]
 
+
+class OpeningStockItemInput(BaseModel):
+    product_id: int
+    carton_qty: int = 0
+    loose_qty: int = 0
+    display_qty: int = 0
+    total_units: Optional[int] = None
+    remarks: Optional[str] = None
+
+
+class OpeningStockSaveRequest(BaseModel):
+    opening_date: date
+    finalize_and_lock: bool = False
+    amendment_reason: Optional[str] = None
+    items: List[OpeningStockItemInput]
+
+
+class OpeningStockUnlockRequest(BaseModel):
+    reason: str
+

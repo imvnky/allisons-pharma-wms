@@ -43,6 +43,7 @@ const createEmptyArrivalLine = () => ({
   cartons_received: 0,
   units_received: 0,
   shortage_units: 0,
+  surplus_units: 0,
   batch_number: "",
   expiry_date: "",
   remarks: ""
@@ -91,6 +92,8 @@ export default function ShipmentsTransfersPage() {
 
   // Modals
   const [viewTransferModal, setViewTransferModal] = useState(null);
+  const [reviewTransferModal, setReviewTransferModal] = useState(null);
+  const [approvingTransfer, setApprovingTransfer] = useState(false);
   const [viewArrivalModal, setViewArrivalModal] = useState(null);
   const [showQuickAddModal, setShowQuickAddModal] = useState(false);
 
@@ -272,6 +275,7 @@ export default function ShipmentsTransfersPage() {
         cartons_received: recCtns,
         units_received: recUnits,
         shortage_units: Math.max(0, totUnits - recUnits),
+        surplus_units: Math.max(0, recUnits - totUnits),
         batch_number: it.batch_number || "",
         expiry_date: it.expiry_date || "",
         remarks: it.remarks || ""
@@ -468,6 +472,7 @@ export default function ShipmentsTransfersPage() {
       cartons_received: recCtns,
       units_received: unitsRec,
       shortage_units: Math.max(0, totalUnits - unitsRec),
+      surplus_units: Math.max(0, unitsRec - totalUnits),
       batch_number: isPromo ? "" : (existingRow.batch_number || ""),
       expiry_date: isPromo ? "" : (existingRow.expiry_date || ""),
       remarks: existingRow.remarks || ""
@@ -496,6 +501,7 @@ export default function ShipmentsTransfersPage() {
     row.total_units = totCtns * pkg;
     row.units_received = recCtns * pkg;
     row.shortage_units = Math.max(0, row.total_units - row.units_received);
+    row.surplus_units = Math.max(0, row.units_received - row.total_units);
 
     updated[index] = row;
     setArrivalLines(updated);
@@ -512,6 +518,8 @@ export default function ShipmentsTransfersPage() {
   const totalReceivedCartons = arrivalLines.reduce((s, r) => s + (parseInt(r.cartons_received, 10) || 0), 0);
   const totalReceivedUnits = arrivalLines.reduce((s, r) => s + (parseInt(r.units_received, 10) || 0), 0);
   const totalShortageUnits = arrivalLines.reduce((s, r) => s + (parseInt(r.shortage_units, 10) || 0), 0);
+  const totalSurplusUnits = arrivalLines.reduce((s, r) => s + (parseInt(r.surplus_units, 10) || 0), 0);
+  const netArrivalVariance = totalReceivedUnits - totalManifestUnits;
 
   // Transfer Live Totals (Medicines + Gift Articles)
   const totalMedicineCartons = transferLines.reduce(
@@ -846,14 +854,17 @@ export default function ShipmentsTransfersPage() {
     }
   }
 
-  async function handleApproveTransfer(transferId) {
-    if (!confirm(t("shipments.confirmApprove", "Confirm physical receipt of stock and approve this transfer into your warehouse?"))) return;
+  async function handleConfirmApproveTransfer(transferId) {
+    setApprovingTransfer(true);
     try {
       await apiRequest(`/shipments/transfers/${transferId}/approve`, "POST");
+      setReviewTransferModal(null);
       alert(t("shipments.transferApproved", "Transfer approved! Stock auto-added to your Arrivals column."));
       loadData();
     } catch (err) {
       alert("Approval error: " + err.message);
+    } finally {
+      setApprovingTransfer(false);
     }
   }
 
@@ -888,7 +899,7 @@ export default function ShipmentsTransfersPage() {
           "T. Unid.",
           "Cx. Rec.",
           "Unid. Rec.",
-          "Faltas (Unid.)",
+          "Falta / Sobra (Unid.)",
           "Lote / Batch",
           "Validade",
           "Observações"
@@ -904,7 +915,7 @@ export default function ShipmentsTransfersPage() {
           "T.Units",
           "Rcvd.Ctns",
           "Rcvd.Units",
-          "Shortage Units",
+          "Shortage / Surplus",
           "Batch #",
           "Expiry",
           "Remarks"
@@ -943,7 +954,7 @@ export default function ShipmentsTransfersPage() {
       let blkTotUnits = 0;
       let blkRecvCtns = 0;
       let blkRecvUnits = 0;
-      let blkShortage = 0;
+      let blkVariance = 0;
 
       // 3. Normal Plain Data Rows
       (arr.items || []).forEach((it, idx) => {
@@ -951,13 +962,13 @@ export default function ShipmentsTransfersPage() {
         const tu = Number(it.total_units) || 0;
         const rc = Number(it.cartons_received) || 0;
         const ru = Number(it.units_received) || 0;
-        const sh = Number(it.shortage_units) || 0;
+        const itemVar = ru - tu;
 
         blkTotCtns += tc;
         blkTotUnits += tu;
         blkRecvCtns += rc;
         blkRecvUnits += ru;
-        blkShortage += sh;
+        blkVariance += itemVar;
 
         const pkgText = it.product_packaging || it.unit_of_measure || `${it.packaging || 1}`;
         richRows.push({
@@ -973,7 +984,7 @@ export default function ShipmentsTransfersPage() {
             { v: tu, s: S.CELL_RIGHT },
             { v: rc, s: S.CELL_RIGHT },
             { v: ru, s: S.CELL_RIGHT },
-            { v: sh > 0 ? sh : 0, s: S.CELL_RIGHT },
+            { v: itemVar > 0 ? `+${itemVar}` : itemVar, s: S.CELL_RIGHT },
             { v: it.batch_number || "—", s: S.CELL_CENTER },
             { v: formatDdMmYyyy(it.expiry_date) || "—", s: S.CELL_CENTER },
             { v: it.remarks || "", s: S.CELL_LEFT }
@@ -995,7 +1006,7 @@ export default function ShipmentsTransfersPage() {
           { v: blkTotUnits, s: S.TOTAL_PLAIN_RIGHT },
           { v: blkRecvCtns, s: S.TOTAL_PLAIN_RIGHT },
           { v: blkRecvUnits, s: S.TOTAL_PLAIN_RIGHT },
-          { v: blkShortage, s: S.TOTAL_PLAIN_RIGHT },
+          { v: blkVariance > 0 ? `+${blkVariance}` : blkVariance, s: S.TOTAL_PLAIN_RIGHT },
           { v: "", s: S.TOTAL_LABEL },
           { v: "", s: S.TOTAL_LABEL },
           { v: "", s: S.TOTAL_LABEL }
@@ -1315,8 +1326,14 @@ export default function ShipmentsTransfersPage() {
             <div className="text-2xl font-black text-rose-600 mt-1">
               {activeFilteredArrivals.reduce((sum, a) => sum + (a.total_shortage_units || 0), 0).toLocaleString()}
             </div>
-            <div className="text-[11px] font-semibold text-rose-500 mt-0.5">
-              {t("shipments.kpiShortagesDesc", "Units short from manifest")}
+            <div className="text-[11px] font-semibold text-slate-600 mt-0.5 flex items-center gap-2">
+              <span className="text-rose-500">{t("shipments.kpiShortagesDesc", "Units short from manifest")}</span>
+              {activeFilteredArrivals.reduce((sum, a) => sum + (a.total_surplus_units || 0), 0) > 0 && (
+                <span className="text-emerald-600 font-bold">
+                  • +{activeFilteredArrivals.reduce((sum, a) => sum + (a.total_surplus_units || 0), 0).toLocaleString()}{" "}
+                  {t("shipments.modalArrival.surplusTag", "Surplus")}
+                </span>
+              )}
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-rose-50 border border-rose-100 flex items-center justify-center text-rose-600">
@@ -1408,7 +1425,7 @@ export default function ShipmentsTransfersPage() {
                   <th className="py-3 px-4">{t("shipments.colsArrivals.blAwb", "BL / AWB #")}</th>
                   <th className="py-3 px-4 text-right">{t("common.cartons", "Total Cartons")}</th>
                   <th className="py-3 px-4 text-right">{t("shipments.colsArrivals.receivedUnits", "Received Units")}</th>
-                  <th className="py-3 px-4 text-right">{t("shipments.colsArrivals.shortage", "Shortage")}</th>
+                  <th className="py-3 px-4 text-right">{t("shipments.colsArrivals.shortageSurplus", "Shortage / Surplus")}</th>
                   <th className="py-3 px-4 text-center">{t("common.status", "Status")}</th>
                   {isSuperAdmin && (
                     <th className="py-3 px-4 text-right">{t("common.actions", "Actions")}</th>
@@ -1503,9 +1520,22 @@ export default function ShipmentsTransfersPage() {
                           {a.total_units?.toLocaleString() || 0}
                         </td>
                         <td className="py-3 px-4 text-right font-mono">
-                          {(a.total_shortage_units || 0) > 0 && !isDeleted ? (
+                          {!isDeleted && (a.total_shortage_units || 0) > 0 && (a.total_surplus_units || 0) > 0 ? (
+                            <div className="flex flex-col items-end gap-1">
+                              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">
+                                -{a.total_shortage_units.toLocaleString()} {t("common.units", "units")}
+                              </span>
+                              <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                                +{a.total_surplus_units.toLocaleString()} {t("common.units", "units")}
+                              </span>
+                            </div>
+                          ) : !isDeleted && (a.total_shortage_units || 0) > 0 ? (
                             <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold">
                               -{a.total_shortage_units.toLocaleString()} {t("common.units", "units")}
+                            </span>
+                          ) : !isDeleted && (a.total_surplus_units || 0) > 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                              +{a.total_surplus_units.toLocaleString()} {t("common.units", "units")}
                             </span>
                           ) : (
                             <span className="text-slate-400 font-medium">0</span>
@@ -1679,7 +1709,8 @@ export default function ShipmentsTransfersPage() {
                           </button>
                           {trf.is_incoming && trf.status === "IN_TRANSIT" && (
                             <button
-                              onClick={() => handleApproveTransfer(trf.id)}
+                              type="button"
+                              onClick={() => setReviewTransferModal(trf)}
                               className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 text-[11px] font-bold shadow-2xs cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
@@ -1976,7 +2007,9 @@ export default function ShipmentsTransfersPage() {
                         {t("shipments.modalArrival.recvCtns", "Recv Ctns")} <span className="text-rose-500">*</span>
                       </th>
                       <th className="py-2.5 px-2 text-right w-20">{t("shipments.modalArrival.recvUnits", "Recv Units")}</th>
-                      <th className="py-2.5 px-2 text-right text-rose-600 w-20">{t("shipments.colsArrivals.shortage", "Shortage")}</th>
+                      <th className="py-2.5 px-2 text-right text-slate-700 w-24">
+                        {t("shipments.colsArrivals.shortageSurplus", "Shortage / Surplus")}
+                      </th>
                       <th className="py-2.5 px-2 min-w-[115px]">
                         {t("alerts.colsExpiry.batchNo", "Lot / Batch")} <span className="text-rose-500">*</span>
                       </th>
@@ -2067,7 +2100,9 @@ export default function ShipmentsTransfersPage() {
                           </td>
                           <td className="py-2 px-2 text-right font-mono font-bold pt-3">
                             {(line.shortage_units || 0) > 0 ? (
-                              <span className="text-rose-600">-{line.shortage_units}</span>
+                              <span className="text-rose-600">-{line.shortage_units.toLocaleString()}</span>
+                            ) : (line.surplus_units || 0) > 0 ? (
+                              <span className="text-emerald-600">+{line.surplus_units.toLocaleString()}</span>
                             ) : (
                               <span className="text-slate-400">0</span>
                             )}
@@ -2246,7 +2281,14 @@ export default function ShipmentsTransfersPage() {
                             {line.total_units?.toLocaleString() || 0} / <strong className="text-emerald-700">{line.units_received?.toLocaleString() || 0}</strong> {t("common.units", "units")}
                           </span>
                           {(line.shortage_units || 0) > 0 && (
-                            <span className="text-rose-600 font-bold">-{line.shortage_units} {t("shipments.colsArrivals.shortage", "Shortage")}</span>
+                            <span className="text-rose-600 font-bold">
+                              -{line.shortage_units} {t("shipments.colsArrivals.shortage", "Shortage")}
+                            </span>
+                          )}
+                          {(line.surplus_units || 0) > 0 && (
+                            <span className="text-emerald-600 font-bold">
+                              +{line.surplus_units} {t("shipments.modalArrival.surplusTag", "Surplus")}
+                            </span>
                           )}
                         </div>
                       )}
@@ -2271,17 +2313,32 @@ export default function ShipmentsTransfersPage() {
                     <span className="text-emerald-700">{totalReceivedUnits.toLocaleString()}</span>
                   </span>
                 </div>
-                <div className="flex items-center gap-2">
-                  <span className="text-slate-600">{t("shipments.modalArrival.netShortage", "Net Shortage:")}</span>
+                <div className="flex flex-wrap items-center gap-2">
+                  {totalShortageUnits > 0 && totalSurplusUnits > 0 && (
+                    <>
+                      <span className="px-2 py-0.5 rounded-full font-mono text-[11px] bg-rose-50 text-rose-700 border border-rose-200 font-bold">
+                        -{totalShortageUnits.toLocaleString()} {t("shipments.colsArrivals.shortage", "Shortage")}
+                      </span>
+                      <span className="px-2 py-0.5 rounded-full font-mono text-[11px] bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold">
+                        +{totalSurplusUnits.toLocaleString()} {t("shipments.modalArrival.surplusTag", "Surplus")}
+                      </span>
+                    </>
+                  )}
+                  <span className="text-slate-600">{t("shipments.modalArrival.netVarianceLabel", "Net Variance:")}</span>
                   <span
-                    className={`px-2.5 py-1 rounded-full font-mono text-xs ${totalShortageUnits > 0
-                      ? "bg-rose-100 text-rose-800 border border-rose-300 font-black"
-                      : "bg-emerald-100 text-emerald-800 border border-emerald-300"
-                      }`}
+                    className={`px-2.5 py-1 rounded-full font-mono text-xs ${
+                      netArrivalVariance < 0
+                        ? "bg-rose-100 text-rose-800 border border-rose-300 font-black"
+                        : netArrivalVariance > 0
+                        ? "bg-emerald-100 text-emerald-800 border border-emerald-300 font-black"
+                        : "bg-slate-100 text-slate-700 border border-slate-300"
+                    }`}
                   >
-                    {totalShortageUnits > 0
-                      ? `-${totalShortageUnits.toLocaleString()} ${t("common.units", "Units")}`
-                      : `0 ${t("shipments.colsArrivals.shortage", "Shortage")}`}
+                    {netArrivalVariance < 0
+                      ? `${netArrivalVariance.toLocaleString()} ${t("common.units", "Units")}`
+                      : netArrivalVariance > 0
+                      ? `+${netArrivalVariance.toLocaleString()} ${t("shipments.modalArrival.surplusTag", "Surplus")}`
+                      : `0 ${t("common.units", "Units")}`}
                   </span>
                 </div>
               </div>
@@ -3173,7 +3230,7 @@ export default function ShipmentsTransfersPage() {
                     <th className="py-2.5 px-3 text-right">{t("common.cartons", "Manifest Ctns")}</th>
                     <th className="py-2.5 px-3 text-right">{t("shipments.modalArrival.recvCtns", "Received Ctns")}</th>
                     <th className="py-2.5 px-3 text-right">{t("shipments.colsArrivals.receivedUnits", "Received Units")}</th>
-                    <th className="py-2.5 px-3 text-right text-rose-600">{t("shipments.colsArrivals.shortage", "Shortage")}</th>
+                    <th className="py-2.5 px-3 text-right text-slate-700">{t("shipments.colsArrivals.shortageSurplus", "Shortage / Surplus")}</th>
                     <th className="py-2.5 px-3">{t("alerts.colsExpiry.batchNo", "Batch #")}</th>
                     <th className="py-2.5 px-3">{t("alerts.colsExpiry.expiryDate", "Expiry")}</th>
                     <th className="py-2.5 px-3">{t("common.remarks", "Remarks")}</th>
@@ -3196,7 +3253,9 @@ export default function ShipmentsTransfersPage() {
                       </td>
                       <td className="py-2 px-3 text-right font-mono font-bold">
                         {(it.shortage_units || 0) > 0 ? (
-                          <span className="text-rose-600">-{it.shortage_units}</span>
+                          <span className="text-rose-600">-{it.shortage_units.toLocaleString()}</span>
+                        ) : (it.surplus_units || 0) > 0 ? (
+                          <span className="text-emerald-600">+{it.surplus_units.toLocaleString()}</span>
                         ) : (
                           <span className="text-slate-400">0</span>
                         )}
@@ -3218,13 +3277,27 @@ export default function ShipmentsTransfersPage() {
                   {viewArrivalModal.total_units?.toLocaleString() || 0} {isPt ? "Unidades" : "Units"} ({viewArrivalModal.total_cartons || 0} {isPt ? "Caixas" : "Cartons"})
                 </span>
               </div>
-              <div>
-                {isPt ? "Falta Líquida do Manifesto:" : "Net Manifest Shortage:"}{" "}
-                <span className="text-rose-600 font-black">
-                  {(viewArrivalModal.total_shortage_units || 0) > 0
-                    ? `-${viewArrivalModal.total_shortage_units.toLocaleString()} ${isPt ? "Unidades" : "Units"}`
-                    : isPt ? "0 Unidades" : "0 Units"}
-                </span>
+              <div className="flex items-center gap-2 flex-wrap">
+                <span>{t("shipments.modalArrival.netVarianceLabel", "Net Variance:")}</span>
+                {(() => {
+                  const netVar =
+                    viewArrivalModal.net_variance_units !== undefined
+                      ? viewArrivalModal.net_variance_units
+                      : (viewArrivalModal.total_surplus_units || 0) - (viewArrivalModal.total_shortage_units || 0);
+                  return (
+                    <span
+                      className={`font-black ${
+                        netVar < 0 ? "text-rose-600" : netVar > 0 ? "text-emerald-700" : "text-slate-700"
+                      }`}
+                    >
+                      {netVar < 0
+                        ? `${netVar.toLocaleString()} ${t("common.units", "Units")}`
+                        : netVar > 0
+                        ? `+${netVar.toLocaleString()} ${t("shipments.modalArrival.surplusTag", "Surplus")}`
+                        : `0 ${t("common.units", "Units")}`}
+                    </span>
+                  );
+                })()}
               </div>
             </div>
           </div>
@@ -3348,6 +3421,161 @@ export default function ShipmentsTransfersPage() {
                 </button>
               </div>
             </form>
+          </div>
+        </div>,
+        document.body
+      )}
+
+      {/* ================= MODAL 4C: READ-ONLY INTER-WAREHOUSE TRANSFER APPROVAL REVIEW ================= */}
+      {reviewTransferModal && createPortal(
+        <div
+          onClick={() => !approvingTransfer && setReviewTransferModal(null)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bento-card max-w-3xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2 flex-wrap">
+                  <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                  <span>{t("shipments.approveModal.title", "Review & Approve Inter-Warehouse Receipt")}</span>
+                  <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 font-mono text-xs">
+                    {reviewTransferModal.transfer_number}
+                  </span>
+                </h3>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {t("shipments.approveModal.subtitle", "Read-only inspection of dispatched items prior to confirming physical receipt into warehouse stock.")}
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={approvingTransfer}
+                onClick={() => setReviewTransferModal(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            {/* Metadata Grid */}
+            <div className="grid grid-cols-2 sm:grid-cols-3 gap-3 p-3.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <div>
+                <div className="text-[10px] font-bold text-slate-400 uppercase">{t("shipments.colsTransfers.route", "Route")}</div>
+                <div className="font-bold text-slate-900 mt-0.5 flex items-center gap-1">
+                  <span>{(reviewTransferModal.from_warehouse_name || "").split("(")[0].trim()}</span>
+                  <ArrowRight className="w-3 h-3 text-slate-400 shrink-0" />
+                  <span className="text-indigo-700">{(reviewTransferModal.to_warehouse_name || "").split("(")[0].trim()}</span>
+                </div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold text-slate-400 uppercase">{t("shipments.modalTransfer.transferDate", "Transfer Date")}</div>
+                <div className="font-mono font-bold text-slate-900 mt-0.5">{reviewTransferModal.transfer_date || "—"}</div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold text-slate-400 uppercase">{t("shipments.modalTransfer.lotSize", "Lot Size")}</div>
+                <div className="font-mono text-slate-800 mt-0.5">{reviewTransferModal.lot_size || "—"}</div>
+              </div>
+              <div>
+                <div className="text-[10px] font-bold text-slate-400 uppercase">{t("shipments.colsTransfers.driverVehicle", "Driver & Plate")}</div>
+                <div className="text-slate-800 font-semibold mt-0.5">
+                  {reviewTransferModal.driver_name || "—"} •{" "}
+                  <span className="font-mono text-slate-600">{reviewTransferModal.vehicle_plate || "—"}</span>
+                </div>
+              </div>
+              <div className="col-span-2">
+                <div className="text-[10px] font-bold text-slate-400 uppercase">{t("common.remarks", "Remarks / Notes")}</div>
+                <div className="text-slate-700 mt-0.5">{reviewTransferModal.notes || "—"}</div>
+              </div>
+            </div>
+
+            {/* Line Items Table (Medicines + Gift Articles) */}
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead>
+                  <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">
+                    <th className="py-2 px-3 w-10 text-center">#</th>
+                    <th className="py-2 px-3">{t("products.cols.name", "Product / Item")}</th>
+                    <th className="py-2 px-3 text-center">{t("shipments.approveModal.packCol", "Packing")}</th>
+                    <th className="py-2 px-3 text-right">{t("common.cartons", "Cartons")}</th>
+                    <th className="py-2 px-3 text-right">{t("shipments.approveModal.qtyCol", "Total Units")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {[
+                    ...(reviewTransferModal.items || []).map((it) => ({ ...it, _isGift: false })),
+                    ...(reviewTransferModal.gift_items || []).map((g) => ({ ...g, _isGift: true })),
+                  ].map((row, idx) => (
+                    <tr key={idx} className="hover:bg-slate-50/50">
+                      <td className="py-2 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                      <td className="py-2 px-3">
+                        <div className="flex items-center gap-2 flex-wrap">
+                          <span className="font-bold text-slate-900">
+                            {row.product_name || row.custom_item_name || "Item"}
+                          </span>
+                          <span
+                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                              row._isGift
+                                ? "bg-amber-50 text-amber-800 border-amber-200"
+                                : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                            }`}
+                          >
+                            {row._isGift
+                              ? t("shipments.approveModal.itemTypeGift", "Gift Article")
+                              : row.sku || t("shipments.approveModal.itemTypeMed", "Medicine")}
+                          </span>
+                        </div>
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-slate-600">
+                        {row._isGift ? "—" : `${row.carton_packing || 1} / ctn`}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
+                        {row.cartons_dispatched ?? 0}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-black text-indigo-700">
+                        {(row.dispatched_qty ?? 0).toLocaleString()}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+
+            {/* Totals + Notice */}
+            <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+              <span className="text-emerald-900 font-semibold">
+                {t("shipments.approveModal.verifyNotice", "Approving confirms receipt of all items above and credits them to your warehouse stock.")}
+              </span>
+              <span className="font-mono font-black text-emerald-800 shrink-0">
+                {(reviewTransferModal.total_cartons || 0).toLocaleString()} {isPt ? "cxs" : "ctns"} •{" "}
+                {(reviewTransferModal.total_units || 0).toLocaleString()} {t("common.units", "units")}
+              </span>
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                disabled={approvingTransfer}
+                onClick={() => setReviewTransferModal(null)}
+                className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                {t("common.cancel", "Cancel")}
+              </button>
+              <button
+                type="button"
+                disabled={approvingTransfer}
+                onClick={() => handleConfirmApproveTransfer(reviewTransferModal.id)}
+                className="px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5 disabled:opacity-60"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>
+                  {approvingTransfer
+                    ? t("shipments.approveModal.approvingBtn", "Approving...")
+                    : t("shipments.approveModal.confirmBtn", "Confirm & Approve Receipt")}
+                </span>
+              </button>
+            </div>
           </div>
         </div>,
         document.body

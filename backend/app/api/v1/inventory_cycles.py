@@ -13,7 +13,7 @@ from app.models.entities import (
     User, Warehouse, Product, ProductCodeAlias,
     MonthlyInventoryCycle, MonthlyInventoryItem, SalesUploadLog,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem,
-    Transfer, TransferItem, InventorySession, DailyReconciliationRecord
+    Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock
 )
 from app.services.excel_sales_parser import parse_sales_excel
 
@@ -168,7 +168,10 @@ def get_inventory_cycles_status(
             } if last_completed else None
         })
 
-    recent_cycles = db.query(MonthlyInventoryCycle).order_by(MonthlyInventoryCycle.started_at.desc()).limit(15).all()
+    recent_query = db.query(MonthlyInventoryCycle)
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and current_user.warehouse_id:
+        recent_query = recent_query.filter(MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id)
+    recent_cycles = recent_query.order_by(MonthlyInventoryCycle.started_at.desc()).limit(15).all()
     history = [
         {
             "id": c.id,
@@ -198,10 +201,10 @@ def start_monthly_inventory(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Super Admin can start or stop the Monthly Physical Inventory cycle."
+            detail="Only Super Admin or HQ Admin can start or stop the Monthly Physical Inventory cycle."
         )
 
     target_month = payload.cycle_month or date.today().strftime("%Y-%m")
@@ -248,6 +251,16 @@ def start_monthly_inventory(
             MonthlyInventoryCycle.status == "COMPLETED"
         ).order_by(MonthlyInventoryCycle.stopped_at.desc()).first()
 
+        # Or locked Go-Live opening stock if no prior completed cycle exists
+        locked_opening_map = {}
+        if not prev_cycle and getattr(w, "opening_stock_locked", False):
+            locked_opening_map = {
+                os_row.product_id: os_row
+                for os_row in db.query(WarehouseOpeningStock).filter(
+                    WarehouseOpeningStock.warehouse_id == w.id
+                ).all()
+            }
+
         # Or Daily Approx opening at start of month
         month_start_session = db.query(InventorySession).filter(
             InventorySession.warehouse_id == w.id,
@@ -265,6 +278,10 @@ def start_monthly_inventory(
                 if prev_item:
                     opening = prev_item.physical_stock
                     disp_open = prev_item.display_count
+            elif p.id in locked_opening_map:
+                os_row = locked_opening_map[p.id]
+                opening = os_row.total_units
+                disp_open = os_row.display_qty
             elif month_start_session:
                 rec = db.query(DailyReconciliationRecord).filter(
                     DailyReconciliationRecord.session_id == month_start_session.id,
@@ -305,10 +322,10 @@ def stop_monthly_inventory(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Super Admin can stop/finalize the Monthly Physical Inventory cycle."
+            detail="Only Super Admin or HQ Admin can stop/finalize the Monthly Physical Inventory cycle."
         )
 
     cycles_to_stop = []
