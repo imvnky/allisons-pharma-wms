@@ -30,6 +30,7 @@ export default function OpeningStockSetupPage() {
   const [items, setItems] = useState([]);
   const [search, setSearch] = useState("");
   const [loading, setLoading] = useState(true);
+  const [sheetLoading, setSheetLoading] = useState(false);
   const [saving, setSaving] = useState(false);
   const [uploading, setUploading] = useState(false);
   const [excelSummary, setExcelSummary] = useState(null);
@@ -70,6 +71,7 @@ export default function OpeningStockSetupPage() {
 
   async function loadWarehouseSheet(whId) {
     setExcelSummary(null);
+    setSheetLoading(true);
     try {
       const data = await apiRequest(`/opening-stock/${whId}`);
       setWhMeta(data.warehouse);
@@ -77,6 +79,8 @@ export default function OpeningStockSetupPage() {
       setItems(data.items || []);
     } catch (err) {
       console.error("Failed to load warehouse opening stock:", err);
+    } finally {
+      setSheetLoading(false);
     }
   }
 
@@ -91,17 +95,10 @@ export default function OpeningStockSetupPage() {
           return next;
         }
         const numVal = Math.max(0, parseInt(rawVal, 10) || 0);
-        next[field] = numVal;
-        const pack = next.units_per_carton || 1;
-        if (field === "carton_qty" || field === "loose_qty" || field === "display_qty") {
-          next.total_units = (next.carton_qty * pack) + next.loose_qty + next.display_qty;
-        } else if (field === "total_units") {
-          // Direct Total Units entry clears carton/loose/display breakdown so server uses direct_total
-          next.carton_qty = 0;
-          next.loose_qty = 0;
-          next.display_qty = 0;
-          next.total_units = numVal;
-        }
+        next.carton_qty = 0;
+        next.loose_qty = 0;
+        next.display_qty = 0;
+        next.total_units = numVal;
         return next;
       })
     );
@@ -113,15 +110,11 @@ export default function OpeningStockSetupPage() {
       ? `Modelo_Estoque_Inicial_${whMeta.warehouse_code}.xlsx`
       : `Opening_Stock_Template_${whMeta.warehouse_code}.xlsx`;
     const headers = isPt
-      ? ["SKU", "Nome do Produto", "Unid./Caixa", "Caixas", "Avulso", "Mostruário", "Total Unidades", "Observações"]
-      : ["SKU", "Product Name", "Units/Carton", "Cartons", "Loose Units", "Display Units", "Total Units", "Remarks"];
+      ? ["SKU", "Nome do Produto", "Total Unidades Abertura", "Observações"]
+      : ["SKU", "Product Name", "Total Opening Units", "Remarks"];
     const rows = items.map((it) => [
       it.sku,
       it.product_name,
-      it.units_per_carton,
-      it.carton_qty || 0,
-      it.loose_qty || 0,
-      it.display_qty || 0,
       it.total_units || 0,
       it.remarks || ""
     ]);
@@ -155,20 +148,11 @@ export default function OpeningStockSetupPage() {
         const prev = byProd.get(r.matched_product_id);
         if (!prev) {
           byProd.set(r.matched_product_id, {
-            carton_qty: r.carton_qty || 0,
-            loose_qty: r.loose_qty || 0,
-            display_qty: r.display_qty || 0,
             total_units: r.total_units || 0,
             remarks: r.remarks || ""
           });
         } else {
-          const prevHasBreakdown = (prev.carton_qty + prev.loose_qty + prev.display_qty) > 0;
-          const curHasBreakdown = ((r.carton_qty || 0) + (r.loose_qty || 0) + (r.display_qty || 0)) > 0;
-          const canSumBreakdown = (prevHasBreakdown || prev.total_units === 0) && (curHasBreakdown || (r.total_units || 0) === 0);
           byProd.set(r.matched_product_id, {
-            carton_qty: canSumBreakdown ? prev.carton_qty + (r.carton_qty || 0) : 0,
-            loose_qty: canSumBreakdown ? prev.loose_qty + (r.loose_qty || 0) : 0,
-            display_qty: canSumBreakdown ? prev.display_qty + (r.display_qty || 0) : 0,
             total_units: prev.total_units + (r.total_units || 0),
             remarks: [prev.remarks, r.remarks].filter(Boolean).join("; ")
           });
@@ -181,9 +165,9 @@ export default function OpeningStockSetupPage() {
           if (!m) return row;
           return {
             ...row,
-            carton_qty: m.carton_qty || 0,
-            loose_qty: m.loose_qty || 0,
-            display_qty: m.display_qty || 0,
+            carton_qty: 0,
+            loose_qty: 0,
+            display_qty: 0,
             total_units: m.total_units || 0,
             remarks: m.remarks || row.remarks
           };
@@ -219,9 +203,9 @@ export default function OpeningStockSetupPage() {
         finalize_and_lock: finalizeAndLock,
         items: items.map((it) => ({
           product_id: it.product_id,
-          carton_qty: it.carton_qty || 0,
-          loose_qty: it.loose_qty || 0,
-          display_qty: it.display_qty || 0,
+          carton_qty: 0,
+          loose_qty: 0,
+          display_qty: 0,
           total_units: it.total_units || 0,
           remarks: it.remarks || ""
         }))
@@ -314,29 +298,44 @@ export default function OpeningStockSetupPage() {
                 key={w.warehouse_id}
                 type="button"
                 onClick={() => setSelectedWhId(w.warehouse_id)}
-                className={`bento-card p-4 text-left transition-all cursor-pointer space-y-2 ${
-                  selected ? "ring-2 ring-indigo-600 border-indigo-300" : "hover:border-slate-300"
+                className={`rounded-2xl p-4 text-left transition-all cursor-pointer space-y-2.5 ${
+                  selected
+                    ? "bg-indigo-50/90 border-2 border-indigo-600 shadow-md ring-2 ring-indigo-600/15"
+                    : "bg-white border border-slate-200 hover:border-indigo-300 hover:bg-slate-50/70 shadow-xs"
                 }`}
               >
                 <div className="flex items-center justify-between gap-2">
                   <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
-                    <Building2 className="w-4 h-4 text-indigo-600" />
+                    <span
+                      className={`p-1.5 rounded-lg transition-colors ${
+                        selected ? "bg-indigo-600 text-white" : "bg-slate-100 text-indigo-600"
+                      }`}
+                    >
+                      <Building2 className="w-4 h-4" />
+                    </span>
                     <span>{w.warehouse_name}</span>
                   </div>
-                  {w.opening_stock_locked ? (
-                    <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase flex items-center gap-1 shrink-0">
-                      <Lock className="w-2.5 h-2.5" />
-                      {t("openingStock.lockedStatus", "Locked")}
-                    </span>
-                  ) : w.entered_products_count > 0 ? (
-                    <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase shrink-0">
-                      {t("openingStock.draftStatus", "Draft")}
-                    </span>
-                  ) : (
-                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-black uppercase shrink-0">
-                      {t("openingStock.pendingStatus", "Pending")}
-                    </span>
-                  )}
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {selected && (
+                      <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black uppercase">
+                        {t("openingStock.selectedBadge", "Selected")}
+                      </span>
+                    )}
+                    {w.opening_stock_locked ? (
+                      <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black uppercase flex items-center gap-1">
+                        <Lock className="w-2.5 h-2.5" />
+                        {t("openingStock.lockedStatus", "Locked")}
+                      </span>
+                    ) : w.entered_products_count > 0 ? (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black uppercase">
+                        {t("openingStock.draftStatus", "Draft")}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-black uppercase">
+                        {t("openingStock.pendingStatus", "Pending")}
+                      </span>
+                    )}
+                  </div>
                 </div>
 
                 <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono">
@@ -361,6 +360,21 @@ export default function OpeningStockSetupPage() {
       {/* Selected Warehouse Opening Stock Grid */}
       {whMeta && (
         <div className="bento-card overflow-hidden">
+          <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 text-xs">
+            <div className="flex items-center gap-2 font-black tracking-wide">
+              <Building2 className="w-4 h-4 text-indigo-300" />
+              <span>{whMeta.warehouse_name}</span>
+              <span className="px-2 py-0.5 rounded bg-white/10 font-mono text-[10px] text-indigo-200">
+                {whMeta.warehouse_code}
+              </span>
+            </div>
+            {sheetLoading && (
+              <span className="flex items-center gap-1.5 text-[11px] text-indigo-200">
+                <RefreshCw className="w-3.5 h-3.5 animate-spin" />
+                {t("common.loading", "Loading...")}
+              </span>
+            )}
+          </div>
           {isLocked ? (
             <div className="p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-emerald-900">
               <div className="flex items-center gap-2 font-bold">
@@ -476,15 +490,11 @@ export default function OpeningStockSetupPage() {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-2.5 px-4">{t("products.cols.productCode", "SKU")}</th>
-                  <th className="py-2.5 px-4 min-w-[220px]">{t("products.cols.productName", "Product Name")}</th>
-                  <th className="py-2.5 px-3 text-center">{t("products.cols.unitsCarton", "Units/Ctn")}</th>
-                  <th className="py-2.5 px-3 text-right">{t("reconciliation.colCartons", "Cartons")}</th>
-                  <th className="py-2.5 px-3 text-right">{t("reconciliation.colLoose", "Loose")}</th>
-                  <th className="py-2.5 px-3 text-right">{t("reconciliation.colDisplay", "Display")}</th>
-                  <th className="py-2.5 px-3 text-right bg-indigo-50/70 text-indigo-950 font-black">
+                  <th className="py-2.5 px-4 min-w-[240px]">{t("products.cols.productName", "Product Name")}</th>
+                  <th className="py-2.5 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black w-48">
                     {t("openingStock.totalOpeningUnits", "Total Opening Units")}
                   </th>
-                  <th className="py-2.5 px-3 min-w-[160px]">{t("common.remarks", "Remarks")}</th>
+                  <th className="py-2.5 px-4 min-w-[200px]">{t("common.remarks", "Remarks")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -492,55 +502,24 @@ export default function OpeningStockSetupPage() {
                   <tr key={row.product_id} className="hover:bg-slate-50/60">
                     <td className="py-2 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{row.sku}</td>
                     <td className="py-2 px-4 font-bold text-slate-900">{row.product_name}</td>
-                    <td className="py-2 px-3 text-center font-mono text-slate-600">{row.units_per_carton}</td>
-                    <td className="py-2 px-3 text-right">
-                      <input
-                        type="number"
-                        min="0"
-                        disabled={isLocked}
-                        value={row.carton_qty}
-                        onChange={(e) => updateRowField(row.product_id, "carton_qty", e.target.value)}
-                        className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-right font-mono font-bold bg-white disabled:bg-slate-100 disabled:text-slate-600"
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right">
-                      <input
-                        type="number"
-                        min="0"
-                        disabled={isLocked}
-                        value={row.loose_qty}
-                        onChange={(e) => updateRowField(row.product_id, "loose_qty", e.target.value)}
-                        className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-right font-mono bg-white disabled:bg-slate-100 disabled:text-slate-600"
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right">
-                      <input
-                        type="number"
-                        min="0"
-                        disabled={isLocked}
-                        value={row.display_qty}
-                        onChange={(e) => updateRowField(row.product_id, "display_qty", e.target.value)}
-                        className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-right font-mono bg-white disabled:bg-slate-100 disabled:text-slate-600"
-                      />
-                    </td>
-                    <td className="py-2 px-3 text-right bg-indigo-50/30">
+                    <td className="py-2 px-4 text-right bg-indigo-50/30">
                       <input
                         type="number"
                         min="0"
                         disabled={isLocked}
                         value={row.total_units}
                         onChange={(e) => updateRowField(row.product_id, "total_units", e.target.value)}
-                        className="w-24 px-2 py-1 border border-indigo-200 rounded-lg text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700"
+                        className="w-32 px-3 py-1.5 border border-indigo-200 rounded-lg text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                       />
                     </td>
-                    <td className="py-2 px-3">
+                    <td className="py-2 px-4">
                       <input
                         type="text"
                         disabled={isLocked}
                         placeholder={isLocked ? "—" : t("common.remarks", "Remarks")}
                         value={row.remarks}
                         onChange={(e) => updateRowField(row.product_id, "remarks", e.target.value)}
-                        className="w-full px-2 py-1 border border-slate-200 rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white disabled:bg-slate-100"
                       />
                     </td>
                   </tr>

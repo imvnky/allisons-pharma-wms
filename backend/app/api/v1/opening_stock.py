@@ -30,13 +30,15 @@ def _require_super_admin(current_user: User):
 def _compute_total_units(
     cartons: int, loose: int, display: int, units_per_carton: int, direct_total: Optional[int]
 ) -> int:
+    if direct_total is not None and int(direct_total) >= 0 and (int(cartons or 0) == 0 and int(loose or 0) == 0 and int(display or 0) == 0):
+        return max(0, int(direct_total))
     c = max(0, int(cartons or 0))
     l = max(0, int(loose or 0))
     d = max(0, int(display or 0))
+    if direct_total is not None and int(direct_total) > 0:
+        return max(0, int(direct_total))
     if c > 0 or l > 0 or d > 0:
         return (c * max(1, int(units_per_carton or 1))) + l + d
-    if direct_total is not None:
-        return max(0, int(direct_total))
     return 0
 
 
@@ -268,7 +270,7 @@ async def preview_opening_stock_excel(
     carton_col = _find_col(qty_headers, ["cartons", "carton", "caixas", "ctns"])
     loose_col = _find_col(qty_headers, ["loose units", "loose", "avulso"])
     display_col = _find_col(qty_headers, ["display units", "display", "mostruario", "exposicao"])
-    total_col = _find_col(qty_headers, ["total opening units", "total units", "total unidades", "opening stock", "opening", "total", "qty", "quantity", "unidades"])
+    total_col = _find_col(qty_headers, ["total opening units", "total unidades abertura", "total units", "total unidades", "opening stock", "opening", "total", "qty", "quantity", "unidades"])
     remarks_col = _find_col(headers, ["remarks", "remark", "observacoes", "notes"])
 
     if sku_col == -1 and name_col == -1:
