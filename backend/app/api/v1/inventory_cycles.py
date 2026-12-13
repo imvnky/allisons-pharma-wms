@@ -168,7 +168,10 @@ def get_inventory_cycles_status(
             } if last_completed else None
         })
 
-    recent_cycles = db.query(MonthlyInventoryCycle).order_by(MonthlyInventoryCycle.started_at.desc()).limit(15).all()
+    recent_query = db.query(MonthlyInventoryCycle)
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and current_user.warehouse_id:
+        recent_query = recent_query.filter(MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id)
+    recent_cycles = recent_query.order_by(MonthlyInventoryCycle.started_at.desc()).limit(15).all()
     history = [
         {
             "id": c.id,
