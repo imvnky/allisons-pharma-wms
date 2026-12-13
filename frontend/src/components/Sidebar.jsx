@@ -17,7 +17,8 @@ import {
   LogOut,
   ChevronRight,
   ShieldAlert,
-  ClipboardCheck
+  ClipboardCheck,
+  Database
 } from "lucide-react";
 
 export default function Sidebar({ currentView, setCurrentView }) {
@@ -74,6 +75,7 @@ export default function Sidebar({ currentView, setCurrentView }) {
       title: t("nav.systemSection", "SYSTEM & AUDIT"),
       visible: isSuperAdmin,
       items: [
+        { id: "opening_stock", label: t("nav.openingStock", "Initial Opening Stock"), icon: Database, visible: isSuperAdmin },
         { id: "roles", label: t("nav.rolesAuth", "Roles & Authorization"), icon: ShieldCheck, visible: isSuperAdmin },
         { id: "lookups", label: t("nav.masterDropdowns", "Master Dropdowns"), icon: ListFilter, visible: isSuperAdmin },
         { id: "logs", label: t("nav.apiLogs", "API Observability Logs"), icon: Terminal, visible: isSuperAdmin },

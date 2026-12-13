@@ -5,7 +5,8 @@ from app.core.database import Base, engine, SessionLocal
 from app.core.security import hash_password
 from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
-    TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product
+    TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
+    WarehouseOpeningStock
 )
 
 def run_migrations():
@@ -73,6 +74,13 @@ def run_migrations():
                     ALTER TABLE product_code_aliases DROP CONSTRAINT IF EXISTS product_code_aliases_external_code_key;
                     DROP INDEX IF EXISTS ix_product_code_aliases_external_code;
                     CREATE INDEX IF NOT EXISTS ix_product_code_aliases_external_code ON product_code_aliases (external_code);
+
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_locked BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_date DATE;
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_locked_by INTEGER REFERENCES users(id);
+                    ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_locked_at TIMESTAMPTZ;
+                    UPDATE warehouses SET opening_stock_locked = FALSE WHERE opening_stock_locked IS NULL;
+                    ALTER TABLE warehouses ALTER COLUMN opening_stock_locked SET NOT NULL;
                 """))
                 conn.commit()
                 Base.metadata.create_all(bind=engine)

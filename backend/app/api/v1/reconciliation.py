@@ -9,7 +9,7 @@ from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
     User, InventorySession, DailyReconciliationRecord, Product, ProductCodeAlias,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem, Transfer, TransferItem, Warehouse,
-    SalesUploadLog
+    SalesUploadLog, WarehouseOpeningStock
 )
 from app.schemas.dto import SalesUpdateRequest, RemarksUpdateRequest
 from app.api.v1.inventory_cycles import CommitSalesUploadRequest
@@ -40,6 +40,18 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
             InventorySession.audit_date < target_date
         ).order_by(InventorySession.audit_date.desc()).first()
 
+        wh_obj = db.query(Warehouse).filter(Warehouse.id == warehouse_id).first()
+        locked_opening_map = {}
+        if wh_obj and getattr(wh_obj, "opening_stock_locked", False) and (
+            not wh_obj.opening_stock_date or target_date >= wh_obj.opening_stock_date
+        ):
+            locked_opening_map = {
+                os_row.product_id: os_row
+                for os_row in db.query(WarehouseOpeningStock).filter(
+                    WarehouseOpeningStock.warehouse_id == warehouse_id
+                ).all()
+            }
+
         for p in products:
             prev_record = None
             if prev_session:
@@ -51,9 +63,14 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
             if prev_record:
                 use_physical = bool(prev_record.is_physical_reset or (prev_session and prev_session.status == "INVENTORY_DONE"))
                 opening = prev_record.physical_stock if use_physical else prev_record.required_stock
+                display_open = prev_record.display_count
+            elif p.id in locked_opening_map:
+                os_row = locked_opening_map[p.id]
+                opening = os_row.total_units
+                display_open = os_row.display_qty
             else:
                 opening = 0
-            display_open = prev_record.display_count if prev_record else 0
+                display_open = 0
 
             record = DailyReconciliationRecord(
                 session_id=session.id,

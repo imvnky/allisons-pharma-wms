@@ -58,6 +58,7 @@ export default function Navbar({ currentView, setCurrentView }) {
     roles: "Roles & Authorization",
     lookups: "Master Dropdowns",
     logs: "API & System Observability",
+    opening_stock: "Initial Opening Stock Setup",
   };
 
   const notifications = [

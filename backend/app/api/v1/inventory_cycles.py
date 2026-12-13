@@ -13,7 +13,7 @@ from app.models.entities import (
     User, Warehouse, Product, ProductCodeAlias,
     MonthlyInventoryCycle, MonthlyInventoryItem, SalesUploadLog,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem,
-    Transfer, TransferItem, InventorySession, DailyReconciliationRecord
+    Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock
 )
 from app.services.excel_sales_parser import parse_sales_excel
 
@@ -248,6 +248,16 @@ def start_monthly_inventory(
             MonthlyInventoryCycle.status == "COMPLETED"
         ).order_by(MonthlyInventoryCycle.stopped_at.desc()).first()
 
+        # Or locked Go-Live opening stock if no prior completed cycle exists
+        locked_opening_map = {}
+        if not prev_cycle and getattr(w, "opening_stock_locked", False):
+            locked_opening_map = {
+                os_row.product_id: os_row
+                for os_row in db.query(WarehouseOpeningStock).filter(
+                    WarehouseOpeningStock.warehouse_id == w.id
+                ).all()
+            }
+
         # Or Daily Approx opening at start of month
         month_start_session = db.query(InventorySession).filter(
             InventorySession.warehouse_id == w.id,
@@ -265,6 +275,10 @@ def start_monthly_inventory(
                 if prev_item:
                     opening = prev_item.physical_stock
                     disp_open = prev_item.display_count
+            elif p.id in locked_opening_map:
+                os_row = locked_opening_map[p.id]
+                opening = os_row.total_units
+                disp_open = os_row.display_qty
             elif month_start_session:
                 rec = db.query(DailyReconciliationRecord).filter(
                     DailyReconciliationRecord.session_id == month_start_session.id,

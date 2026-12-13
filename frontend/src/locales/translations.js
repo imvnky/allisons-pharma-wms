@@ -103,6 +103,7 @@ export const translations = {
       "differencesExpiry": "Differences & Expiry",
       "hqMasterAngola": "HQ Master Angola Stock",
       "rolesAuth": "Roles & Authorization",
+      "openingStock": "Initial Opening Stock",
       "masterDropdowns": "Master Dropdowns",
       "apiLogs": "API Observability Logs",
       "searchTrackPlaceholder": "Track Request ID, TRN, GRN, Ticket, or SKU...",
@@ -116,7 +117,8 @@ export const translations = {
         "hq": "HQ Master Angola Stock",
         "roles": "Roles & Authorization",
         "lookups": "Master Dropdowns",
-        "logs": "API & System Observability"
+        "logs": "API & System Observability",
+        "opening_stock": "Initial Opening Stock Setup"
       },
       "core": "Core",
       "dashboard": "Home / Dashboard",
@@ -789,6 +791,32 @@ export const translations = {
       "keepMeSignedIn": "Keep me signed in",
       "signInBtn": "Sign In to Portal",
       "portalBadge": "Multi-Warehouse Inventory & Audit Portal • Angola"
+    },
+    "openingStock": {
+      "title": "Initial Opening Stock Setup",
+      "subtitle": "One-time baseline opening stock setup per warehouse. Auto-locks permanently after Commit & Lock.",
+      "allLockedBadge": "All Warehouses Locked",
+      "lockedStatus": "Locked",
+      "draftStatus": "Draft Saved",
+      "pendingStatus": "Pending Setup",
+      "effectiveDate": "Effective Date",
+      "lockedBanner": "Opening stock for this warehouse is permanently locked and read-only.",
+      "lockedBy": "Locked by",
+      "oneTimeNotice": "One-time baseline setup: once committed & locked, all edits and Excel uploads for this warehouse are permanently disabled.",
+      "baselineDate": "Baseline Opening Date",
+      "searchPlaceholder": "Search SKU or medicine name...",
+      "downloadTemplate": "Download Template (.xlsx)",
+      "uploadExcel": "Upload Excel (.xls/.xlsx)",
+      "saveDraftBtn": "Save Draft",
+      "commitLockBtn": "Commit & Lock Opening Stock",
+      "matchedRows": "matched rows",
+      "unmatchedRows": "unmatched rows",
+      "reviewBeforeLock": "Review matched rows and values below before clicking Commit & Lock.",
+      "totalOpeningUnits": "Total Opening Units",
+      "populatedSkus": "Populated SKUs",
+      "totalBaselineUnits": "Total Baseline Units",
+      "restrictedTitle": "Super Admin Access Only",
+      "restrictedDesc": "Initial Opening Stock setup and baseline locking are restricted exclusively to Super Admin."
     }
   },
   "pt": {
@@ -888,6 +916,7 @@ export const translations = {
       "differencesExpiry": "Diferenças e Validades",
       "hqMasterAngola": "Estoque Geral Angola (HQ)",
       "rolesAuth": "Cargos e Permissões",
+      "openingStock": "Estoque Inicial de Abertura",
       "masterDropdowns": "Listas Mestras",
       "apiLogs": "Registos da API",
       "searchTrackPlaceholder": "Pesquisar ID de Pedido, TRN, GRN, Ticket ou SKU...",
@@ -901,7 +930,8 @@ export const translations = {
         "hq": "Estoque Consolidado Nacional (HQ)",
         "roles": "Gestão de Perfis e Permissões",
         "lookups": "Listas e Tabelas de Apoio",
-        "logs": "Observabilidade e Registos de Sistema"
+        "logs": "Observabilidade e Registos de Sistema",
+        "opening_stock": "Configuração de Estoque Inicial"
       },
       "core": "Principal",
       "dashboard": "Painel Principal",
@@ -1574,6 +1604,32 @@ export const translations = {
       "keepMeSignedIn": "Manter sessão iniciada",
       "signInBtn": "Entrar no Sistema",
       "portalBadge": "Portal de Gestão de Inventário e Auditoria • Angola"
+    },
+    "openingStock": {
+      "title": "Configuração de Estoque Inicial",
+      "subtitle": "Configuração única do estoque inicial por armazém. Bloqueia automaticamente após Confirmar e Bloquear.",
+      "allLockedBadge": "Todos os Armazéns Bloqueados",
+      "lockedStatus": "Bloqueado",
+      "draftStatus": "Rascunho Guardado",
+      "pendingStatus": "Pendente",
+      "effectiveDate": "Data Efetiva",
+      "lockedBanner": "O estoque inicial deste armazém está permanentemente bloqueado e só de leitura.",
+      "lockedBy": "Bloqueado por",
+      "oneTimeNotice": "Configuração única de linha de base: após confirmar e bloquear, todas as edições e carregamentos Excel ficam permanentemente desativados para este armazém.",
+      "baselineDate": "Data Base de Abertura",
+      "searchPlaceholder": "Pesquisar SKU ou nome do medicamento...",
+      "downloadTemplate": "Descarregar Modelo (.xlsx)",
+      "uploadExcel": "Carregar Excel (.xls/.xlsx)",
+      "saveDraftBtn": "Guardar Rascunho",
+      "commitLockBtn": "Confirmar e Bloquear Estoque",
+      "matchedRows": "linhas correspondidas",
+      "unmatchedRows": "linhas sem correspondência",
+      "reviewBeforeLock": "Reveja as linhas e valores abaixo antes de clicar em Confirmar e Bloquear.",
+      "totalOpeningUnits": "Total de Unidades Iniciais",
+      "populatedSkus": "SKUs Preenchidos",
+      "totalBaselineUnits": "Total de Unidades Base",
+      "restrictedTitle": "Acesso Exclusivo de Super Admin",
+      "restrictedDesc": "A configuração e o bloqueio do Estoque Inicial são restritos exclusivamente ao Super Admin."
     }
   }
 };
