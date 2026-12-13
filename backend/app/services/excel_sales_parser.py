@@ -1,7 +1,7 @@
 import io
 import re
 import unicodedata
-from typing import List, Dict, Any, Tuple
+from typing import List, Dict, Any, Optional, Tuple
 from sqlalchemy.orm import Session
 import xlrd
 import openpyxl
@@ -58,7 +58,7 @@ def _find_col(headers: List[str], candidates: List[str]) -> int:
     return -1
 
 
-def parse_sales_excel(file_bytes: bytes, filename: str, db: Session) -> Dict[str, Any]:
+def parse_sales_excel(file_bytes: bytes, filename: str, db: Session, warehouse_id: Optional[int] = None) -> Dict[str, Any]:
     rows = _read_excel_rows(file_bytes, filename)
     if not rows or len(rows) < 2:
         raise ValueError("Excel file is empty or has no data rows.")
@@ -84,13 +84,31 @@ def parse_sales_excel(file_bytes: bytes, filename: str, db: Session) -> Dict[str
             "Could not detect required Excel columns. Expected 'Item Code'/'SKU', 'Item Description'/'Product Name', and 'Quantity'."
         )
 
-    # Load active catalog products & saved aliases
+    # Load active catalog products & saved warehouse-scoped aliases
     products = db.query(Product).filter(Product.is_active == True).all()
     sku_map = {p.sku.strip().upper(): p for p in products if p.sku}
     norm_name_map = {_normalize_text(p.name): p for p in products}
 
     aliases = db.query(ProductCodeAlias).all()
-    alias_map = {a.external_code.strip().upper(): a.product for a in aliases if a.product and a.product.is_active}
+    wh_code_map = {}
+    wh_name_map = {}
+    global_code_map = {}
+    global_name_map = {}
+    for a in aliases:
+        if not a.product or not a.product.is_active:
+            continue
+        c_key = a.external_code.strip().upper() if a.external_code else ""
+        n_key = _normalize_text(a.external_name) if a.external_name else ""
+        if a.warehouse_id is not None:
+            if c_key:
+                wh_code_map[(a.warehouse_id, c_key)] = a.product
+            if n_key:
+                wh_name_map[(a.warehouse_id, n_key)] = a.product
+        else:
+            if c_key:
+                global_code_map[c_key] = a.product
+            if n_key:
+                global_name_map[n_key] = a.product
 
     parsed_rows = []
     total_units = 0
@@ -129,14 +147,23 @@ def parse_sales_excel(file_bytes: bytes, filename: str, db: Session) -> Dict[str
         match_type = "UNMATCHED"
 
         code_upper = raw_code.upper()
+        norm_desc = _normalize_text(raw_desc) if raw_desc else ""
         if code_upper and code_upper in sku_map:
             matched_product = sku_map[code_upper]
             match_type = "EXACT_SKU"
-        elif code_upper and code_upper in alias_map:
-            matched_product = alias_map[code_upper]
-            match_type = "SAVED_ALIAS"
-        elif raw_desc:
-            norm_desc = _normalize_text(raw_desc)
+        elif warehouse_id and code_upper and (warehouse_id, code_upper) in wh_code_map:
+            matched_product = wh_code_map[(warehouse_id, code_upper)]
+            match_type = "WH_ALIAS_CODE"
+        elif warehouse_id and norm_desc and (warehouse_id, norm_desc) in wh_name_map:
+            matched_product = wh_name_map[(warehouse_id, norm_desc)]
+            match_type = "WH_ALIAS_NAME"
+        elif code_upper and code_upper in global_code_map:
+            matched_product = global_code_map[code_upper]
+            match_type = "GLOBAL_ALIAS_CODE"
+        elif norm_desc and norm_desc in global_name_map:
+            matched_product = global_name_map[norm_desc]
+            match_type = "GLOBAL_ALIAS_NAME"
+        elif norm_desc:
             if norm_desc in norm_name_map:
                 matched_product = norm_name_map[norm_desc]
                 match_type = "EXACT_NAME"

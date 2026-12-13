@@ -64,6 +64,9 @@ export default function SalesExcelUploadModal({
     try {
       const formData = new FormData();
       formData.append("file", selected);
+      if (warehouseId) {
+        formData.append("warehouse_id", String(warehouseId));
+      }
       const token = localStorage.getItem("allisons_token");
       const res = await fetch(`${API_BASE_URL}/inventory-cycles/preview-sales-excel`, {
         method: "POST",

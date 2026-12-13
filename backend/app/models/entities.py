@@ -328,12 +328,14 @@ class ProductCodeAlias(Base):
     __tablename__ = "product_code_aliases"
 
     id = Column(Integer, primary_key=True, index=True)
-    external_code = Column(String(100), unique=True, index=True, nullable=False)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=True, index=True) # NULL = All Warehouses
+    external_code = Column(String(100), index=True, nullable=True)
     external_name = Column(String(200), nullable=True)
     product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     product = relationship("Product")
+    warehouse = relationship("Warehouse")
 
 
 class MonthlyInventoryCycle(Base):

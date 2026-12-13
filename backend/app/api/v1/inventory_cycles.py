@@ -438,6 +438,7 @@ def get_monthly_cycle_sheet(
 @router.post("/preview-sales-excel")
 async def preview_sales_excel(
     file: UploadFile = File(...),
+    warehouse_id: Optional[int] = Form(None),
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -448,8 +449,9 @@ async def preview_sales_excel(
             detail="Only Excel files (.xls or .xlsx) are allowed for sales upload."
         )
     content = await file.read()
+    wh_id = warehouse_id or current_user.warehouse_id
     try:
-        preview = parse_sales_excel(content, file.filename, db)
+        preview = parse_sales_excel(content, file.filename, db, warehouse_id=wh_id)
     except ValueError as ve:
         raise HTTPException(status_code=400, detail=str(ve))
     except Exception as e:
@@ -491,13 +493,20 @@ def commit_monthly_sales_excel(
             total_units += qty
             total_amount += max(0.0, r.sales_amount)
 
-            if r.save_alias and r.external_code and r.external_code.strip():
-                ext_code = r.external_code.strip().upper()
-                alias = db.query(ProductCodeAlias).filter(ProductCodeAlias.external_code == ext_code).first()
+            if r.save_alias and ((r.external_code and r.external_code.strip()) or (r.external_name and r.external_name.strip())):
+                ext_code = r.external_code.strip().upper() if r.external_code and r.external_code.strip() else None
+                ext_name = (r.external_name or "").strip()[:200]
+                alias = db.query(ProductCodeAlias).filter(
+                    ProductCodeAlias.warehouse_id == cycle.warehouse_id,
+                    ProductCodeAlias.product_id == r.product_id,
+                    ProductCodeAlias.external_code == ext_code,
+                    ProductCodeAlias.external_name == ext_name
+                ).first()
                 if not alias:
                     db.add(ProductCodeAlias(
+                        warehouse_id=cycle.warehouse_id,
                         external_code=ext_code,
-                        external_name=(r.external_name or "")[:200],
+                        external_name=ext_name,
                         product_id=r.product_id
                     ))
         else:

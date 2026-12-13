@@ -67,6 +67,12 @@ def run_migrations():
 
                     ALTER TABLE physical_counts ADD COLUMN IF NOT EXISTS monthly_cycle_id INTEGER;
                     ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS is_physical_reset BOOLEAN DEFAULT FALSE;
+
+                    ALTER TABLE product_code_aliases ADD COLUMN IF NOT EXISTS warehouse_id INTEGER;
+                    ALTER TABLE product_code_aliases ALTER COLUMN external_code DROP NOT NULL;
+                    ALTER TABLE product_code_aliases DROP CONSTRAINT IF EXISTS product_code_aliases_external_code_key;
+                    DROP INDEX IF EXISTS ix_product_code_aliases_external_code;
+                    CREATE INDEX IF NOT EXISTS ix_product_code_aliases_external_code ON product_code_aliases (external_code);
                 """))
                 conn.commit()
                 Base.metadata.create_all(bind=engine)

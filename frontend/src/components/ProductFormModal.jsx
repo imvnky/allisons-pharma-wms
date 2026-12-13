@@ -1,7 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
-import { Package, Tag, X, Check } from "lucide-react";
+import { Package, Tag, X, Check, Plus, Trash2, Link2 } from "lucide-react";
 
 export const MAIN_PRODUCT_CATEGORIES = ["Medicines", "Promotional Articles"];
 
@@ -18,6 +18,7 @@ export default function ProductFormModal({
   const { t } = useLanguage();
   const [therapeuticClasses, setTherapeuticClasses] = useState([]);
   const [unitOfMeasures, setUnitOfMeasures] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
   const [saving, setSaving] = useState(false);
 
   // Form Fields
@@ -29,14 +30,19 @@ export default function ProductFormModal({
   const [formUom, setFormUom] = useState("");
   const [formUnitsPerCarton, setFormUnitsPerCarton] = useState(50);
   const [formUnitPrice, setFormUnitPrice] = useState(0);
+  const [formAliases, setFormAliases] = useState([]);
 
   useEffect(() => {
     if (!isOpen) return;
 
     let mounted = true;
-    apiRequest("/admin/lookups?active_only=true")
-      .then((lookups) => {
+    Promise.all([
+      apiRequest("/admin/lookups?active_only=true"),
+      apiRequest("/admin/warehouses").catch(() => []),
+    ])
+      .then(([lookups, whList]) => {
         if (!mounted) return;
+        setWarehouses(whList || []);
         const tc = lookups?.find((l) => l.type_code === "THERAPEUTIC_CLASS")?.values || [];
         const uom = lookups?.find((l) => l.type_code === "UNIT_OF_MEASURE")?.values || [];
 
@@ -75,6 +81,13 @@ export default function ProductFormModal({
       setFormUom(editingProduct.unit_of_measure || unitOfMeasures[0] || "Box (Carton Internal)");
       setFormUnitsPerCarton(editingProduct.units_per_carton || 1);
       setFormUnitPrice(editingProduct.unit_price || 0);
+      setFormAliases(
+        (editingProduct.aliases || []).map((a) => ({
+          warehouse_id: a.warehouse_id ? String(a.warehouse_id) : "",
+          external_name: a.external_name || "",
+          external_code: a.external_code || "",
+        }))
+      );
     } else {
       setFormProductType("Medicines");
       setFormSku("");
@@ -84,6 +97,7 @@ export default function ProductFormModal({
       setFormUom(unitOfMeasures[0] || "Box (Carton Internal)");
       setFormUnitsPerCarton(50);
       setFormUnitPrice(0);
+      setFormAliases([]);
     }
   }, [isOpen, editingProduct]);
 
@@ -93,6 +107,14 @@ export default function ProductFormModal({
     e.preventDefault();
     const isPromo = formProductType === "Promotional Articles";
 
+    const cleanedAliases = formAliases
+      .filter((a) => (a.external_name || "").trim() || (a.external_code || "").trim())
+      .map((a) => ({
+        warehouse_id: a.warehouse_id ? parseInt(a.warehouse_id, 10) : null,
+        external_name: (a.external_name || "").trim(),
+        external_code: (a.external_code || "").trim().toUpperCase() || null,
+      }));
+
     const payload = isPromo
       ? {
           product_type: "Promotional Articles",
@@ -101,6 +123,7 @@ export default function ProductFormModal({
           category: "Promotional Articles",
           unit_of_measure: "Piece / Unit",
           unit_price: 0,
+          aliases: cleanedAliases,
         }
       : {
           product_type: "Medicines",
@@ -111,6 +134,7 @@ export default function ProductFormModal({
           unit_of_measure: formUom || "Box (Carton Internal)",
           units_per_carton: parseInt(formUnitsPerCarton, 10) || 1,
           unit_price: parseFloat(formUnitPrice) || 0,
+          aliases: cleanedAliases,
         };
 
     setSaving(true);
@@ -368,6 +392,91 @@ export default function ProductFormModal({
               </div>
             </div>
           )}
+
+          {/* Warehouse Aliases Section (Available on both Add & Edit) */}
+          <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+            <div className="flex items-center justify-between">
+              <div>
+                <div className="text-slate-700 font-bold flex items-center gap-1.5">
+                  <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>Warehouse Aliases (Local POS Names / Codes)</span>
+                </div>
+                <div className="text-[10px] text-slate-500">
+                  Optional: Map warehouse-specific Excel/POS names to this standard product.
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setFormAliases((prev) => [
+                    ...prev,
+                    { warehouse_id: "", external_name: "", external_code: "" },
+                  ])
+                }
+                className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+              >
+                <Plus className="w-3 h-3" />
+                <span>Add Alias</span>
+              </button>
+            </div>
+
+            {formAliases.length > 0 && (
+              <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
+                {formAliases.map((al, idx) => (
+                  <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-lg border border-slate-200">
+                    <select
+                      value={al.warehouse_id}
+                      onChange={(e) =>
+                        setFormAliases((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, warehouse_id: e.target.value } : row))
+                        )
+                      }
+                      className="col-span-4 px-2 py-1.5 border border-slate-200 rounded-lg bg-slate-50 text-[11px] font-medium"
+                    >
+                      <option value="">All Warehouses</option>
+                      {warehouses.map((w) => (
+                        <option key={w.id} value={String(w.id)}>
+                          {w.name}
+                        </option>
+                      ))}
+                    </select>
+                    <input
+                      type="text"
+                      placeholder="Warehouse Product Name"
+                      value={al.external_name}
+                      onChange={(e) =>
+                        setFormAliases((prev) =>
+                          prev.map((row, i) => (i === idx ? { ...row, external_name: e.target.value } : row))
+                        )
+                      }
+                      className="col-span-5 px-2 py-1.5 border border-slate-200 rounded-lg text-[11px]"
+                    />
+                    <input
+                      type="text"
+                      placeholder="Code (opt.)"
+                      value={al.external_code}
+                      onChange={(e) =>
+                        setFormAliases((prev) =>
+                          prev.map((row, i) =>
+                            i === idx ? { ...row, external_code: e.target.value.toUpperCase() } : row
+                          )
+                        )
+                      }
+                      className="col-span-2 px-2 py-1.5 border border-slate-200 rounded-lg font-mono text-[11px]"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setFormAliases((prev) => prev.filter((_, i) => i !== idx))}
+                      className="col-span-1 p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg flex justify-center cursor-pointer"
+                      title="Remove Alias"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))}
+              </div>
+            )}
+          </div>
 
           <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100">
             <button
