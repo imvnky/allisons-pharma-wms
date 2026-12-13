@@ -64,8 +64,12 @@ def run_migrations():
                     ALTER TABLE products ALTER COLUMN category TYPE VARCHAR(100);
                     ALTER TABLE products ALTER COLUMN unit_of_measure TYPE VARCHAR(50);
                     UPDATE products SET product_type = 'Medicines' WHERE product_type IS NULL;
+
+                    ALTER TABLE physical_counts ADD COLUMN IF NOT EXISTS monthly_cycle_id INTEGER;
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS is_physical_reset BOOLEAN DEFAULT FALSE;
                 """))
                 conn.commit()
+                Base.metadata.create_all(bind=engine)
                 print("Database columns verified and migrated successfully.")
     except Exception as e:
         print(f"[Migration Notice] {e}")

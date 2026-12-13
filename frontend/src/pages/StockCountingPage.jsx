@@ -42,6 +42,7 @@ export default function StockCountingPage() {
   const [displayReason, setDisplayReason] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [mySubmissions, setMySubmissions] = useState([]);
+  const [cycleStatus, setCycleStatus] = useState(null);
   const [loading, setLoading] = useState(false);
   const [successData, setSuccessData] = useState(null);
   const [copiedKey, setCopiedKey] = useState(null);
@@ -75,6 +76,9 @@ export default function StockCountingPage() {
       .catch(console.warn);
 
     loadSubmissions();
+    apiRequest("/counts/cycle-status")
+      .then((cs) => setCycleStatus(cs))
+      .catch(() => {});
   }, [countMode]);
 
   function loadSubmissions() {
@@ -194,6 +198,36 @@ export default function StockCountingPage() {
           </button>
         </div>
       </div>
+
+      {/* Monthly Physical Inventory Gate Banner */}
+      {cycleStatus && !cycleStatus.is_open ? (
+        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
+            <div>
+              <div className="font-black text-rose-900">Monthly Physical Inventory is Currently CLOSED</div>
+              <div className="text-[11px] text-rose-700 mt-0.5">
+                Physical counting is performed once a month. Floor submissions are locked until Super Admin starts the Monthly Inventory cycle.
+              </div>
+            </div>
+          </div>
+          <span className="px-2.5 py-1 rounded-full bg-rose-100 border border-rose-300 text-[10px] font-black uppercase shrink-0">
+            Locked
+          </span>
+        </div>
+      ) : cycleStatus?.is_open ? (
+        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs text-emerald-800">
+          <div className="flex items-center gap-2 font-semibold">
+            <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
+            <span>
+              Monthly Physical Inventory is <strong>ACTIVE</strong> — Cycle: <span className="font-mono font-bold">{cycleStatus.cycle_code}</span>
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded-full bg-emerald-100 border border-emerald-300 text-[10px] font-black uppercase">
+            Open
+          </span>
+        </div>
+      ) : null}
 
       {successData && (
         <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn">
@@ -415,8 +449,8 @@ export default function StockCountingPage() {
               <button
                 type="button"
                 onClick={handleSubmit}
-                disabled={loading}
-                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
+                disabled={loading || (cycleStatus && !cycleStatus.is_open)}
+                className="w-full py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 disabled:opacity-50 disabled:cursor-not-allowed text-white font-bold text-xs flex items-center justify-center gap-2 shadow-xs transition-colors cursor-pointer"
               >
                 {loading ? (
                   <span>{t("counting.recordingCount", "Recording Count...")}</span>

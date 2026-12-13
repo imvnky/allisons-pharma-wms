@@ -1,14 +1,18 @@
 from datetime import date
+from typing import Dict
 from fastapi import APIRouter, Depends, HTTPException, status
+from starlette.requests import Request
 from sqlalchemy.orm import Session
 from sqlalchemy import func
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
-    User, InventorySession, DailyReconciliationRecord, Product,
-    PhysicalCount, ShipmentArrival, ShipmentArrivalItem, Transfer, TransferItem, Warehouse
+    User, InventorySession, DailyReconciliationRecord, Product, ProductCodeAlias,
+    PhysicalCount, ShipmentArrival, ShipmentArrivalItem, Transfer, TransferItem, Warehouse,
+    SalesUploadLog
 )
 from app.schemas.dto import SalesUpdateRequest, RemarksUpdateRequest
+from app.api.v1.inventory_cycles import CommitSalesUploadRequest
 
 router = APIRouter(prefix="/reconciliation", tags=["Daily Reconciliation"])
 
@@ -44,7 +48,11 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
                     DailyReconciliationRecord.product_id == p.id
                 ).first()
 
-            opening = prev_record.physical_stock if prev_record else 0
+            if prev_record:
+                use_physical = bool(prev_record.is_physical_reset or (prev_session and prev_session.status == "INVENTORY_DONE"))
+                opening = prev_record.physical_stock if use_physical else prev_record.required_stock
+            else:
+                opening = 0
             display_open = prev_record.display_count if prev_record else 0
 
             record = DailyReconciliationRecord(
@@ -201,6 +209,112 @@ def get_daily_sheet(
         },
         "records": result
     }
+
+
+@router.post("/commit-daily-sales-excel")
+def commit_daily_sales_excel(
+    target_date: date,
+    warehouse_id: int,
+    payload: CommitSalesUploadRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("RECONCILIATION", "EDIT_OWN")),
+    db: Session = Depends(get_db)
+):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id != current_user.warehouse_id:
+        raise HTTPException(status_code=403, detail="Cannot upload daily sales for another warehouse.")
+
+    session = get_or_create_session(db, warehouse_id, target_date)
+    if session.status == "INVENTORY_DONE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot upload daily sales: This date's session is already finalized."
+        )
+
+    sales_by_product: Dict[int, int] = {}
+    matched = 0
+    unmatched = 0
+    total_units = 0
+    total_amount = 0.0
+
+    for r in payload.rows:
+        if r.product_id:
+            matched += 1
+            qty = max(0, r.quantity)
+            sales_by_product[r.product_id] = sales_by_product.get(r.product_id, 0) + qty
+            total_units += qty
+            total_amount += max(0.0, r.sales_amount)
+
+            if r.save_alias and r.external_code and r.external_code.strip():
+                ext_code = r.external_code.strip().upper()
+                alias = db.query(ProductCodeAlias).filter(ProductCodeAlias.external_code == ext_code).first()
+                if not alias:
+                    db.add(ProductCodeAlias(
+                        external_code=ext_code,
+                        external_name=(r.external_name or "")[:200],
+                        product_id=r.product_id
+                    ))
+        else:
+            unmatched += 1
+
+    records = db.query(DailyReconciliationRecord).filter(
+        DailyReconciliationRecord.session_id == session.id
+    ).all()
+    for rec in records:
+        if rec.product_id in sales_by_product:
+            rec.sales_qty = sales_by_product[rec.product_id]
+            recalculate_record(rec, rec.product)
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    db.add(SalesUploadLog(
+        upload_type="DAILY",
+        warehouse_id=warehouse_id,
+        target_date=target_date,
+        filename=payload.filename,
+        request_id=req_id,
+        uploaded_by=current_user.id,
+        total_rows=len(payload.rows),
+        matched_rows=matched,
+        unmatched_rows=unmatched,
+        total_units_sold=total_units,
+        total_sales_amount=total_amount
+    ))
+    db.commit()
+
+    return {
+        "status": "success",
+        "matched_rows": matched,
+        "unmatched_rows": unmatched,
+        "total_units_sold": total_units,
+        "message": f"Daily sales Excel applied ({total_units:,} units across {matched} products)."
+    }
+
+
+@router.get("/sales-uploads")
+def list_sales_uploads(
+    warehouse_id: int,
+    upload_type: str = "DAILY",
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    logs = db.query(SalesUploadLog).filter(
+        SalesUploadLog.warehouse_id == warehouse_id,
+        SalesUploadLog.upload_type == upload_type
+    ).order_by(SalesUploadLog.created_at.desc()).limit(10).all()
+
+    return [
+        {
+            "id": l.id,
+            "filename": l.filename,
+            "target_date": str(l.target_date) if l.target_date else None,
+            "matched_rows": l.matched_rows,
+            "unmatched_rows": l.unmatched_rows,
+            "total_units_sold": l.total_units_sold,
+            "total_sales_amount": float(l.total_sales_amount or 0),
+            "uploaded_by": l.uploader.full_name if l.uploader else "Staff",
+            "created_at": l.created_at.strftime("%Y-%m-%d %H:%M") if l.created_at else ""
+        }
+        for l in logs
+    ]
 
 @router.put("/sales")
 def update_sales(

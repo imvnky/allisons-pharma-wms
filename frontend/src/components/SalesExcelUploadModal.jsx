@@ -1,0 +1,315 @@
+import React, { useState, useEffect } from "react";
+import { apiRequest, API_BASE_URL } from "../services/api";
+import {
+  FileSpreadsheet,
+  Upload,
+  X,
+  CheckCircle2,
+  AlertTriangle,
+  RefreshCw,
+  Check,
+  Link2
+} from "lucide-react";
+
+export default function SalesExcelUploadModal({
+  isOpen,
+  onClose,
+  mode = "DAILY", // "DAILY" or "MONTHLY"
+  warehouseId,
+  warehouseName,
+  targetDate,
+  cycleId,
+  cycleCode,
+  onSuccess
+}) {
+  const [file, setFile] = useState(null);
+  const [parsing, setParsing] = useState(false);
+  const [committing, setCommitting] = useState(false);
+  const [error, setError] = useState("");
+  const [preview, setPreview] = useState(null);
+  const [rows, setRows] = useState([]);
+  const [catalogProducts, setCatalogProducts] = useState([]);
+  const [saveAliases, setSaveAliases] = useState(true);
+
+  useEffect(() => {
+    if (isOpen) {
+      setFile(null);
+      setError("");
+      setPreview(null);
+      setRows([]);
+      apiRequest("/products")
+        .then((data) => setCatalogProducts(data || []))
+        .catch(() => {});
+    }
+  }, [isOpen]);
+
+  if (!isOpen) return null;
+
+  async function handleFileChange(e) {
+    const selected = e.target.files?.[0];
+    if (!selected) return;
+
+    const ext = selected.name.toLowerCase().split(".").pop();
+    if (ext !== "xls" && ext !== "xlsx") {
+      setError("Only Excel files (.xls or .xlsx) are allowed.");
+      setFile(null);
+      setPreview(null);
+      return;
+    }
+
+    setFile(selected);
+    setError("");
+    setParsing(true);
+
+    try {
+      const formData = new FormData();
+      formData.append("file", selected);
+      const token = localStorage.getItem("allisons_token");
+      const res = await fetch(`${API_BASE_URL}/inventory-cycles/preview-sales-excel`, {
+        method: "POST",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+        body: formData,
+      });
+      const data = await res.json();
+      if (!res.ok) {
+        throw new Error(data.detail || "Failed to parse Excel file.");
+      }
+      setPreview(data);
+      setRows(data.rows || []);
+    } catch (err) {
+      setError(err.message || "Error reading Excel file.");
+      setPreview(null);
+    } finally {
+      setParsing(false);
+    }
+  }
+
+  function handleMapProduct(rowIdx, productIdStr) {
+    const pid = productIdStr ? parseInt(productIdStr, 10) : null;
+    const prod = catalogProducts.find((p) => p.id === pid);
+    setRows((prev) =>
+      prev.map((r, idx) =>
+        idx === rowIdx
+          ? {
+              ...r,
+              matched_product_id: pid,
+              matched_sku: prod ? prod.sku : null,
+              matched_name: prod ? prod.name : null,
+              match_type: pid ? "MANUAL_MAP" : "UNMATCHED",
+            }
+          : r
+      )
+    );
+  }
+
+  async function handleCommit() {
+    if (!preview || rows.length === 0) return;
+    setCommitting(true);
+    setError("");
+    try {
+      const payload = {
+        filename: preview.filename,
+        rows: rows.map((r) => ({
+          external_code: r.external_code || "",
+          external_name: r.external_name || "",
+          product_id: r.matched_product_id || null,
+          quantity: r.quantity || 0,
+          sales_amount: r.sales_amount || 0,
+          save_alias: saveAliases,
+        })),
+      };
+
+      const url =
+        mode === "MONTHLY"
+          ? `/inventory-cycles/${cycleId}/commit-sales-excel`
+          : `/reconciliation/commit-daily-sales-excel?target_date=${targetDate}&warehouse_id=${warehouseId}`;
+
+      const res = await apiRequest(url, "POST", payload);
+      alert(res.message || "Sales Excel uploaded successfully!");
+      if (onSuccess) onSuccess(res);
+      onClose();
+    } catch (err) {
+      setError(err.message || "Failed to apply sales Excel.");
+    } finally {
+      setCommitting(false);
+    }
+  }
+
+  const matchedCount = rows.filter((r) => r.matched_product_id).length;
+  const unmatchedCount = rows.length - matchedCount;
+
+  return (
+    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
+      <div className="bento-card max-w-4xl w-full p-6 space-y-4 my-8 max-h-[90vh] flex flex-col">
+        {/* Header */}
+        <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+          <div>
+            <h3 className="text-base font-bold text-slate-900 flex items-center gap-2">
+              <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
+              <span>
+                {mode === "MONTHLY"
+                  ? "Upload Monthly Sales Excel (.xls / .xlsx)"
+                  : "Upload Daily Sales Excel (.xls / .xlsx)"}
+              </span>
+            </h3>
+            <p className="text-xs text-slate-500 mt-0.5">
+              Warehouse: <strong className="text-slate-700">{warehouseName || `#${warehouseId}`}</strong> •{" "}
+              {mode === "MONTHLY" ? `Cycle: ${cycleCode}` : `Date: ${targetDate}`}
+            </p>
+          </div>
+          <button onClick={onClose} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+            <X className="w-5 h-5" />
+          </button>
+        </div>
+
+        {/* File Picker */}
+        <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
+          <div className="text-xs text-slate-600">
+            <div className="font-bold text-slate-800">Select Excel Sales Report (.xls or .xlsx only)</div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              Supports POS/ERP exports with Item Code, Item Description, Quantity, and Sales columns.
+            </div>
+          </div>
+          <label className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0">
+            <Upload className="w-3.5 h-3.5" />
+            <span>{file ? "Change Excel File" : "Choose Excel File"}</span>
+            <input
+              type="file"
+              accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
+              onChange={handleFileChange}
+              className="hidden"
+            />
+          </label>
+        </div>
+
+        {error && (
+          <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs text-rose-700 font-semibold flex items-center gap-2 shrink-0">
+            <AlertTriangle className="w-4 h-4 text-rose-600 shrink-0" />
+            <span>{error}</span>
+          </div>
+        )}
+
+        {parsing && (
+          <div className="py-10 text-center text-xs text-slate-500 flex flex-col items-center gap-2">
+            <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" />
+            <span>Parsing Excel sales rows and matching catalog products...</span>
+          </div>
+        )}
+
+        {preview && !parsing && (
+          <>
+            {/* Summary Cards */}
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold text-slate-500 uppercase">Excel Rows</div>
+                <div className="text-lg font-black text-slate-900">{rows.length}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">Matched Products</div>
+                <div className="text-lg font-black text-emerald-800">{matchedCount}</div>
+              </div>
+              <div className={`p-3 rounded-xl border ${unmatchedCount > 0 ? "bg-amber-50 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
+                <div className="text-[10px] font-bold text-amber-700 uppercase">Needs Mapping</div>
+                <div className="text-lg font-black text-amber-800">{unmatchedCount}</div>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">Total Units Sold</div>
+                <div className="text-lg font-black text-indigo-800">{preview.total_units_sold?.toLocaleString()}</div>
+              </div>
+            </div>
+
+            {/* Alias Save Option */}
+            <div className="flex items-center justify-between text-xs px-1 shrink-0">
+              <label className="flex items-center gap-2 text-slate-700 font-semibold cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={saveAliases}
+                  onChange={(e) => setSaveAliases(e.target.checked)}
+                  className="rounded border-slate-300 text-indigo-600"
+                />
+                <Link2 className="w-3.5 h-3.5 text-indigo-600" />
+                <span>Remember POS Item Code mappings for future Excel uploads</span>
+              </label>
+              <span className="text-[11px] text-slate-400 font-mono">{preview.filename}</span>
+            </div>
+
+            {/* Preview Table */}
+            <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">POS Code</th>
+                    <th className="py-2.5 px-3">Excel Description</th>
+                    <th className="py-2.5 px-3 text-right">Qty Sold</th>
+                    <th className="py-2.5 px-3">Matched Catalog Product</th>
+                    <th className="py-2.5 px-3 text-center">Match</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {rows.map((r, idx) => (
+                    <tr key={idx} className={!r.matched_product_id ? "bg-amber-50/40" : "hover:bg-slate-50/70"}>
+                      <td className="py-2 px-3 font-mono font-bold text-slate-700">{r.external_code || "—"}</td>
+                      <td className="py-2 px-3 text-slate-800 font-medium">{r.external_name}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700">
+                        {r.quantity.toLocaleString()}
+                      </td>
+                      <td className="py-2 px-3">
+                        <select
+                          value={r.matched_product_id || ""}
+                          onChange={(e) => handleMapProduct(idx, e.target.value)}
+                          className={`w-full px-2 py-1 rounded-lg border text-[11px] font-medium ${
+                            r.matched_product_id
+                              ? "border-slate-200 bg-white text-slate-800"
+                              : "border-amber-300 bg-amber-50 text-amber-900 font-bold"
+                          }`}
+                        >
+                          <option value="">-- Skip / Unmapped --</option>
+                          {catalogProducts.map((p) => (
+                            <option key={p.id} value={p.id}>
+                              {p.name} ({p.sku})
+                            </option>
+                          ))}
+                        </select>
+                      </td>
+                      <td className="py-2 px-3 text-center">
+                        {r.matched_product_id ? (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                            {r.match_type === "MANUAL_MAP" ? "Mapped" : "Matched"}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                            Unmatched
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </>
+        )}
+
+        {/* Footer */}
+        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 shrink-0">
+          <button
+            type="button"
+            onClick={onClose}
+            className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+          >
+            Cancel
+          </button>
+          <button
+            type="button"
+            disabled={!preview || matchedCount === 0 || committing}
+            onClick={handleCommit}
+            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+          >
+            {committing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+            <span>{committing ? "Applying Sales..." : `Apply Sales (${matchedCount} Products)`}</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

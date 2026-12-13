@@ -4,7 +4,7 @@ from starlette.requests import Request
 from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
-from app.models.entities import User, PhysicalCount, Product, InventorySession
+from app.models.entities import User, PhysicalCount, Product, InventorySession, MonthlyInventoryCycle
 from app.schemas.dto import CountSubmission
 from app.api.v1.reconciliation import get_or_create_session
 
@@ -37,6 +37,18 @@ def submit_physical_count(
             detail=f"Product '{product.name}' is discontinued and disabled for selection."
         )
 
+    # Monthly Physical Inventory Toggle Guard: Floor counting is only allowed when Super Admin starts Monthly Inventory
+    active_cycle = db.query(MonthlyInventoryCycle).filter(
+        MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id,
+        MonthlyInventoryCycle.status == "ACTIVE"
+    ).order_by(MonthlyInventoryCycle.started_at.desc()).first()
+
+    if not active_cycle:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Monthly Physical Inventory is currently CLOSED. Ask Super Admin to start the Monthly Inventory cycle before submitting counts."
+        )
+
     session = get_or_create_session(db, current_user.warehouse_id, date.today())
     if session.status == "INVENTORY_DONE":
         raise HTTPException(
@@ -47,9 +59,10 @@ def submit_physical_count(
     # Extract correlation trace ID
     req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
 
-    # Create count record
+    # Create count record linked to both daily session and active monthly cycle
     count_entry = PhysicalCount(
         session_id=session.id,
+        monthly_cycle_id=active_cycle.id,
         product_id=product.id,
         submitted_by=current_user.id,
         count_type=payload.count_type,
@@ -169,6 +182,34 @@ def delete_physical_count(
     db.commit()
 
     return {"status": "success", "message": "Count entry deleted successfully"}
+
+@router.get("/cycle-status")
+def get_counting_cycle_status(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if not current_user.warehouse_id:
+        active_any = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.status == "ACTIVE"
+        ).first()
+        return {
+            "is_open": active_any is not None,
+            "cycle_code": active_any.cycle_code if active_any else None,
+            "cycle_month": active_any.cycle_month if active_any else None,
+        }
+
+    active_cycle = db.query(MonthlyInventoryCycle).filter(
+        MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id,
+        MonthlyInventoryCycle.status == "ACTIVE"
+    ).order_by(MonthlyInventoryCycle.started_at.desc()).first()
+
+    return {
+        "is_open": active_cycle is not None,
+        "cycle_id": active_cycle.id if active_cycle else None,
+        "cycle_code": active_cycle.cycle_code if active_cycle else None,
+        "cycle_month": active_cycle.cycle_month if active_cycle else None,
+        "started_at": str(active_cycle.started_at) if active_cycle else None
+    }
 
 @router.get("/products")
 def get_counting_products(

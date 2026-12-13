@@ -6,7 +6,8 @@ from typing import List, Optional
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
-    User, Warehouse, InventorySession, DailyReconciliationRecord, Product
+    User, Warehouse, InventorySession, DailyReconciliationRecord, Product,
+    MonthlyInventoryCycle, SalesUploadLog
 )
 from app.api.v1.reconciliation import get_or_create_session
 
@@ -38,12 +39,24 @@ def get_warehouse_status(
         if session:
             records = db.query(DailyReconciliationRecord).filter(DailyReconciliationRecord.session_id == session.id).all()
             for r in records:
+                use_phys = bool(r.is_physical_reset or session.status == "INVENTORY_DONE")
+                live_stock = r.physical_stock if use_phys else r.required_stock
                 if r.physical_stock > 0 or r.carton_count > 0 or r.loose_count > 0:
                     counted_skus += 1
-                total_stock += r.physical_stock
+                total_stock += live_stock
                 total_sales += r.sales_qty
                 if r.difference != 0:
                     discrepancies_count += 1
+
+        active_monthly = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == w.id,
+            MonthlyInventoryCycle.status == "ACTIVE"
+        ).first()
+        daily_upload = db.query(SalesUploadLog).filter(
+            SalesUploadLog.warehouse_id == w.id,
+            SalesUploadLog.upload_type == "DAILY",
+            SalesUploadLog.target_date == audit_date
+        ).first()
 
         # Supervisor
         supervisor = db.query(User).filter(
@@ -57,6 +70,9 @@ def get_warehouse_status(
             "warehouse_name": w.name,
             "city": w.city,
             "status": status,
+            "monthly_cycle_active": active_monthly is not None,
+            "monthly_cycle_code": active_monthly.cycle_code if active_monthly else None,
+            "daily_sales_uploaded": daily_upload is not None,
             "counted_skus": counted_skus,
             "total_skus": total_skus,
             "progress_pct": round((counted_skus / total_skus * 100), 1) if total_skus else 0,
@@ -110,7 +126,8 @@ def get_master_inventory(
                 DailyReconciliationRecord.product_id == p.id
             ).first() if sess else None
 
-            stock = rec.physical_stock if rec else 0
+            use_phys = bool(rec and (rec.is_physical_reset or (sess and sess.status == "INVENTORY_DONE")))
+            stock = (rec.physical_stock if use_phys else rec.required_stock) if rec else 0
             sales = rec.sales_qty if rec else 0
             diff = rec.difference if rec else 0
 

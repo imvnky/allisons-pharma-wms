@@ -168,6 +168,7 @@ class DailyReconciliationRecord(Base):
     difference = Column(Integer, default=0, nullable=False)
     
     remarks = Column(Text, nullable=True)
+    is_physical_reset = Column(Boolean, default=False, nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     session = relationship("InventorySession", back_populates="reconciliation_records")
@@ -180,6 +181,7 @@ class PhysicalCount(Base):
     ticket_number = Column(String(50), index=True, nullable=True) # e.g. "CNT-2026-0001"
     request_id = Column(String(50), nullable=True) # e.g. "REQ-20261122-A8C3F"
     session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False)
+    monthly_cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="SET NULL"), nullable=True)
     product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
     submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     count_type = Column(String(20), nullable=False) # 'CARTON', 'LOOSE', 'DISPLAY'
@@ -320,4 +322,87 @@ class ApiLog(Base):
     activity_title = Column(String(150), nullable=True)
     status_code = Column(Integer, nullable=True)
     latency_ms = Column(Numeric(8, 2), nullable=True)
+
+
+class ProductCodeAlias(Base):
+    __tablename__ = "product_code_aliases"
+
+    id = Column(Integer, primary_key=True, index=True)
+    external_code = Column(String(100), unique=True, index=True, nullable=False)
+    external_name = Column(String(200), nullable=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    product = relationship("Product")
+
+
+class MonthlyInventoryCycle(Base):
+    __tablename__ = "monthly_inventory_cycles"
+
+    id = Column(Integer, primary_key=True, index=True)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False, index=True)
+    cycle_month = Column(String(7), nullable=False, index=True) # e.g. "2026-05"
+    cycle_code = Column(String(50), unique=True, nullable=False) # e.g. "INV-PALANCA-202605-01"
+    status = Column(String(20), default="ACTIVE", nullable=False) # 'ACTIVE', 'COMPLETED'
+    started_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    started_at = Column(DateTime(timezone=True), server_default=func.now())
+    stopped_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    stopped_at = Column(DateTime(timezone=True), nullable=True)
+    monthly_sales_uploaded = Column(Boolean, default=False, nullable=False)
+    monthly_sales_filename = Column(String(255), nullable=True)
+    notes = Column(Text, nullable=True)
+
+    warehouse = relationship("Warehouse")
+    starter = relationship("User", foreign_keys=[started_by])
+    stopper = relationship("User", foreign_keys=[stopped_by])
+    items = relationship("MonthlyInventoryItem", back_populates="cycle", cascade="all, delete-orphan")
+
+
+class MonthlyInventoryItem(Base):
+    __tablename__ = "monthly_inventory_items"
+
+    id = Column(Integer, primary_key=True, index=True)
+    cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+
+    opening_stock = Column(Integer, default=0, nullable=False)
+    arrivals_qty = Column(Integer, default=0, nullable=False)
+    transfers_qty = Column(Integer, default=0, nullable=False)
+    sales_qty = Column(Integer, default=0, nullable=False)
+
+    carton_count = Column(Integer, default=0, nullable=False)
+    loose_count = Column(Integer, default=0, nullable=False)
+    display_count = Column(Integer, default=0, nullable=False)
+
+    book_stock = Column(Integer, default=0, nullable=False)
+    physical_stock = Column(Integer, default=0, nullable=False)
+    variance = Column(Integer, default=0, nullable=False)
+    remarks = Column(Text, nullable=True)
+    is_physical_reset = Column(Boolean, default=False, nullable=False)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    cycle = relationship("MonthlyInventoryCycle", back_populates="items")
+    product = relationship("Product")
+
+
+class SalesUploadLog(Base):
+    __tablename__ = "sales_upload_logs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    upload_type = Column(String(20), nullable=False) # 'DAILY' or 'MONTHLY'
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False)
+    target_date = Column(Date, nullable=True)
+    cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="SET NULL"), nullable=True)
+    filename = Column(String(255), nullable=False)
+    request_id = Column(String(50), nullable=True)
+    uploaded_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    total_rows = Column(Integer, default=0, nullable=False)
+    matched_rows = Column(Integer, default=0, nullable=False)
+    unmatched_rows = Column(Integer, default=0, nullable=False)
+    total_units_sold = Column(Integer, default=0, nullable=False)
+    total_sales_amount = Column(Numeric(14, 2), default=0.0, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    warehouse = relationship("Warehouse")
+    uploader = relationship("User")
 

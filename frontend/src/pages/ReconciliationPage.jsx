@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import {
   FileSpreadsheet,
   Download,
@@ -32,6 +33,7 @@ export default function ReconciliationPage() {
   const [editingRemarks, setEditingRemarks] = useState({});
   const [savingRecordId, setSavingRecordId] = useState(null);
   const [finalizeModal, setFinalizeModal] = useState(false);
+  const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -124,7 +126,7 @@ export default function ReconciliationPage() {
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-indigo-600" />
-              <span>{t("reconciliation.masterTitle", "Daily Reconciliation Master Sheet")}</span>
+              <span>{isPt ? "Resumo Diário Aproximado de Stock" : "Daily Approx Stock Summary"}</span>
             </h1>
             <span
               className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
@@ -154,6 +156,16 @@ export default function ReconciliationPage() {
               className="text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
             />
           </div>
+
+          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && (
+            <button
+              onClick={() => setShowSalesUploadModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isPt ? "Carregar Vendas Diárias (Excel)" : "Upload Daily Sales Excel"}</span>
+            </button>
+          )}
 
           <button
             onClick={() => window.print()}
@@ -469,6 +481,16 @@ export default function ReconciliationPage() {
           </div>
         </div>
       )}
+
+      <SalesExcelUploadModal
+        isOpen={showSalesUploadModal}
+        onClose={() => setShowSalesUploadModal(false)}
+        mode="DAILY"
+        warehouseId={activeWarehouse?.id || 1}
+        warehouseName={activeWarehouse?.name || "Mulemba"}
+        targetDate={selectedDate}
+        onSuccess={() => loadSheet()}
+      />
     </div>
   );
 }

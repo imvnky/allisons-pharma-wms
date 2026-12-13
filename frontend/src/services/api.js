@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || "/api/v1";
+export const API_BASE_URL = import.meta.env.VITE_API_URL || "/api/v1";
 
 export async function apiRequest(endpoint, method = "GET", body = null) {
   const token = localStorage.getItem("allisons_token");

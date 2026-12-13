@@ -1,0 +1,537 @@
+from datetime import date, datetime
+import calendar
+from typing import Optional, List, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
+from starlette.requests import Request
+from sqlalchemy.orm import Session
+from sqlalchemy import func
+from pydantic import BaseModel
+
+from app.core.database import get_db
+from app.core.deps import get_current_user, require_permission
+from app.models.entities import (
+    User, Warehouse, Product, ProductCodeAlias,
+    MonthlyInventoryCycle, MonthlyInventoryItem, SalesUploadLog,
+    PhysicalCount, ShipmentArrival, ShipmentArrivalItem,
+    Transfer, TransferItem, InventorySession, DailyReconciliationRecord
+)
+from app.services.excel_sales_parser import parse_sales_excel
+
+router = APIRouter(prefix="/inventory-cycles", tags=["Monthly Physical Inventory"])
+
+
+class StartCycleRequest(BaseModel):
+    warehouse_id: Optional[int] = None  # None = start for all active warehouses
+    cycle_month: Optional[str] = None   # "YYYY-MM", defaults to current month
+    notes: Optional[str] = None
+
+
+class StopCycleRequest(BaseModel):
+    cycle_id: Optional[int] = None
+    warehouse_id: Optional[int] = None
+    stop_all: bool = False
+    notes: Optional[str] = None
+
+
+class SalesMappingRow(BaseModel):
+    external_code: Optional[str] = ""
+    external_name: Optional[str] = ""
+    product_id: Optional[int] = None
+    quantity: int = 0
+    sales_amount: float = 0.0
+    save_alias: bool = True
+
+
+class CommitSalesUploadRequest(BaseModel):
+    filename: str
+    rows: List[SalesMappingRow]
+
+
+def _month_date_bounds(cycle_month: str):
+    year, month = map(int, cycle_month.split("-"))
+    first_day = date(year, month, 1)
+    last_day = date(year, month, calendar.monthrange(year, month)[1])
+    return first_day, last_day
+
+
+def _recalc_monthly_item(item: MonthlyInventoryItem, product: Product):
+    item.book_stock = item.opening_stock + item.arrivals_qty - item.transfers_qty - item.sales_qty
+    item.physical_stock = (item.carton_count * (product.units_per_carton or 1)) + item.loose_count + item.display_count
+    item.variance = item.physical_stock - item.book_stock
+
+
+def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
+    if cycle.status == "COMPLETED":
+        return
+
+    first_day, last_day = _month_date_bounds(cycle.cycle_month)
+    wh_id = cycle.warehouse_id
+    items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+
+    for it in items:
+        # 1. Month-to-date verified arrivals
+        arr_sum = db.query(func.sum(ShipmentArrivalItem.units_received)).join(ShipmentArrival).filter(
+            ShipmentArrival.warehouse_id == wh_id,
+            ShipmentArrival.received_date >= first_day,
+            ShipmentArrival.received_date <= last_day,
+            ShipmentArrivalItem.product_id == it.product_id,
+            ShipmentArrival.status == "VERIFIED",
+            ShipmentArrival.is_deleted == False
+        ).scalar() or 0
+
+        inward_trf = db.query(func.sum(TransferItem.received_qty)).join(Transfer).filter(
+            Transfer.to_warehouse_id == wh_id,
+            func.date(Transfer.approved_at) >= first_day,
+            func.date(Transfer.approved_at) <= last_day,
+            TransferItem.product_id == it.product_id,
+            Transfer.status == "APPROVED"
+        ).scalar() or 0
+        it.arrivals_qty = arr_sum + inward_trf
+
+        # 2. Month-to-date outward transfers
+        outward_trf = db.query(func.sum(TransferItem.dispatched_qty)).join(Transfer).filter(
+            Transfer.from_warehouse_id == wh_id,
+            func.date(Transfer.dispatched_at) >= first_day,
+            func.date(Transfer.dispatched_at) <= last_day,
+            TransferItem.product_id == it.product_id
+        ).scalar() or 0
+        it.transfers_qty = outward_trf
+
+        # 3. Physical counts linked to this monthly cycle
+        carton_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
+            PhysicalCount.monthly_cycle_id == cycle.id,
+            PhysicalCount.product_id == it.product_id,
+            PhysicalCount.count_type == "CARTON"
+        ).scalar() or 0
+        it.carton_count = carton_sum
+
+        loose_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
+            PhysicalCount.monthly_cycle_id == cycle.id,
+            PhysicalCount.product_id == it.product_id,
+            PhysicalCount.count_type == "LOOSE"
+        ).scalar() or 0
+        it.loose_count = loose_sum
+
+        display_entry = db.query(PhysicalCount).filter(
+            PhysicalCount.monthly_cycle_id == cycle.id,
+            PhysicalCount.product_id == it.product_id,
+            PhysicalCount.count_type == "DISPLAY"
+        ).order_by(PhysicalCount.created_at.desc()).first()
+        if display_entry:
+            it.display_count = display_entry.quantity
+
+        _recalc_monthly_item(it, it.product)
+
+    db.commit()
+
+
+@router.get("/status")
+def get_inventory_cycles_status(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).all()
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and current_user.warehouse_id:
+        warehouses = [w for w in warehouses if w.id == current_user.warehouse_id]
+
+    warehouse_states = []
+    for w in warehouses:
+        active_cycle = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == w.id,
+            MonthlyInventoryCycle.status == "ACTIVE"
+        ).order_by(MonthlyInventoryCycle.started_at.desc()).first()
+
+        last_completed = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == w.id,
+            MonthlyInventoryCycle.status == "COMPLETED"
+        ).order_by(MonthlyInventoryCycle.stopped_at.desc()).first()
+
+        warehouse_states.append({
+            "warehouse_id": w.id,
+            "warehouse_code": w.code,
+            "warehouse_name": w.name,
+            "is_active": active_cycle is not None,
+            "active_cycle": {
+                "id": active_cycle.id,
+                "cycle_code": active_cycle.cycle_code,
+                "cycle_month": active_cycle.cycle_month,
+                "started_at": str(active_cycle.started_at),
+                "started_by": active_cycle.starter.full_name if active_cycle.starter else "Super Admin",
+                "monthly_sales_uploaded": active_cycle.monthly_sales_uploaded,
+                "monthly_sales_filename": active_cycle.monthly_sales_filename,
+            } if active_cycle else None,
+            "last_completed": {
+                "id": last_completed.id,
+                "cycle_code": last_completed.cycle_code,
+                "cycle_month": last_completed.cycle_month,
+                "stopped_at": str(last_completed.stopped_at) if last_completed.stopped_at else None,
+            } if last_completed else None
+        })
+
+    recent_cycles = db.query(MonthlyInventoryCycle).order_by(MonthlyInventoryCycle.started_at.desc()).limit(15).all()
+    history = [
+        {
+            "id": c.id,
+            "warehouse_id": c.warehouse_id,
+            "warehouse_name": c.warehouse.name if c.warehouse else "",
+            "cycle_code": c.cycle_code,
+            "cycle_month": c.cycle_month,
+            "status": c.status,
+            "started_at": str(c.started_at) if c.started_at else "",
+            "stopped_at": str(c.stopped_at) if c.stopped_at else "",
+            "monthly_sales_uploaded": c.monthly_sales_uploaded,
+            "monthly_sales_filename": c.monthly_sales_filename or ""
+        }
+        for c in recent_cycles
+    ]
+
+    return {
+        "warehouses": warehouse_states,
+        "any_active": any(ws["is_active"] for ws in warehouse_states),
+        "history": history
+    }
+
+
+@router.post("/start")
+def start_monthly_inventory(
+    payload: StartCycleRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.role.code != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can start or stop the Monthly Physical Inventory cycle."
+        )
+
+    target_month = payload.cycle_month or date.today().strftime("%Y-%m")
+    if payload.warehouse_id:
+        warehouses = db.query(Warehouse).filter(Warehouse.id == payload.warehouse_id, Warehouse.is_active == True).all()
+    else:
+        warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).all()
+
+    if not warehouses:
+        raise HTTPException(status_code=404, detail="No active warehouse found.")
+
+    started_cycles = []
+    products = db.query(Product).filter(Product.is_active == True).all()
+    first_day, _ = _month_date_bounds(target_month)
+
+    for w in warehouses:
+        existing = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == w.id,
+            MonthlyInventoryCycle.status == "ACTIVE"
+        ).first()
+        if existing:
+            continue
+
+        seq = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == w.id,
+            MonthlyInventoryCycle.cycle_month == target_month
+        ).count() + 1
+        cycle_code = f"INV-{w.code}-{target_month.replace('-', '')}-{seq:02d}"
+
+        cycle = MonthlyInventoryCycle(
+            warehouse_id=w.id,
+            cycle_month=target_month,
+            cycle_code=cycle_code,
+            status="ACTIVE",
+            started_by=current_user.id,
+            notes=payload.notes or ""
+        )
+        db.add(cycle)
+        db.flush()
+
+        # Previous completed cycle for opening & display continuity
+        prev_cycle = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == w.id,
+            MonthlyInventoryCycle.status == "COMPLETED"
+        ).order_by(MonthlyInventoryCycle.stopped_at.desc()).first()
+
+        # Or Daily Approx opening at start of month
+        month_start_session = db.query(InventorySession).filter(
+            InventorySession.warehouse_id == w.id,
+            InventorySession.audit_date >= first_day
+        ).order_by(InventorySession.audit_date.asc()).first()
+
+        for p in products:
+            opening = 0
+            disp_open = 0
+            if prev_cycle:
+                prev_item = db.query(MonthlyInventoryItem).filter(
+                    MonthlyInventoryItem.cycle_id == prev_cycle.id,
+                    MonthlyInventoryItem.product_id == p.id
+                ).first()
+                if prev_item:
+                    opening = prev_item.physical_stock
+                    disp_open = prev_item.display_count
+            elif month_start_session:
+                rec = db.query(DailyReconciliationRecord).filter(
+                    DailyReconciliationRecord.session_id == month_start_session.id,
+                    DailyReconciliationRecord.product_id == p.id
+                ).first()
+                if rec:
+                    opening = rec.opening_stock
+                    disp_open = rec.display_count
+
+            item = MonthlyInventoryItem(
+                cycle_id=cycle.id,
+                product_id=p.id,
+                opening_stock=opening,
+                display_count=disp_open,
+                book_stock=opening,
+                physical_stock=disp_open,
+                variance=disp_open - opening
+            )
+            db.add(item)
+
+        db.flush()
+        sync_monthly_cycle(db, cycle)
+        started_cycles.append(cycle.cycle_code)
+
+    if not started_cycles:
+        raise HTTPException(status_code=400, detail="Monthly Physical Inventory is already active for the selected warehouse(s).")
+
+    return {
+        "status": "success",
+        "started_cycles": started_cycles,
+        "message": f"Monthly Physical Inventory started: {', '.join(started_cycles)}"
+    }
+
+
+@router.post("/stop")
+def stop_monthly_inventory(
+    payload: StopCycleRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.role.code != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can stop/finalize the Monthly Physical Inventory cycle."
+        )
+
+    cycles_to_stop = []
+    if payload.cycle_id:
+        c = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.id == payload.cycle_id,
+            MonthlyInventoryCycle.status == "ACTIVE"
+        ).first()
+        if c:
+            cycles_to_stop.append(c)
+    elif payload.warehouse_id:
+        c = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == payload.warehouse_id,
+            MonthlyInventoryCycle.status == "ACTIVE"
+        ).first()
+        if c:
+            cycles_to_stop.append(c)
+    elif payload.stop_all:
+        cycles_to_stop = db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.status == "ACTIVE").all()
+
+    if not cycles_to_stop:
+        raise HTTPException(status_code=404, detail="No active Monthly Physical Inventory cycle found to stop.")
+
+    from app.api.v1.reconciliation import get_or_create_session
+    stopped_codes = []
+    today = date.today()
+
+    for cycle in cycles_to_stop:
+        sync_monthly_cycle(db, cycle)
+        cycle.status = "COMPLETED"
+        cycle.stopped_by = current_user.id
+        cycle.stopped_at = datetime.now()
+        if payload.notes:
+            cycle.notes = payload.notes
+
+        # True-up today's Daily Approx Stock Summary with the verified Physical Stock
+        daily_session = get_or_create_session(db, cycle.warehouse_id, today)
+        monthly_items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+        monthly_map = {it.product_id: it for it in monthly_items}
+
+        daily_records = db.query(DailyReconciliationRecord).filter(
+            DailyReconciliationRecord.session_id == daily_session.id
+        ).all()
+        for rec in daily_records:
+            m_item = monthly_map.get(rec.product_id)
+            if m_item:
+                rec.carton_count = m_item.carton_count
+                rec.loose_count = m_item.loose_count
+                rec.display_count = m_item.display_count
+                rec.physical_stock = m_item.physical_stock
+                rec.required_stock = m_item.book_stock
+                rec.difference = m_item.variance
+                rec.is_physical_reset = True
+
+        daily_session.status = "INVENTORY_DONE"
+        daily_session.finalized_by = current_user.id
+        daily_session.finalized_at = datetime.now()
+        daily_session.audit_cycle_number = cycle.cycle_code
+
+        stopped_codes.append(cycle.cycle_code)
+
+    db.commit()
+    return {
+        "status": "success",
+        "stopped_cycles": stopped_codes,
+        "message": f"Monthly Physical Inventory stopped & Daily Approx baseline updated: {', '.join(stopped_codes)}"
+    }
+
+
+@router.get("/{cycle_id}/sheet")
+def get_monthly_cycle_sheet(
+    cycle_id: int,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    cycle = db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.id == cycle_id).first()
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Monthly inventory cycle not found.")
+
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and cycle.warehouse_id != current_user.warehouse_id:
+        raise HTTPException(status_code=403, detail="Access denied for this warehouse cycle.")
+
+    if cycle.status == "ACTIVE":
+        sync_monthly_cycle(db, cycle)
+
+    items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+    rows = []
+    for it in items:
+        rows.append({
+            "item_id": it.id,
+            "product_id": it.product.id,
+            "sku": it.product.sku,
+            "product_name": it.product.name,
+            "product_type": it.product.product_type or "Medicines",
+            "category": it.product.category,
+            "units_per_carton": it.product.units_per_carton,
+            "opening_stock": it.opening_stock,
+            "arrivals_qty": it.arrivals_qty,
+            "transfers_qty": it.transfers_qty,
+            "sales_qty": it.sales_qty,
+            "carton_count": it.carton_count,
+            "loose_count": it.loose_count,
+            "display_count": it.display_count,
+            "book_stock": it.book_stock,
+            "physical_stock": it.physical_stock,
+            "variance": it.variance,
+            "remarks": it.remarks or ""
+        })
+
+    return {
+        "cycle": {
+            "id": cycle.id,
+            "warehouse_id": cycle.warehouse_id,
+            "warehouse_name": cycle.warehouse.name if cycle.warehouse else "",
+            "cycle_code": cycle.cycle_code,
+            "cycle_month": cycle.cycle_month,
+            "status": cycle.status,
+            "started_at": str(cycle.started_at),
+            "stopped_at": str(cycle.stopped_at) if cycle.stopped_at else None,
+            "monthly_sales_uploaded": cycle.monthly_sales_uploaded,
+            "monthly_sales_filename": cycle.monthly_sales_filename,
+        },
+        "items": rows
+    }
+
+
+@router.post("/preview-sales-excel")
+async def preview_sales_excel(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    ext = (file.filename or "").lower().rsplit(".", 1)[-1]
+    if ext not in ("xls", "xlsx"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only Excel files (.xls or .xlsx) are allowed for sales upload."
+        )
+    content = await file.read()
+    try:
+        preview = parse_sales_excel(content, file.filename, db)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to parse Excel file: {str(e)}")
+
+    return preview
+
+
+@router.post("/{cycle_id}/commit-sales-excel")
+def commit_monthly_sales_excel(
+    cycle_id: int,
+    payload: CommitSalesUploadRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"]:
+        raise HTTPException(status_code=403, detail="Only Supervisor or Super Admin can upload monthly sales.")
+
+    cycle = db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.id == cycle_id).first()
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Monthly inventory cycle not found.")
+    if cycle.status == "COMPLETED":
+        raise HTTPException(status_code=400, detail="Cannot upload sales to a completed monthly inventory cycle.")
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and cycle.warehouse_id != current_user.warehouse_id:
+        raise HTTPException(status_code=403, detail="Cannot upload sales for another warehouse.")
+
+    sales_by_product: Dict[int, int] = {}
+    matched = 0
+    unmatched = 0
+    total_units = 0
+    total_amount = 0.0
+
+    for r in payload.rows:
+        if r.product_id:
+            matched += 1
+            qty = max(0, r.quantity)
+            sales_by_product[r.product_id] = sales_by_product.get(r.product_id, 0) + qty
+            total_units += qty
+            total_amount += max(0.0, r.sales_amount)
+
+            if r.save_alias and r.external_code and r.external_code.strip():
+                ext_code = r.external_code.strip().upper()
+                alias = db.query(ProductCodeAlias).filter(ProductCodeAlias.external_code == ext_code).first()
+                if not alias:
+                    db.add(ProductCodeAlias(
+                        external_code=ext_code,
+                        external_name=(r.external_name or "")[:200],
+                        product_id=r.product_id
+                    ))
+        else:
+            unmatched += 1
+
+    items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+    for it in items:
+        if it.product_id in sales_by_product:
+            it.sales_qty = sales_by_product[it.product_id]
+            _recalc_monthly_item(it, it.product)
+
+    cycle.monthly_sales_uploaded = True
+    cycle.monthly_sales_filename = payload.filename
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    db.add(SalesUploadLog(
+        upload_type="MONTHLY",
+        warehouse_id=cycle.warehouse_id,
+        cycle_id=cycle.id,
+        filename=payload.filename,
+        request_id=req_id,
+        uploaded_by=current_user.id,
+        total_rows=len(payload.rows),
+        matched_rows=matched,
+        unmatched_rows=unmatched,
+        total_units_sold=total_units,
+        total_sales_amount=total_amount
+    ))
+    db.commit()
+
+    return {
+        "status": "success",
+        "matched_rows": matched,
+        "unmatched_rows": unmatched,
+        "total_units_sold": total_units,
+        "message": f"Monthly sales Excel applied ({total_units:,} units across {matched} products)."
+    }
