@@ -30,10 +30,10 @@ export default function StockCountingPage() {
     user?.role?.code === "CARTON_STAFF"
       ? "CARTON"
       : user?.role?.code === "LOOSE_STAFF"
-      ? "LOOSE"
-      : user?.role?.code === "DISPLAY_STAFF"
-      ? "DISPLAY"
-      : "CARTON";
+        ? "LOOSE"
+        : user?.role?.code === "DISPLAY_STAFF"
+          ? "DISPLAY"
+          : "CARTON";
 
   const [countMode, setCountMode] = useState(initialMode);
   const [products, setProducts] = useState([]);
@@ -78,7 +78,7 @@ export default function StockCountingPage() {
     loadSubmissions();
     apiRequest("/counts/cycle-status")
       .then((cs) => setCycleStatus(cs))
-      .catch(() => {});
+      .catch(() => { });
   }, [countMode]);
 
   function loadSubmissions() {
@@ -163,11 +163,10 @@ export default function StockCountingPage() {
           <button
             onClick={() => setCountMode("CARTON")}
             disabled={user?.role?.code === "LOOSE_STAFF" || user?.role?.code === "DISPLAY_STAFF"}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-              countMode === "CARTON"
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${countMode === "CARTON"
                 ? "bg-white text-indigo-700 shadow-2xs font-bold"
                 : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-            }`}
+              }`}
           >
             <Boxes className="w-3.5 h-3.5" />
             <span>{t("counting.cartonFloor", "Carton Floor")}</span>
@@ -175,11 +174,10 @@ export default function StockCountingPage() {
           <button
             onClick={() => setCountMode("LOOSE")}
             disabled={user?.role?.code === "CARTON_STAFF" || user?.role?.code === "DISPLAY_STAFF"}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-              countMode === "LOOSE"
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${countMode === "LOOSE"
                 ? "bg-white text-blue-700 shadow-2xs font-bold"
                 : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-            }`}
+              }`}
           >
             <Box className="w-3.5 h-3.5" />
             <span>{t("counting.looseUnits", "Loose Units")}</span>
@@ -187,11 +185,10 @@ export default function StockCountingPage() {
           <button
             onClick={() => setCountMode("DISPLAY")}
             disabled={user?.role?.code === "CARTON_STAFF" || user?.role?.code === "LOOSE_STAFF"}
-            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-              countMode === "DISPLAY"
+            className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${countMode === "DISPLAY"
                 ? "bg-white text-purple-700 shadow-2xs font-bold"
                 : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-            }`}
+              }`}
           >
             <Store className="w-3.5 h-3.5" />
             <span>{t("counting.displayFloor", "Display Floor")}</span>
@@ -307,11 +304,10 @@ export default function StockCountingPage() {
                 <button
                   key={p.id}
                   onClick={() => setSelectedProduct(p)}
-                  className={`w-full text-left p-2.5 rounded-lg text-xs flex items-center justify-between transition-colors cursor-pointer ${
-                    selectedProduct?.id === p.id
+                  className={`w-full text-left p-2.5 rounded-lg text-xs flex items-center justify-between transition-colors cursor-pointer ${selectedProduct?.id === p.id
                       ? "bg-indigo-50/80 text-indigo-900 font-bold border border-indigo-200/90 shadow-2xs"
                       : "hover:bg-slate-100/70 text-slate-700"
-                  }`}
+                    }`}
                 >
                   <div>
                     <div className="font-bold">{p.name}</div>

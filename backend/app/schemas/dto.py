@@ -88,6 +88,11 @@ class LookupValueCreate(BaseModel):
     label: str
     sort_order: Optional[int] = 0
 
+class ProductAliasInput(BaseModel):
+    warehouse_id: Optional[int] = None  # None = All Warehouses
+    external_code: Optional[str] = None
+    external_name: str
+
 class ProductCreate(BaseModel):
     product_type: str = "Medicines" # 'Medicines' or 'Promotional Articles'
     sku: Optional[str] = None
@@ -97,6 +102,7 @@ class ProductCreate(BaseModel):
     units_per_carton: int = 1
     unit_of_measure: Optional[str] = "Box"
     unit_price: Optional[float] = 0.0
+    aliases: Optional[List[ProductAliasInput]] = None
 
 class ProductUpdate(BaseModel):
     product_type: Optional[str] = None
@@ -108,6 +114,7 @@ class ProductUpdate(BaseModel):
     unit_of_measure: Optional[str] = None
     unit_price: Optional[float] = None
     is_active: Optional[bool] = None
+    aliases: Optional[List[ProductAliasInput]] = None
 
 class ProductBulkCreate(BaseModel):
     products: List[ProductCreate]

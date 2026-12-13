@@ -4,10 +4,46 @@ from sqlalchemy import or_, func
 from typing import List, Optional
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
-from app.models.entities import User, Product, LookupValue
-from app.schemas.dto import ProductCreate, ProductUpdate, ProductBulkCreate
+from app.models.entities import User, Product, LookupValue, ProductCodeAlias, Warehouse
+from app.schemas.dto import ProductCreate, ProductUpdate, ProductBulkCreate, ProductAliasInput
 
 router = APIRouter(prefix="/products", tags=["Product Master Catalog"])
+
+
+def _sync_product_aliases(db: Session, product_id: int, aliases: List[ProductAliasInput]):
+    """Replaces warehouse-scoped aliases for a product when aliases list is provided."""
+    db.query(ProductCodeAlias).filter(ProductCodeAlias.product_id == product_id).delete()
+    seen = set()
+    for a in aliases:
+        ext_name = (a.external_name or "").strip()
+        ext_code = (a.external_code or "").strip().upper() or None
+        if not ext_name and not ext_code:
+            continue
+        dedup_key = (a.warehouse_id, ext_code or "", ext_name.lower())
+        if dedup_key in seen:
+            continue
+        seen.add(dedup_key)
+        db.add(ProductCodeAlias(
+            warehouse_id=a.warehouse_id,
+            external_code=ext_code,
+            external_name=ext_name[:200],
+            product_id=product_id
+        ))
+
+
+def _serialize_aliases_map(db: Session) -> dict:
+    rows = db.query(ProductCodeAlias).order_by(ProductCodeAlias.id.asc()).all()
+    wh_map = {w.id: w.name for w in db.query(Warehouse).all()}
+    result = {}
+    for a in rows:
+        result.setdefault(a.product_id, []).append({
+            "id": a.id,
+            "warehouse_id": a.warehouse_id,
+            "warehouse_name": wh_map.get(a.warehouse_id, "All Warehouses") if a.warehouse_id else "All Warehouses",
+            "external_code": a.external_code or "",
+            "external_name": a.external_name or ""
+        })
+    return result
 
 @router.get("")
 def list_products(
@@ -40,6 +76,7 @@ def list_products(
             )
         )
     products = query.order_by(Product.name.asc()).all()
+    aliases_map = _serialize_aliases_map(db)
 
     return [
         {
@@ -53,6 +90,8 @@ def list_products(
             "unit_of_measure": p.unit_of_measure,
             "unit_price": float(p.unit_price or 0.0),
             "is_active": p.is_active,
+            "aliases": aliases_map.get(p.id, []),
+            "alias_count": len(aliases_map.get(p.id, [])),
             "created_at": str(p.created_at) if p.created_at else ""
         }
         for p in products
@@ -142,6 +181,9 @@ def create_product(
         is_active=True
     )
     db.add(product)
+    db.flush()
+    if payload.aliases is not None:
+        _sync_product_aliases(db, product.id, payload.aliases)
     db.commit()
     db.refresh(product)
 
@@ -198,6 +240,8 @@ def update_product(
         product.unit_price = payload.unit_price
     if payload.is_active is not None:
         product.is_active = payload.is_active
+    if payload.aliases is not None:
+        _sync_product_aliases(db, product.id, payload.aliases)
 
     db.commit()
     return {"status": "success", "message": f"Product '{product.name}' updated successfully"}

@@ -11,6 +11,8 @@ import {
   RotateCcw,
   Filter,
   RefreshCw,
+  Link2,
+  X
 } from "lucide-react";
 
 export default function ProductsPage() {
@@ -23,6 +25,7 @@ export default function ProductsPage() {
   // Modal State
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
+  const [viewAliasesProduct, setViewAliasesProduct] = useState(null);
 
   useEffect(() => {
     loadProducts();
@@ -77,13 +80,19 @@ export default function ProductsPage() {
     const pType = p.product_type || "Medicines";
     const matchesCat = selectedCategory === "All" || pType === selectedCategory;
     const term = searchTerm.toLowerCase();
+    const aliasMatches = (p.aliases || []).some(
+      (a) =>
+        (a.external_name || "").toLowerCase().includes(term) ||
+        (a.external_code || "").toLowerCase().includes(term)
+    );
     const matchesSearch =
       !term ||
       (p.name || "").toLowerCase().includes(term) ||
       (p.sku || "").toLowerCase().includes(term) ||
       (p.category || "").toLowerCase().includes(term) ||
       (p.product_packaging || "").toLowerCase().includes(term) ||
-      pType.toLowerCase().includes(term);
+      pType.toLowerCase().includes(term) ||
+      aliasMatches;
     return matchesCat && matchesSearch;
   });
 
@@ -225,7 +234,20 @@ export default function ProductsPage() {
                       <td className="py-3 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">
                         {p.sku}
                       </td>
-                      <td className="py-3 px-4 font-bold text-slate-900">{p.name}</td>
+                      <td className="py-3 px-4 font-bold text-slate-900">
+                        <div>{p.name}</div>
+                        {p.alias_count > 0 && (
+                          <button
+                            type="button"
+                            onClick={() => setViewAliasesProduct(p)}
+                            className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 text-[10px] font-semibold cursor-pointer transition-colors"
+                            title="View warehouse aliases for this product"
+                          >
+                            <Link2 className="w-2.5 h-2.5" />
+                            <span>{p.alias_count} {p.alias_count === 1 ? "Alias" : "Aliases"}</span>
+                          </button>
+                        )}
+                      </td>
                       <td className="py-3 px-4 text-slate-600">
                         {p.product_packaging ? p.product_packaging : <span className="text-slate-300">—</span>}
                       </td>
@@ -310,6 +332,73 @@ export default function ProductsPage() {
         editingProduct={editingProduct}
         onSuccess={() => loadProducts()}
       />
+
+      {/* View Aliases Modal */}
+      {viewAliasesProduct && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bento-card max-w-lg w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                  <Link2 className="w-4 h-4 text-indigo-600" />
+                  <span>Warehouse Aliases — {viewAliasesProduct.name}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 font-mono mt-0.5">
+                  Standard Code: {viewAliasesProduct.sku}
+                </p>
+              </div>
+              <button
+                onClick={() => setViewAliasesProduct(null)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="space-y-2 max-h-72 overflow-y-auto">
+              {(viewAliasesProduct.aliases || []).map((al) => (
+                <div
+                  key={al.id}
+                  className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-2 text-xs"
+                >
+                  <div>
+                    <div className="font-bold text-slate-900">{al.external_name || "—"}</div>
+                    <div className="text-[10px] text-slate-500 mt-0.5">
+                      Warehouse: <strong className="text-indigo-700">{al.warehouse_name}</strong>
+                    </div>
+                  </div>
+                  {al.external_code && (
+                    <span className="px-2 py-0.5 rounded-md bg-white border border-slate-200 font-mono text-[11px] font-bold text-slate-700">
+                      {al.external_code}
+                    </span>
+                  )}
+                </div>
+              ))}
+            </div>
+
+            <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <button
+                type="button"
+                onClick={() => {
+                  const p = viewAliasesProduct;
+                  setViewAliasesProduct(null);
+                  openEditModal(p);
+                }}
+                className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
+              >
+                Edit Aliases
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewAliasesProduct(null)}
+                className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

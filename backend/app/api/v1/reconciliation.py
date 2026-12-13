@@ -244,13 +244,20 @@ def commit_daily_sales_excel(
             total_units += qty
             total_amount += max(0.0, r.sales_amount)
 
-            if r.save_alias and r.external_code and r.external_code.strip():
-                ext_code = r.external_code.strip().upper()
-                alias = db.query(ProductCodeAlias).filter(ProductCodeAlias.external_code == ext_code).first()
+            if r.save_alias and ((r.external_code and r.external_code.strip()) or (r.external_name and r.external_name.strip())):
+                ext_code = r.external_code.strip().upper() if r.external_code and r.external_code.strip() else None
+                ext_name = (r.external_name or "").strip()[:200]
+                alias = db.query(ProductCodeAlias).filter(
+                    ProductCodeAlias.warehouse_id == warehouse_id,
+                    ProductCodeAlias.product_id == r.product_id,
+                    ProductCodeAlias.external_code == ext_code,
+                    ProductCodeAlias.external_name == ext_name
+                ).first()
                 if not alias:
                     db.add(ProductCodeAlias(
+                        warehouse_id=warehouse_id,
                         external_code=ext_code,
-                        external_name=(r.external_name or "")[:200],
+                        external_name=ext_name,
                         product_id=r.product_id
                     ))
         else:
