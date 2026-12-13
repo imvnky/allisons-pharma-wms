@@ -18,7 +18,7 @@ import {
 
 export default function MonthlyInventoryPage() {
   const { user } = useAuth();
-  const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
+  const canManageCycles = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
   const canUploadSales = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(user?.role?.code);
 
   const [cycleStatus, setCycleStatus] = useState(null);
@@ -147,11 +147,11 @@ export default function MonthlyInventoryPage() {
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Once-a-month physical warehouse audit controlled by Super Admin toggle, with Monthly Sales Excel reconciliation.
+            Once-a-month physical warehouse audit controlled by Super Admin / HQ Admin toggle, with Monthly Sales Excel reconciliation.
           </p>
         </div>
 
-        {isSuperAdmin && (
+        {canManageCycles && (
           <div className="flex flex-wrap items-center gap-2">
             <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs">
               <Calendar className="w-3.5 h-3.5 text-indigo-600" />
@@ -229,7 +229,7 @@ export default function MonthlyInventoryPage() {
                     >
                       View Active Sheet →
                     </button>
-                    {isSuperAdmin && (
+                    {canManageCycles && (
                       <button
                         disabled={toggling}
                         onClick={() => handleStopInventory(wh.warehouse_id, false)}
@@ -246,7 +246,7 @@ export default function MonthlyInventoryPage() {
                       <Lock className="w-3 h-3" />
                       Floor counting locked
                     </span>
-                    {isSuperAdmin && (
+                    {canManageCycles && (
                       <button
                         disabled={toggling}
                         onClick={() => handleStartInventory(wh.warehouse_id)}

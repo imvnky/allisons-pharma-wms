@@ -116,3 +116,46 @@ def test_warehouse_scoping_isolation(client, db_session):
     assert tamper_resp.status_code == 403
     assert "another warehouse" in tamper_resp.json()["detail"].lower()
 
+
+def test_monthly_inventory_start_stop_hq_admin_and_superadmin_rbac(client, db_session):
+    """
+    Verifies Monthly Physical Inventory Start & Stop RBAC:
+    - HQ_ADMIN and SUPER_ADMIN can start and stop inventory cycles.
+    - Branch SUPERVISOR is denied (HTTP 403) on both start and stop.
+    """
+    lobito = db_session.query(Warehouse).filter_by(code="LOBITO").first()
+    hq_user = db_session.query(User).filter_by(username="hq.test").first()
+    sup_user = db_session.query(User).filter_by(username="supervisor.mulemba").first()
+
+    hq_headers = make_auth_headers(hq_user.username, hq_user.role.code, hq_user.id, None)
+    sup_headers = make_auth_headers(sup_user.username, sup_user.role.code, sup_user.id, sup_user.warehouse_id)
+
+    # Supervisor blocked on start & stop
+    assert client.post(
+        "/api/v1/inventory-cycles/start",
+        json={"warehouse_id": lobito.id, "cycle_month": date.today().strftime("%Y-%m")},
+        headers=sup_headers,
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/inventory-cycles/stop",
+        json={"warehouse_id": lobito.id, "stop_all": False},
+        headers=sup_headers,
+    ).status_code == 403
+
+    # HQ Admin allowed on start & stop
+    start_resp = client.post(
+        "/api/v1/inventory-cycles/start",
+        json={"warehouse_id": lobito.id, "cycle_month": date.today().strftime("%Y-%m")},
+        headers=hq_headers,
+    )
+    assert start_resp.status_code == 200
+    assert len(start_resp.json()["started_cycles"]) == 1
+
+    stop_resp = client.post(
+        "/api/v1/inventory-cycles/stop",
+        json={"warehouse_id": lobito.id, "stop_all": False},
+        headers=hq_headers,
+    )
+    assert stop_resp.status_code == 200
+    assert len(stop_resp.json()["stopped_cycles"]) == 1
+

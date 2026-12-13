@@ -198,10 +198,10 @@ def start_monthly_inventory(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Super Admin can start or stop the Monthly Physical Inventory cycle."
+            detail="Only Super Admin or HQ Admin can start or stop the Monthly Physical Inventory cycle."
         )
 
     target_month = payload.cycle_month or date.today().strftime("%Y-%m")
@@ -319,10 +319,10 @@ def stop_monthly_inventory(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         raise HTTPException(
             status_code=status.HTTP_403_FORBIDDEN,
-            detail="Only Super Admin can stop/finalize the Monthly Physical Inventory cycle."
+            detail="Only Super Admin or HQ Admin can stop/finalize the Monthly Physical Inventory cycle."
         )
 
     cycles_to_stop = []

@@ -458,7 +458,8 @@ export const translations = {
         "blAwb": "BL / AWB #",
         "supplierPort": "Supplier / Port",
         "receivedUnits": "Received Units",
-        "shortage": "Shortage"
+        "shortage": "Shortage",
+        "shortageSurplus": "Shortage / Surplus"
       },
       "colsTransfers": {
         "trn": "TRANSFER REF",
@@ -514,7 +515,20 @@ export const translations = {
         "summaryTotals": "Summary Totals:",
         "manifested": "Manifested",
         "received": "Received",
-        "netShortage": "Net Shortage:"
+        "netShortage": "Net Shortage:",
+        "netVarianceLabel": "Net Variance:",
+        "surplusTag": "Surplus"
+      },
+      "approveModal": {
+        "title": "Review & Approve Inter-Warehouse Receipt",
+        "subtitle": "Read-only inspection of dispatched items prior to confirming physical receipt into warehouse stock.",
+        "packCol": "Packing",
+        "qtyCol": "Total Units",
+        "itemTypeMed": "Medicine",
+        "itemTypeGift": "Gift Article",
+        "verifyNotice": "Approving confirms receipt of all items above and credits them to your warehouse stock.",
+        "confirmBtn": "Confirm & Approve Receipt",
+        "approvingBtn": "Approving..."
       },
       "modalTransfer": {
         "title": "Dispatch Inter-Warehouse Transfer",
@@ -1293,7 +1307,8 @@ export const translations = {
         "blAwb": "Nº de BL / Conhecimento",
         "supplierPort": "Fornecedor / Porto",
         "receivedUnits": "Unidades Recebidas",
-        "shortage": "Faltas / Avarias"
+        "shortage": "Faltas / Avarias",
+        "shortageSurplus": "Falta / Excesso"
       },
       "colsTransfers": {
         "trn": "REF. TRANSFERÊNCIA",
@@ -1349,7 +1364,20 @@ export const translations = {
         "summaryTotals": "Totais do Resumo:",
         "manifested": "Manifestadas",
         "received": "Recebidas",
-        "netShortage": "Faltas Líquidas:"
+        "netShortage": "Faltas Líquidas:",
+        "netVarianceLabel": "Diferença Líquida:",
+        "surplusTag": "Excesso"
+      },
+      "approveModal": {
+        "title": "Rever e Aprovar Receção entre Armazéns",
+        "subtitle": "Inspeção apenas de leitura dos artigos despachados antes de confirmar a receção física no estoque do armazém.",
+        "packCol": "Embalagem",
+        "qtyCol": "Total de Unidades",
+        "itemTypeMed": "Medicamento",
+        "itemTypeGift": "Artigo Promocional",
+        "verifyNotice": "Ao aprovar, confirma a receção de todos os artigos acima e credita-os nas chegadas do seu armazém.",
+        "confirmBtn": "Confirmar e Aprovar Receção",
+        "approvingBtn": "A aprovar..."
       },
       "modalTransfer": {
         "title": "Despachar Transferência entre Armazéns",

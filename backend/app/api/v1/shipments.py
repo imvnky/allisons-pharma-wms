@@ -87,8 +87,16 @@ def _parse_month_bounds(month_str: Optional[str]) -> Optional[Tuple[date, date]]
 def _serialize_arrival(a: ShipmentArrival) -> Dict[str, Any]:
     items_count = len(a.items)
     total_units = sum(i.units_received for i in a.items)
+    total_manifest_units = sum(
+        (i.total_units if getattr(i, "total_units", None) is not None else i.units_received) for i in a.items
+    )
     total_cartons = sum(i.cartons_received for i in a.items)
     total_shortage = sum(getattr(i, "shortage_units", 0) or 0 for i in a.items)
+    total_surplus = sum(
+        max(0, (i.units_received or 0) - (i.total_units if getattr(i, "total_units", None) is not None else i.units_received))
+        for i in a.items
+    )
+    net_variance = total_units - total_manifest_units
     display_num = getattr(a, "shipment_number", None) or f"{a.id:02d}/26"
 
     return {
@@ -119,7 +127,10 @@ def _serialize_arrival(a: ShipmentArrival) -> Dict[str, Any]:
         "items_count": items_count,
         "total_cartons": total_cartons,
         "total_units": total_units,
+        "total_manifest_units": total_manifest_units,
         "total_shortage_units": total_shortage,
+        "total_surplus_units": total_surplus,
+        "net_variance_units": net_variance,
         "items": [
             {
                 "product_id": i.product_id,
@@ -132,11 +143,18 @@ def _serialize_arrival(a: ShipmentArrival) -> Dict[str, Any]:
                 "packaging": i.product.units_per_carton if i.product else 1,
                 "batch_number": i.batch_number or "",
                 "expiry_date": str(i.expiry_date) if i.expiry_date else "",
-                "total_cartons": getattr(i, "total_cartons", i.cartons_received) or i.cartons_received,
-                "total_units": getattr(i, "total_units", i.units_received) or i.units_received,
+                "total_cartons": i.total_cartons if getattr(i, "total_cartons", None) is not None else i.cartons_received,
+                "total_units": i.total_units if getattr(i, "total_units", None) is not None else i.units_received,
                 "cartons_received": i.cartons_received,
                 "units_received": i.units_received,
                 "shortage_units": getattr(i, "shortage_units", 0) or 0,
+                "surplus_units": max(
+                    0,
+                    (i.units_received or 0)
+                    - (i.total_units if getattr(i, "total_units", None) is not None else i.units_received),
+                ),
+                "variance_units": (i.units_received or 0)
+                - (i.total_units if getattr(i, "total_units", None) is not None else i.units_received),
                 "remarks": getattr(i, "remarks", "") or "",
             }
             for i in a.items
