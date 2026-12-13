@@ -54,7 +54,7 @@ class User(Base):
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     role = relationship("Role", back_populates="users")
-    warehouse = relationship("Warehouse", back_populates="users")
+    warehouse = relationship("Warehouse", back_populates="users", foreign_keys=[warehouse_id])
 
 class DashboardTile(Base):
     __tablename__ = "dashboard_tiles"

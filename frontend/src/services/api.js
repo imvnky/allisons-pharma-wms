@@ -19,7 +19,20 @@ export async function apiRequest(endpoint, method = "GET", body = null) {
   }
 
   const response = await fetch(`${API_BASE_URL}${endpoint}`, config);
-  const data = await response.json();
+  const rawText = await response.text();
+  let data = {};
+  if (rawText) {
+    try {
+      data = JSON.parse(rawText);
+    } catch {
+      if (!response.ok) {
+        const err = new Error(rawText.slice(0, 200) || `HTTP ${response.status} error`);
+        err.status = response.status;
+        throw err;
+      }
+      throw new Error("Invalid JSON response from server");
+    }
+  }
 
   if (!response.ok) {
     const rawDetail = data?.detail;
