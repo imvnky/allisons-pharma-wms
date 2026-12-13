@@ -228,14 +228,17 @@ def get_dashboard_logistics(
 ):
     wh_id = resolve_wh_id(warehouse_id, current_user, db)
 
-    # 1. Latest Arrival
+    # 1. Latest Arrival (excluding soft-deleted)
     arr = db.query(ShipmentArrival).filter(
-        ShipmentArrival.warehouse_id == wh_id
+        ShipmentArrival.warehouse_id == wh_id,
+        ShipmentArrival.is_deleted == False
     ).order_by(ShipmentArrival.created_at.desc()).first()
 
     # If none for this warehouse, get latest overall
     if not arr and current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]:
-        arr = db.query(ShipmentArrival).order_by(ShipmentArrival.created_at.desc()).first()
+        arr = db.query(ShipmentArrival).filter(
+            ShipmentArrival.is_deleted == False
+        ).order_by(ShipmentArrival.created_at.desc()).first()
 
     latest_arrival = None
     if arr:

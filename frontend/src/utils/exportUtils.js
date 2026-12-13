@@ -1,26 +1,519 @@
 /**
- * Utility to export tabular data to clean UTF-8 CSV compatible directly with Microsoft Excel.
- * Includes UTF-8 BOM (\uFEFF) so Excel on Windows properly displays Portuguese characters and symbols.
+ * Utilities for exporting structured table rows and rich styled blocks to CSV and genuine OpenXML Excel (.xlsx).
+ * buildXlsxBytes constructs a valid OOXML Workbook (.xlsx) ZIP archive using STORE compression
+ * (no external dependencies required), supporting multiple worksheets, auto-sized columns,
+ * custom cell styles (colors, bold fonts, grid borders, alignment), numbers, and UTF-8 XML escaping.
  */
+
 export function exportToCsv(filename, headers, rows) {
-  const escapeCsv = (val) => {
-    if (val === null || val === undefined) return '""';
-    const str = String(val).replace(/"/g, '""');
-    return `"${str}"`;
-  };
-
+  if (!rows || !rows.length) return;
   const csvContent = [
-    headers.map(escapeCsv).join(","),
-    ...rows.map((row) => row.map(escapeCsv).join(",")),
-  ].join("\r\n");
+    headers.map((h) => `"${String(h).replace(/"/g, '""')}"`).join(","),
+    ...rows.map((row) =>
+      row
+        .map((cell) => {
+          const val = cell === null || cell === undefined ? "" : String(cell);
+          return `"${val.replace(/"/g, '""')}"`;
+        })
+        .join(",")
+    ),
+  ].join("\n");
 
-  const blob = new Blob(["\uFEFF" + csvContent], { type: "text/csv;charset=utf-8;" });
+  const blob = new Blob(["\ufeff" + csvContent], {
+    type: "text/csv;charset=utf-8;",
+  });
+  triggerBlobDownload(blob, filename);
+}
+
+function triggerBlobDownload(blob, filename) {
   const url = URL.createObjectURL(blob);
   const link = document.createElement("a");
-  link.setAttribute("href", url);
+  link.href = url;
   link.setAttribute("download", filename);
   document.body.appendChild(link);
   link.click();
   document.body.removeChild(link);
   setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+function escapeXml(value) {
+  return String(value ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&apos;")
+    // Strip illegal XML 1.0 control characters
+    .replace(/[\x00-\x08\x0B\x0C\x0E-\x1F]/g, "");
+}
+
+function colIndexToLetter(index) {
+  let col = "";
+  let n = index + 1;
+  while (n > 0) {
+    const rem = (n - 1) % 26;
+    col = String.fromCharCode(65 + rem) + col;
+    n = Math.floor((n - 1) / 26);
+  }
+  return col;
+}
+
+function sanitizeSheetName(name, fallbackIdx) {
+  const cleaned = String(name || `Sheet${fallbackIdx + 1}`)
+    .replace(/[\\/*?:[\]]/g, " ")
+    .trim()
+    .slice(0, 31);
+  return cleaned || `Sheet${fallbackIdx + 1}`;
+}
+
+function renderXmlCell(val, rIdx, cIdx, styleId) {
+  const ref = `${colIndexToLetter(cIdx)}${rIdx + 1}`;
+  if (typeof val === "number" && Number.isFinite(val)) {
+    return `<c r="${ref}" s="${styleId}"><v>${val}</v></c>`;
+  }
+  const str = val === null || val === undefined ? "" : String(val);
+  return `<c r="${ref}" t="inlineStr" s="${styleId}"><is><t xml:space="preserve">${escapeXml(
+    str
+  )}</t></is></c>`;
+}
+
+function buildWorksheetXml(sheet) {
+  // Rich styled worksheet mode (e.g. Consolidated Arrivals block layout)
+  if (Array.isArray(sheet.richRows)) {
+    const richRows = sheet.richRows;
+    const maxCols = richRows.reduce((m, r) => Math.max(m, (r.cells || []).length), 1);
+    const colWidths = Array.from({ length: maxCols }, (_, i) =>
+      sheet.colWidths && sheet.colWidths[i] ? sheet.colWidths[i] : 14
+    );
+
+    if (!sheet.colWidths) {
+      richRows.forEach((r) => {
+        (r.cells || []).forEach((c, idx) => {
+          const val = c && typeof c === "object" && "v" in c ? c.v : c;
+          const len = String(val ?? "").length + 3;
+          if (len > colWidths[idx]) colWidths[idx] = Math.min(len, 42);
+        });
+      });
+    }
+
+    const colsXml = colWidths
+      .map(
+        (w, idx) =>
+          `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`
+      )
+      .join("");
+
+    const rowsXml = richRows.map((rowObj, rIdx) => {
+      const cells = rowObj.cells || [];
+      const htAttr = rowObj.height ? ` ht="${rowObj.height}" customHeight="1"` : "";
+      const cellsXml = cells
+        .map((cell, cIdx) => {
+          if (cell && typeof cell === "object" && "v" in cell) {
+            return renderXmlCell(cell.v, rIdx, cIdx, cell.s ?? 0);
+          }
+          return renderXmlCell(cell, rIdx, cIdx, 0);
+        })
+        .join("");
+      return `<row r="${rIdx + 1}"${htAttr}>${cellsXml}</row>`;
+    });
+
+    const lastCol = colIndexToLetter(Math.max(0, maxCols - 1));
+    const lastRow = Math.max(1, richRows.length);
+
+    return (
+      `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+      `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+      `<dimension ref="A1:${lastCol}${lastRow}"/>` +
+      `<sheetViews><sheetView workbookViewId="0"/></sheetViews>` +
+      `<sheetFormatPr defaultRowHeight="18"/>` +
+      `<cols>${colsXml}</cols>` +
+      `<sheetData>${rowsXml.join("")}</sheetData>` +
+      `</worksheet>`
+    );
+  }
+
+  // Standard flat tabular worksheet mode
+  const headers = sheet.headers || [];
+  const rows = sheet.rows || [];
+  const colWidths = headers.map((h) => Math.max(12, String(h ?? "").length + 4));
+  rows.forEach((row) => {
+    row.forEach((cell, idx) => {
+      const len = String(cell ?? "").length + 3;
+      if (idx < colWidths.length && len > colWidths[idx]) {
+        colWidths[idx] = Math.min(len, 48);
+      }
+    });
+  });
+
+  const colsXml = colWidths
+    .map(
+      (w, idx) =>
+        `<col min="${idx + 1}" max="${idx + 1}" width="${w}" customWidth="1"/>`
+    )
+    .join("");
+
+  const rowsXml = [];
+  if (headers.length) {
+    const headerCells = headers
+      .map((h, cIdx) => renderXmlCell(h, 0, cIdx, 1))
+      .join("");
+    rowsXml.push(`<row r="1" ht="22" customHeight="1">${headerCells}</row>`);
+  }
+
+  const startRowIdx = headers.length ? 1 : 0;
+  rows.forEach((row, rOffset) => {
+    const rIdx = startRowIdx + rOffset;
+    const rowCells = row
+      .map((cell, cIdx) => renderXmlCell(cell, rIdx, cIdx, 0))
+      .join("");
+    rowsXml.push(`<row r="${rIdx + 1}">${rowCells}</row>`);
+  });
+
+  const lastCol = colIndexToLetter(Math.max(0, (headers.length || 1) - 1));
+  const lastRow = Math.max(1, startRowIdx + rows.length);
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    `<dimension ref="A1:${lastCol}${lastRow}"/>` +
+    `<sheetViews><sheetView workbookViewId="0"><pane ySplit="1" topLeftCell="A2" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>` +
+    `<sheetFormatPr defaultRowHeight="18"/>` +
+    `<cols>${colsXml}</cols>` +
+    `<sheetData>${rowsXml.join("")}</sheetData>` +
+    `</worksheet>`
+  );
+}
+
+// Precomputed IEEE 802.3 CRC32 table for ZIP generation
+const CRC_TABLE = (() => {
+  const table = new Uint32Array(256);
+  for (let i = 0; i < 256; i++) {
+    let c = i;
+    for (let k = 0; k < 8; k++) {
+      c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1;
+    }
+    table[i] = c >>> 0;
+  }
+  return table;
+})();
+
+function crc32(bytes) {
+  let crc = 0xffffffff;
+  for (let i = 0; i < bytes.length; i++) {
+    crc = CRC_TABLE[(crc ^ bytes[i]) & 0xff] ^ (crc >>> 8);
+  }
+  return (crc ^ 0xffffffff) >>> 0;
+}
+
+function createZipBytes(files) {
+  const encoder = new TextEncoder();
+  const localParts = [];
+  const centralParts = [];
+  let offset = 0;
+
+  const now = new Date();
+  const dosTime =
+    ((now.getHours() & 0x1f) << 11) |
+    ((now.getMinutes() & 0x3f) << 5) |
+    ((now.getSeconds() >> 1) & 0x1f);
+  const dosDate =
+    (((Math.max(1980, now.getFullYear()) - 1980) & 0x7f) << 9) |
+    (((now.getMonth() + 1) & 0x0f) << 5) |
+    (now.getDate() & 0x1f);
+
+  files.forEach(({ path, content }) => {
+    const nameBytes = encoder.encode(path);
+    const dataBytes =
+      content instanceof Uint8Array ? content : encoder.encode(content);
+    const crc = crc32(dataBytes);
+    const size = dataBytes.length;
+
+    const localHeader = new Uint8Array(30 + nameBytes.length);
+    const lv = new DataView(localHeader.buffer);
+    lv.setUint32(0, 0x04034b50, true);
+    lv.setUint16(4, 20, true);
+    lv.setUint16(6, 0x0800, true);
+    lv.setUint16(8, 0, true);
+    lv.setUint16(10, dosTime, true);
+    lv.setUint16(12, dosDate, true);
+    lv.setUint32(14, crc, true);
+    lv.setUint32(18, size, true);
+    lv.setUint32(22, size, true);
+    lv.setUint16(26, nameBytes.length, true);
+    lv.setUint16(28, 0, true);
+    localHeader.set(nameBytes, 30);
+
+    const centralHeader = new Uint8Array(46 + nameBytes.length);
+    const cv = new DataView(centralHeader.buffer);
+    cv.setUint32(0, 0x02014b50, true);
+    cv.setUint16(4, 20, true);
+    cv.setUint16(6, 20, true);
+    cv.setUint16(8, 0x0800, true);
+    cv.setUint16(10, 0, true);
+    cv.setUint16(12, dosTime, true);
+    cv.setUint16(14, dosDate, true);
+    cv.setUint32(16, crc, true);
+    cv.setUint32(20, size, true);
+    cv.setUint32(24, size, true);
+    cv.setUint16(28, nameBytes.length, true);
+    cv.setUint16(30, 0, true);
+    cv.setUint16(32, 0, true);
+    cv.setUint16(34, 0, true);
+    cv.setUint16(36, 0, true);
+    cv.setUint32(38, 0, true);
+    cv.setUint32(42, offset, true);
+    centralHeader.set(nameBytes, 46);
+
+    localParts.push(localHeader, dataBytes);
+    centralParts.push(centralHeader);
+    offset += localHeader.length + dataBytes.length;
+  });
+
+  const centralSize = centralParts.reduce((s, p) => s + p.length, 0);
+  const eocd = new Uint8Array(22);
+  const ev = new DataView(eocd.buffer);
+  ev.setUint32(0, 0x06054b50, true);
+  ev.setUint16(4, 0, true);
+  ev.setUint16(6, 0, true);
+  ev.setUint16(8, files.length, true);
+  ev.setUint16(10, files.length, true);
+  ev.setUint32(12, centralSize, true);
+  ev.setUint32(16, offset, true);
+  ev.setUint16(20, 0, true);
+
+  const totalSize = offset + centralSize + eocd.length;
+  const out = new Uint8Array(totalSize);
+  let pos = 0;
+  localParts.forEach((p) => {
+    out.set(p, pos);
+    pos += p.length;
+  });
+  centralParts.forEach((p) => {
+    out.set(p, pos);
+    pos += p.length;
+  });
+  out.set(eocd, pos);
+  return out;
+}
+
+/**
+ * Shared style indices for richRows worksheets:
+ *  0: Plain
+ *  1: Dark Slate Bold Header (white text)
+ *  2: Arrival Banner ID Badge (Sky-blue bold centered, thin border)
+ *  3: Arrival Banner Text (Light gray bold left, thin border)
+ *  4: Arrival Banner Yellow Highlight (Yellow bg, red bold left, thin border)
+ *  5: Green Section Column Header (Leaf green #92D050, black bold centered, thin border)
+ *  6: Grid Cell Left (thin border)
+ *  7: Grid Cell Center (thin border)
+ *  8: Grid Cell Right (thin border)
+ *  9: Grid Cell Bold Left (thin border)
+ * 10: Grid Cell Red Bold Center (NIL / Shortage alert, thin border)
+ * 11: Block Total Label (Light slate #F1F5F9 bold right, thin border)
+ * 12: Block Total Blue Bold Right (thin border)
+ * 13: Block Total Green Bold Right (thin border)
+ * 14: Block Total Red Bold Center (thin border)
+ * 15: Grand Summary Row (Indigo tint #E0E7FF bold dark, thin border)
+ * 16: BL / AWB Banner Cell (Soft tint #F8FAFC bold center, thin border)
+ */
+export const XLSX_STYLE = {
+  PLAIN: 0,
+  DARK_HEADER: 1,
+  BANNER_ID: 2,
+  BANNER_INFO: 3,
+  BANNER_HIGHLIGHT: 4,
+  GREEN_HEADER: 5,
+  CELL_LEFT: 6,
+  CELL_CENTER: 7,
+  CELL_RIGHT: 8,
+  CELL_BOLD_LEFT: 9,
+  CELL_RED_CENTER: 10,
+  TOTAL_LABEL: 11,
+  TOTAL_BLUE: 12,
+  TOTAL_GREEN: 13,
+  TOTAL_RED_CENTER: 14,
+  GRAND_SUMMARY: 15,
+  BL_SUBHEADER: 16,
+  SLATE_HEADER: 17,
+  TOTAL_PLAIN_RIGHT: 18,
+  BANNER_CENTER_BOLD: 19,
+};
+
+function buildStylesXml() {
+  // Fonts: 0=Normal, 1=WhiteBold, 2=BlackBold, 3=RedBold, 4=BlueBold, 5=GreenBold, 6=IndigoBold
+  const fontsXml =
+    `<fonts count="7">` +
+    `<font><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FFFFFFFF"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF0F172A"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FFDC2626"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF1D4ED8"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF047857"/><name val="Calibri"/></font>` +
+    `<font><b/><sz val="10"/><color rgb="FF1E1B4B"/><name val="Calibri"/></font>` +
+    `</fonts>`;
+
+  // Fills: 0=none, 1=gray125, 2=SlateDark, 3=SkyBlue, 4=LightSlate, 5=Yellow, 6=LeafGreen, 7=IndigoTint
+  const fillsXml =
+    `<fills count="8">` +
+    `<fill><patternFill patternType="none"/></fill>` +
+    `<fill><patternFill patternType="gray125"/></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FF1E293B"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFBAE6FD"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFF1F5F9"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFFEF08A"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FF92D050"/></patternFill></fill>` +
+    `<fill><patternFill patternType="solid"><fgColor rgb="FFE0E7FF"/></patternFill></fill>` +
+    `</fills>`;
+
+  // Borders: 0=none, 1=thin grid border
+  const bordersXml =
+    `<borders count="2">` +
+    `<border><left/><right/><top/><bottom/><diagonal/></border>` +
+    `<border>` +
+    `<left style="thin"><color rgb="FF334155"/></left>` +
+    `<right style="thin"><color rgb="FF334155"/></right>` +
+    `<top style="thin"><color rgb="FF334155"/></top>` +
+    `<bottom style="thin"><color rgb="FF334155"/></bottom>` +
+    `<diagonal/>` +
+    `</border>` +
+    `</borders>`;
+
+  const xfs = [
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="0" xfId="0"/>`, // 0 PLAIN
+    `<xf numFmtId="0" fontId="1" fillId="2" borderId="0" xfId="0" applyFont="1" applyFill="1" applyAlignment="1"><alignment vertical="center"/></xf>`, // 1 DARK_HEADER
+    `<xf numFmtId="0" fontId="2" fillId="3" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 2 BANNER_ID
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 3 BANNER_INFO
+    `<xf numFmtId="0" fontId="3" fillId="5" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 4 BANNER_HIGHLIGHT
+    `<xf numFmtId="0" fontId="2" fillId="6" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`, // 5 GREEN_HEADER
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 6 CELL_LEFT
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 7 CELL_CENTER
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 8 CELL_RIGHT
+    `<xf numFmtId="0" fontId="2" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center"/></xf>`, // 9 CELL_BOLD_LEFT
+    `<xf numFmtId="0" fontId="3" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 10 CELL_RED_CENTER
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 11 TOTAL_LABEL
+    `<xf numFmtId="0" fontId="4" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 12 TOTAL_BLUE
+    `<xf numFmtId="0" fontId="5" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 13 TOTAL_GREEN
+    `<xf numFmtId="0" fontId="3" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 14 TOTAL_RED_CENTER
+    `<xf numFmtId="0" fontId="6" fillId="7" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 15 GRAND_SUMMARY
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 16 BL_SUBHEADER
+    `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`, // 17 SLATE_HEADER
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 18 TOTAL_PLAIN_RIGHT
+    `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 19 BANNER_CENTER_BOLD
+  ];
+
+  return (
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<styleSheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
+    fontsXml +
+    fillsXml +
+    bordersXml +
+    `<cellStyleXfs count="1"><xf numFmtId="0" fontId="0" fillId="0" borderId="0"/></cellStyleXfs>` +
+    `<cellXfs count="${xfs.length}">${xfs.join("")}</cellXfs>` +
+    `</styleSheet>`
+  );
+}
+
+/**
+ * Builds an .xlsx byte array from an array of sheet specs:
+ * [{ name: "Arrivals", headers: [...], rows: [[...], ...] }] OR richRows worksheets.
+ */
+export function buildXlsxBytes(sheets) {
+  const normalizedSheets = sheets.map((s, idx) => ({
+    ...s,
+    name: sanitizeSheetName(s.name, idx),
+  }));
+
+  const contentTypesOverrides = normalizedSheets
+    .map(
+      (_, idx) =>
+        `<Override PartName="/xl/worksheets/sheet${idx + 1}.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/>`
+    )
+    .join("");
+
+  const contentTypesXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">` +
+    `<Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>` +
+    `<Default Extension="xml" ContentType="application/xml"/>` +
+    `<Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/>` +
+    `<Override PartName="/xl/styles.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.styles+xml"/>` +
+    contentTypesOverrides +
+    `</Types>`;
+
+  const rootRelsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">` +
+    `<Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/>` +
+    `</Relationships>`;
+
+  const sheetsXml = normalizedSheets
+    .map(
+      (s, idx) =>
+        `<sheet name="${escapeXml(s.name)}" sheetId="${idx + 1}" r:id="rId${
+          idx + 1
+        }"/>`
+    )
+    .join("");
+
+  const workbookXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">` +
+    `<sheets>${sheetsXml}</sheets>` +
+    `</workbook>`;
+
+  const workbookRels =
+    normalizedSheets
+      .map(
+        (_, idx) =>
+          `<Relationship Id="rId${
+            idx + 1
+          }" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet${
+            idx + 1
+          }.xml"/>`
+      )
+      .join("") +
+    `<Relationship Id="rId${
+      normalizedSheets.length + 1
+    }" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/styles" Target="styles.xml"/>`;
+
+  const workbookRelsXml =
+    `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
+    `<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">${workbookRels}</Relationships>`;
+
+  const stylesXml = buildStylesXml();
+
+  const files = [
+    { path: "[Content_Types].xml", content: contentTypesXml },
+    { path: "_rels/.rels", content: rootRelsXml },
+    { path: "xl/workbook.xml", content: workbookXml },
+    { path: "xl/_rels/workbook.xml.rels", content: workbookRelsXml },
+    { path: "xl/styles.xml", content: stylesXml },
+    ...normalizedSheets.map((s, idx) => ({
+      path: `xl/worksheets/sheet${idx + 1}.xml`,
+      content: buildWorksheetXml(s),
+    })),
+  ];
+
+  return createZipBytes(files);
+}
+
+/**
+ * Exports rows or rich styled sheets to a genuine Excel (.xlsx) file.
+ * Accepts either (filename, headers, rows, sheetName) or (filename, sheetsArray).
+ */
+export function exportToXlsx(filename, headersOrSheets, rows, sheetName = "Sheet1") {
+  const sheets = Array.isArray(rows)
+    ? [{ name: sheetName, headers: headersOrSheets, rows }]
+    : headersOrSheets;
+
+  if (!sheets || !sheets.length) return;
+  const finalName = filename.toLowerCase().endsWith(".xlsx")
+    ? filename
+    : filename.replace(/\.csv$/i, "") + ".xlsx";
+
+  const bytes = buildXlsxBytes(sheets);
+  const blob = new Blob([bytes], {
+    type: "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+  });
+  triggerBlobDownload(blob, finalName);
 }

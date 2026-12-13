@@ -38,6 +38,7 @@ class RemarksUpdateRequest(BaseModel):
     remarks: str
 
 class ShipmentArrivalCreate(BaseModel):
+    warehouse_id: Optional[int] = None
     arrival_type: str = "SEA_SHIPMENT"
     shipment_number: Optional[str] = None # e.g. "01/26", "02/26"
     invoice_number: Optional[str] = None
@@ -50,13 +51,36 @@ class ShipmentArrivalCreate(BaseModel):
     received_date: date
     items: List[Dict[str, Any]] # product_id, batch_number, expiry_date, total_cartons, total_units, cartons_received, units_received, shortage_units, remarks
 
+class ShipmentArrivalUpdate(BaseModel):
+    arrival_type: Optional[str] = None
+    invoice_number: Optional[str] = None
+    lot_size: Optional[str] = None
+    freight_type: Optional[str] = None
+    vessel_name: Optional[str] = None
+    tracking_bl_number: Optional[str] = None
+    container_number: Optional[str] = None
+    supplier_name: Optional[str] = None
+    received_date: Optional[date] = None
+    items: Optional[List[Dict[str, Any]]] = None
+    edit_reason: str
+    confirm_finalized_override: bool = False
+
+
+class ShipmentArrivalDeleteRequest(BaseModel):
+    delete_reason: str
+    confirm_finalized_override: bool = False
+
+
 class TransferCreate(BaseModel):
+    warehouse_id: Optional[int] = None
     to_warehouse_id: int
+    transfer_number: Optional[str] = None
     transfer_date: Optional[date] = None # Transfer Initiation Date
+    lot_size: Optional[str] = None
     driver_name: Optional[str] = None
     vehicle_plate: Optional[str] = None
     notes: Optional[str] = None
-    items: List[Dict[str, Any]] # product_id, batch_number, carton_packing, cartons_dispatched, dispatched_qty
+    items: List[Dict[str, Any]] # product_id, batch_number, carton_packing, cartons_dispatched, dispatched_qty, item_category, custom_item_name
 
 class LookupValueCreate(BaseModel):
     lookup_type_code: str

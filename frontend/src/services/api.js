@@ -1,4 +1,4 @@
-const API_BASE_URL = import.meta.env.VITE_API_URL || "/api/v1";
+export const API_BASE_URL = import.meta.env.VITE_API_URL || "/api/v1";
 
 export async function apiRequest(endpoint, method = "GET", body = null) {
   const token = localStorage.getItem("allisons_token");
@@ -22,7 +22,16 @@ export async function apiRequest(endpoint, method = "GET", body = null) {
   const data = await response.json();
 
   if (!response.ok) {
-    throw new Error(data.detail || "API request failed");
+    const rawDetail = data?.detail;
+    const msg =
+      typeof rawDetail === "string"
+        ? rawDetail
+        : rawDetail?.message || JSON.stringify(rawDetail) || "API request failed";
+    const err = new Error(msg);
+    err.status = response.status;
+    err.detail = rawDetail;
+    err.code = typeof rawDetail === "object" ? rawDetail?.code : undefined;
+    throw err;
   }
 
   const reqId = response.headers.get("X-Request-ID");

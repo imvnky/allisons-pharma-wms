@@ -96,7 +96,15 @@ def inspect_activity_by_id(
                 "vehicle_plate": t.vehicle_plate,
                 "notes": t.notes,
                 "items_count": len(t.items),
-                "items": [{"sku": i.product.sku if i.product else "", "product": i.product.name if i.product else "", "cartons": getattr(i, "cartons_dispatched", 0), "units": i.dispatched_qty} for i in t.items]
+                "items": [
+                    {
+                        "sku": i.product.sku if i.product else "GIFT",
+                        "product": i.product.name if i.product else (i.custom_item_name or "Gift Article"),
+                        "cartons": getattr(i, "cartons_dispatched", 0),
+                        "units": i.dispatched_qty
+                    }
+                    for i in t.items
+                ]
             }
         })
 
@@ -121,13 +129,15 @@ def inspect_activity_by_id(
         cartons = sum(i.cartons_received for i in a.items)
         shortage = sum(getattr(i, "shortage_units", 0) or 0 for i in a.items)
         wh_name = a.warehouse.name if a.warehouse else "Warehouse"
+        arr_status = "DELETED" if getattr(a, "is_deleted", False) else ("VERIFIED (EDITED)" if getattr(a, "is_edited", False) else a.status)
+        arr_color = "bg-rose-50 text-rose-700 border-rose-200" if getattr(a, "is_deleted", False) else "bg-emerald-50 text-emerald-700 border-emerald-200"
         results.append({
             "match_type": "INWARD_SHIPMENT",
             "category": "Inward Shipment & Container Intake (GRN)",
             "reference_id": a.shipment_number or f"{a.id:02d}/26",
             "title": f"Shipment Intake: {a.freight_type.capitalize() if a.freight_type else 'Container'} Cargo",
-            "status": a.status,
-            "status_color": "bg-emerald-50 text-emerald-700 border-emerald-200",
+            "status": arr_status,
+            "status_color": arr_color,
             "timestamp": str(a.received_date),
             "actor": f"Received by User #{a.received_by}",
             "location": wh_name,

@@ -16,7 +16,8 @@ import {
   ArrowLeftRight,
   LogOut,
   ChevronRight,
-  ShieldAlert
+  ShieldAlert,
+  ClipboardCheck
 } from "lucide-react";
 
 export default function Sidebar({ currentView, setCurrentView }) {
@@ -34,9 +35,10 @@ export default function Sidebar({ currentView, setCurrentView }) {
     {
       title: t("nav.dashboardsSection", "DASHBOARDS"),
       items: [
-        { id: "dashboard", label: t("nav.overview", "Overview"), icon: LayoutDashboard, visible: true },
+        { id: "dashboard", label: t("nav.overview", "Dashboard"), icon: LayoutDashboard, visible: true },
         { id: "counting", label: t("nav.floorCounting", "Floor Counting"), icon: Boxes, visible: isCarton || isLoose || isDisplay },
-        { id: "reconciliation", label: t("nav.dailyReconciliation", "Daily Reconciliation"), icon: FileSpreadsheet, visible: isSupervisor || isHQ },
+        { id: "reconciliation", label: "Daily Approx Summary", icon: FileSpreadsheet, visible: isSupervisor || isHQ },
+        { id: "monthly_inventory", label: "Monthly Inventory", icon: ClipboardCheck, visible: isSupervisor || isHQ },
       ],
     },
     {

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import {
   FileSpreadsheet,
   Download,
@@ -22,7 +23,8 @@ import {
 
 export default function ReconciliationPage() {
   const { user, activeWarehouse } = useAuth();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
   const [sheetData, setSheetData] = useState(null);
   const [search, setSearch] = useState("");
@@ -31,6 +33,7 @@ export default function ReconciliationPage() {
   const [editingRemarks, setEditingRemarks] = useState({});
   const [savingRecordId, setSavingRecordId] = useState(null);
   const [finalizeModal, setFinalizeModal] = useState(false);
+  const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
   const [loading, setLoading] = useState(false);
 
   useEffect(() => {
@@ -123,7 +126,7 @@ export default function ReconciliationPage() {
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-indigo-600" />
-              <span>{t("reconciliation.masterTitle", "Daily Reconciliation Master Sheet")}</span>
+              <span>{isPt ? "Resumo Diário Aproximado de Stock" : "Daily Approx Stock Summary"}</span>
             </h1>
             <span
               className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
@@ -154,12 +157,22 @@ export default function ReconciliationPage() {
             />
           </div>
 
+          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && (
+            <button
+              onClick={() => setShowSalesUploadModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5" />
+              <span>{isPt ? "Carregar Vendas Diárias (Excel)" : "Upload Daily Sales Excel"}</span>
+            </button>
+          )}
+
           <button
             onClick={() => window.print()}
             className="px-3.5 py-2 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
           >
             <Download className="w-3.5 h-3.5" />
-            <span>{t("common.exportCsv", "Export CSV")}</span>
+            <span>{isPt ? "Imprimir / PDF" : t("common.printPdf", "Print / PDF")}</span>
           </button>
 
           {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") && (
@@ -311,7 +324,9 @@ export default function ReconciliationPage() {
                     {/* 2. Description & Pack */}
                     <td className="p-3">
                       <div className="font-bold text-slate-900">{r.product_name}</div>
-                      <div className="text-[10px] text-slate-400">Pack of {r.pack_size} units</div>
+                      <div className="text-[10px] text-slate-400">
+                        {isPt ? `Emb. de ${r.pack_size} unid.` : `Pack of ${r.pack_size} units`}
+                      </div>
                     </td>
 
                     {/* 3. Opening */}
@@ -399,7 +414,7 @@ export default function ReconciliationPage() {
                       <div className="flex items-center gap-1">
                         <input
                           type="text"
-                          placeholder="Supervisor note..."
+                          placeholder={t("common.remarks", "Remarks...")}
                           value={editingRemarks[r.record_id] ?? r.remarks ?? ""}
                           onChange={(e) =>
                             setEditingRemarks({
@@ -466,6 +481,16 @@ export default function ReconciliationPage() {
           </div>
         </div>
       )}
+
+      <SalesExcelUploadModal
+        isOpen={showSalesUploadModal}
+        onClose={() => setShowSalesUploadModal(false)}
+        mode="DAILY"
+        warehouseId={activeWarehouse?.id || 1}
+        warehouseName={activeWarehouse?.name || "Mulemba"}
+        targetDate={selectedDate}
+        onSuccess={() => loadSheet()}
+      />
     </div>
   );
 }

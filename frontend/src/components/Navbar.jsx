@@ -49,7 +49,8 @@ export default function Navbar({ currentView, setCurrentView }) {
   const viewTitles = {
     dashboard: "Dashboard Overview",
     counting: "Floor Counting Terminal",
-    reconciliation: "Daily Reconciliation Sheet",
+    reconciliation: "Daily Approx Stock Summary",
+    monthly_inventory: "Monthly Physical Inventory",
     shipments: "Shipments & Transfers Hub",
     alerts: "Differences & Expiry Alerts",
     hq: "HQ Master Angola Stock",

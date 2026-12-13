@@ -16,6 +16,7 @@ import RolesManagerPage from "./pages/RolesManagerPage";
 import LookupsManagerPage from "./pages/LookupsManagerPage";
 import ApiLogsPage from "./pages/ApiLogsPage";
 import ProductsPage from "./pages/ProductsPage";
+import MonthlyInventoryPage from "./pages/MonthlyInventoryPage";
 
 function MainApp() {
   const [currentView, setCurrentView] = useState("dashboard");
@@ -50,6 +51,8 @@ function MainApp() {
         return <StockCountingPage />;
       case "reconciliation":
         return <ReconciliationPage />;
+      case "monthly_inventory":
+        return <MonthlyInventoryPage />;
       case "shipments":
         return <ShipmentsTransfersPage />;
       case "products":

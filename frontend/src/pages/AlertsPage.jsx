@@ -138,7 +138,7 @@ export default function AlertsPage() {
                   <th className="py-3 px-4 text-right">{t("alerts.colsDifferences.physicalCount", "Physical Count")}</th>
                   <th className="py-3 px-4 text-center">{t("alerts.colsDifferences.varianceQty", "Variance Qty")}</th>
                   <th className="py-3 px-4 text-right">{t("alerts.colsDifferences.financialImpact", "Estimated Financial Impact")}</th>
-                  <th className="py-3 px-4 min-w-48">{t("alerts.colsDifferences.supervisorRemarks", "Supervisor Remarks")}</th>
+                  <th className="py-3 px-4 min-w-48">{t("common.remarks", "Remarks")}</th>
                   <th className="py-3 px-4 text-center">{t("alerts.colsDifferences.status", "Status")}</th>
                 </tr>
               </thead>
