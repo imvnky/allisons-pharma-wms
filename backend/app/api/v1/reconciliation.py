@@ -61,7 +61,15 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
                 ).first()
 
             if prev_record:
-                use_physical = bool(prev_record.is_physical_reset or (prev_session and prev_session.status == "INVENTORY_DONE"))
+                has_physical_counts = bool(
+                    prev_record.physical_stock > 0
+                    or prev_record.carton_count > 0
+                    or prev_record.loose_count > 0
+                )
+                use_physical = bool(
+                    prev_record.is_physical_reset
+                    or (prev_session and prev_session.status == "INVENTORY_DONE" and has_physical_counts)
+                )
                 opening = prev_record.physical_stock if use_physical else prev_record.required_stock
                 display_open = prev_record.display_count
             elif p.id in locked_opening_map:

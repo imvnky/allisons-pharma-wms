@@ -90,7 +90,8 @@ def _propagate_opening_stock_baselines(
         for nr in next_recs:
             pr = prev_recs.get(nr.product_id)
             if pr:
-                use_phys = bool(pr.is_physical_reset or prev_sess.status == "INVENTORY_DONE")
+                has_phys = bool(pr.physical_stock > 0 or pr.carton_count > 0 or pr.loose_count > 0)
+                use_phys = bool(pr.is_physical_reset or (prev_sess.status == "INVENTORY_DONE" and has_phys))
                 nr.opening_stock = pr.physical_stock if use_phys else pr.required_stock
                 recalculate_record(nr, nr.product)
         prev_sess = next_sess
