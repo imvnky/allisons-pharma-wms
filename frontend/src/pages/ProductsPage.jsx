@@ -18,7 +18,7 @@ import {
 
 export default function ProductsPage() {
   const { user } = useAuth();
-  const canManageProducts = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
+  const canManageProducts = user?.role?.code === "SUPER_ADMIN";
   const { t, formatCurrency } = useLanguage();
   const [products, setProducts] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("All");

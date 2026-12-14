@@ -130,9 +130,6 @@ export default function RolesManagerPage() {
               <ShieldCheck className="w-5 h-5 text-indigo-600" />
               <span>{t("roles.title", "Roles & Dynamic Authorization")}</span>
             </h1>
-            <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-bold">
-              J&J UiP RBAC Standard
-            </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             Dynamic tile-based permission matrix and warehouse user provisioning. Zero hardcoded roles.
