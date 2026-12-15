@@ -7,6 +7,7 @@ import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import { downloadTransferNotePdf } from "../utils/transferNotePdf";
 import ProductSearchSelect from "../components/ProductSearchSelect";
 import ProductFormModal from "../components/ProductFormModal";
+import FefoExpiryBadges, { formatShortDate } from "../components/FefoExpiryBadges";
 import {
   Ship,
   ArrowLeftRight,
@@ -130,6 +131,7 @@ export default function ShipmentsTransfersPage() {
   const [transferNotes, setTransferNotes] = useState("");
   const [transferLines, setTransferLines] = useState([createEmptyTransferLine()]);
   const [giftLines, setGiftLines] = useState([]);
+  const [warehouseLots, setWarehouseLots] = useState({});
 
   const [warehouseOptions, setWarehouseOptions] = useState([
     { id: 1, code: "MULEMBA", name: "Mulemba Warehouse (Luanda North)", city: "Luanda" },
@@ -152,6 +154,15 @@ export default function ShipmentsTransfersPage() {
 
     loadActiveProducts();
   }, [activeWarehouse, tab]);
+
+  useEffect(() => {
+    if (viewMode === "create-transfer") {
+      const srcWhId = activeWarehouse?.id || warehouseOptions[0]?.id || 1;
+      apiRequest(`/shipments/warehouse-lots?warehouse_id=${srcWhId}`)
+        .then((res) => setWarehouseLots(res?.lots_by_product || {}))
+        .catch(() => setWarehouseLots({}));
+    }
+  }, [viewMode, activeWarehouse?.id]);
 
   async function loadActiveProducts() {
     try {
@@ -306,6 +317,34 @@ export default function ShipmentsTransfersPage() {
     }
   }
 
+  function getFefoSplitPreview(productId, requestedCartons, packing = 1) {
+    const pid = parseInt(productId, 10);
+    const lots = pid ? warehouseLots[pid] || warehouseLots[String(pid)] || [] : [];
+    const pkg = Math.max(1, parseInt(packing, 10) || 1);
+    const reqCtns = Math.max(0, parseInt(requestedCartons, 10) || 0);
+    let remUnits = reqCtns * pkg;
+    const splits = [];
+    for (const lt of lots) {
+      if (remUnits <= 0) break;
+      const avail = Math.max(0, parseInt(lt.remaining_units, 10) || 0);
+      if (avail <= 0) continue;
+      const takeUnits = Math.min(avail, remUnits);
+      const takeCtns = Math.max(1, Math.round(takeUnits / pkg));
+      splits.push({
+        batch_number: lt.batch_number || "",
+        expiry_date: lt.expiry_date || null,
+        units: takeUnits,
+        cartons: takeCtns,
+      });
+      remUnits -= takeUnits;
+    }
+    return {
+      lots,
+      splits,
+      unallocatedUnits: remUnits,
+    };
+  }
+
   function openCreateTransferPage() {
     const todayStr = new Date().toISOString().split("T")[0];
     setTransferDate(todayStr);
@@ -315,11 +354,15 @@ export default function ShipmentsTransfersPage() {
     setTransferNotes("");
     setTransferLines([createEmptyTransferLine()]);
     setGiftLines([]);
-    const other = warehouseOptions.find((w) => w.id !== (activeWarehouse?.id || 1));
+    const srcWhId = activeWarehouse?.id || warehouseOptions[0]?.id || 1;
+    const other = warehouseOptions.find((w) => w.id !== srcWhId);
     if (other) setDestWarehouseId(other.id);
     setViewMode("create-transfer");
     fetchNextTransferNumber(todayStr);
     loadActiveProducts();
+    apiRequest(`/shipments/warehouse-lots?warehouse_id=${srcWhId}`)
+      .then((res) => setWarehouseLots(res?.lots_by_product || {}))
+      .catch(() => setWarehouseLots({}));
   }
 
   async function loadData() {
@@ -848,7 +891,7 @@ export default function ShipmentsTransfersPage() {
           };
         })
       };
-      setViewTransferModal(newlyCreated);
+      setViewTransferModal(res.transfer || newlyCreated);
     } catch (err) {
       alert("Error creating transfer: " + err.message);
     }
@@ -1050,6 +1093,7 @@ export default function ShipmentsTransfersPage() {
           "N.º",
           "Nome do Produto / Artigo",
           "SKU",
+          "Validade",
           "Embalagem (Unid/Cx)",
           "Caixas",
           "Unidades",
@@ -1060,13 +1104,14 @@ export default function ShipmentsTransfersPage() {
           "Sr No",
           "Product / Article Name",
           "SKU",
+          "Expiry Date",
           "Carton Packing",
           "Quantity of Cartons",
           "Units (Cartons x Packing)",
           "Remarks / Notes"
         ];
 
-    const colWidths = [24, 10, 36, 18, 20, 18, 22, 26];
+    const colWidths = [24, 10, 36, 18, 15, 20, 18, 22, 26];
 
     transferList.forEach((trf, trfIdx) => {
       const statusLabel = formatTransferStatusLabel(trf.status || "IN_TRANSIT");
@@ -1083,6 +1128,7 @@ export default function ShipmentsTransfersPage() {
           { v: `${isPt ? "Lote" : "Lot"}: ${trf.lot_size || "—"}`, s: S.BANNER_INFO },
           { v: `${trf.driver_name || ""} | ${trf.vehicle_plate || ""}`, s: S.BANNER_INFO },
           { v: statusLabel, s: S.BANNER_CENTER_BOLD },
+          { v: "", s: S.BANNER_INFO },
           { v: "", s: S.BANNER_INFO },
           { v: "", s: S.BANNER_INFO }
         ]
@@ -1110,6 +1156,7 @@ export default function ShipmentsTransfersPage() {
             { v: idx + 1, s: S.CELL_CENTER },
             { v: it.product_name || "", s: S.CELL_LEFT },
             { v: it.sku || "", s: S.CELL_CENTER },
+            { v: it.expiry_date ? formatDdMmYyyy(it.expiry_date) : "—", s: S.CELL_CENTER },
             { v: Number(it.carton_packing) || 1, s: S.CELL_CENTER },
             { v: c, s: S.CELL_RIGHT },
             { v: u, s: S.CELL_RIGHT },
@@ -1130,6 +1177,7 @@ export default function ShipmentsTransfersPage() {
             { v: g.custom_item_name || g.product_name || "", s: S.CELL_LEFT },
             { v: g.sku || "GIFT", s: S.CELL_CENTER },
             { v: "—", s: S.CELL_CENTER },
+            { v: "—", s: S.CELL_CENTER },
             { v: gc, s: S.CELL_RIGHT },
             { v: "—", s: S.CELL_CENTER },
             { v: "", s: S.CELL_LEFT }
@@ -1144,6 +1192,7 @@ export default function ShipmentsTransfersPage() {
           { v: "", s: S.TOTAL_LABEL },
           { v: "", s: S.TOTAL_LABEL },
           { v: isPt ? "Total" : "Total", s: S.TOTAL_LABEL },
+          { v: "", s: S.TOTAL_LABEL },
           { v: "", s: S.TOTAL_LABEL },
           { v: "", s: S.TOTAL_LABEL },
           { v: blkCartons, s: S.TOTAL_PLAIN_RIGHT },
@@ -2566,7 +2615,7 @@ export default function ShipmentsTransfersPage() {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="bg-slate-100 text-slate-700 font-bold uppercase tracking-wider text-[10px]">
                     <tr>
-                      <th className="py-2.5 px-3 min-w-[380px] lg:min-w-[440px]">
+                      <th className="py-2.5 px-3 min-w-[360px] lg:min-w-[400px]">
                         {t("products.cols.name", "Product")} <span className="text-rose-500">*</span>
                       </th>
                       <th className="py-2.5 px-3 text-center">{t("shipments.modalTransfer.cartonPacking", "Carton Packing")}</th>
@@ -2574,13 +2623,16 @@ export default function ShipmentsTransfersPage() {
                         {t("shipments.modalTransfer.quantityCartons", "Quantity of Cartons")} <span className="text-rose-500">*</span>
                       </th>
                       <th className="py-2.5 px-3 text-right">{t("shipments.modalTransfer.unitsFormula", "Units (Carton Qty × Packing)")}</th>
+                      <th className="py-2.5 px-3 min-w-[210px]">{t("shipments.modalTransfer.fefoSplitCol", "FEFO Expiry Allocation")}</th>
                       <th className="py-2.5 px-2 text-center w-10"></th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
-                    {transferLines.map((line, idx) => (
+                    {transferLines.map((line, idx) => {
+                      const preview = getFefoSplitPreview(line.product_id, line.cartons_dispatched, line.carton_packing);
+                      return (
                       <tr key={idx} className="hover:bg-slate-50/50">
-                        <td className="py-2 px-3 min-w-[380px] lg:min-w-[440px]">
+                        <td className="py-2 px-3 min-w-[360px] lg:min-w-[400px]">
                           <ProductSearchSelect
                             products={products}
                             value={line.product_id}
@@ -2610,6 +2662,31 @@ export default function ShipmentsTransfersPage() {
                         <td className="py-2 px-3 text-right font-mono font-bold text-indigo-700">
                           {line.dispatched_qty?.toLocaleString() || 0}
                         </td>
+                        <td className="py-2 px-3">
+                          {!line.product_id ? (
+                            <span className="text-[11px] text-slate-400">—</span>
+                          ) : preview.splits.length > 0 ? (
+                            <div className="space-y-1">
+                              <div className="flex flex-wrap gap-1">
+                                {preview.splits.map((sp, sIdx) => (
+                                  <span
+                                    key={sIdx}
+                                    className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-mono font-bold"
+                                  >
+                                    {sp.cartons} {isPt ? "cxs" : "ctns"} • {formatShortDate(sp.expiry_date)}
+                                  </span>
+                                ))}
+                              </div>
+                              {preview.splits.length > 1 && (
+                                <div className="text-[10px] font-bold text-emerald-700">
+                                  {isPt ? "Divisão automática FEFO" : "FEFO auto-split applied"}
+                                </div>
+                              )}
+                            </div>
+                          ) : (
+                            <FefoExpiryBadges lots={preview.lots} isPt={isPt} showCartons={true} />
+                          )}
+                        </td>
                         <td className="py-2 px-2 text-center">
                           {transferLines.length > 1 && (
                             <button
@@ -2622,7 +2699,8 @@ export default function ShipmentsTransfersPage() {
                           )}
                         </td>
                       </tr>
-                    ))}
+                    );
+                    })}
                   </tbody>
                 </table>
               </div>
@@ -2687,6 +2765,21 @@ export default function ShipmentsTransfersPage() {
                         </div>
                       </div>
                     </div>
+                    {line.product_id && (() => {
+                      const mobPrev = getFefoSplitPreview(line.product_id, line.cartons_dispatched, line.carton_packing);
+                      return mobPrev.splits.length > 0 ? (
+                        <div className="flex flex-wrap gap-1 pt-1">
+                          {mobPrev.splits.map((sp, sIdx) => (
+                            <span
+                              key={sIdx}
+                              className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-mono font-bold"
+                            >
+                              {sp.cartons} {isPt ? "cxs" : "ctns"} • {formatShortDate(sp.expiry_date)}
+                            </span>
+                          ))}
+                        </div>
+                      ) : null;
+                    })()}
                   </div>
                 ))}
               </div>
@@ -3008,6 +3101,9 @@ export default function ShipmentsTransfersPage() {
                       <th className="py-1.5 px-2.5 border-r border-slate-900">
                         {isPt ? "Nome de Produtos" : "Name of Products"}
                       </th>
+                      <th className="py-1.5 px-2 border-r border-slate-900 text-center w-24">
+                        {isPt ? "Validade" : "Expiry"}
+                      </th>
                       <th className="py-1.5 px-2 border-r border-slate-900 text-center w-28">
                         {isPt ? "Quanti da caixa" : "Carton Packing"}
                       </th>
@@ -3028,6 +3124,9 @@ export default function ShipmentsTransfersPage() {
                         <td className="py-1.5 px-2.5 border-r border-slate-900 font-bold text-slate-900">
                           {it.product_name}
                         </td>
+                        <td className="py-1.5 px-2 border-r border-slate-900 text-center font-mono text-[11px] font-semibold">
+                          {formatShortDate(it.expiry_date)}
+                        </td>
                         <td className="py-1.5 px-2 border-r border-slate-900 text-center font-mono font-semibold">
                           {it.carton_packing}
                         </td>
@@ -3042,7 +3141,7 @@ export default function ShipmentsTransfersPage() {
 
                     {/* Sub Total row */}
                     <tr className="bg-slate-100 border-t-2 border-b-2 border-slate-900 font-black">
-                      <td colSpan="3" className="py-1.5 px-3 border-r border-slate-900 text-right text-rose-800">
+                      <td colSpan="4" className="py-1.5 px-3 border-r border-slate-900 text-right text-rose-800">
                         Sub Total
                       </td>
                       <td className="py-1.5 px-2 border-r border-slate-900 text-center font-mono text-indigo-900">
@@ -3058,7 +3157,7 @@ export default function ShipmentsTransfersPage() {
                       <>
                         <tr className="bg-amber-50/70 border-b border-slate-900">
                           <td className="py-1.5 px-2 border-r border-slate-900"></td>
-                          <td colSpan="4" className="py-1.5 px-2.5 font-black text-slate-900">
+                          <td colSpan="5" className="py-1.5 px-2.5 font-black text-slate-900">
                             {isPt ? "Artigos para substituição" : "Gift & Substitution Articles"}
                           </td>
                         </tr>
@@ -3069,6 +3168,9 @@ export default function ShipmentsTransfersPage() {
                             </td>
                             <td className="py-1.5 px-2.5 border-r border-slate-900 font-bold text-slate-900">
                               {g.custom_item_name || g.product_name}
+                            </td>
+                            <td className="py-1.5 px-2 border-r border-slate-900 text-center text-slate-400">
+                              —
                             </td>
                             <td className="py-1.5 px-2 border-r border-slate-900 text-center text-slate-400">
                               —
@@ -3084,7 +3186,7 @@ export default function ShipmentsTransfersPage() {
 
                     {/* Grand Total Row */}
                     <tr className="bg-slate-200/80 border-t-2 border-b-2 border-slate-900 font-black">
-                      <td colSpan="3" className="py-2 px-3 border-r border-slate-900 text-left text-rose-900">
+                      <td colSpan="4" className="py-2 px-3 border-r border-slate-900 text-left text-rose-900">
                         {isPt ? "Total das CAIXAS -------------->>>>>>>" : "Total CARTONS -------------->>>>>>>"}
                       </td>
                       <td className="py-2 px-2 border-r border-slate-900 text-center font-mono text-sm text-indigo-950">
@@ -3497,6 +3599,7 @@ export default function ShipmentsTransfersPage() {
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">
                     <th className="py-2 px-3 w-10 text-center">#</th>
                     <th className="py-2 px-3">{t("products.cols.name", "Product / Item")}</th>
+                    <th className="py-2 px-3 text-center">{t("shipments.modalTransfer.expiryCol", "Expiry")}</th>
                     <th className="py-2 px-3 text-center">{t("shipments.approveModal.packCol", "Packing")}</th>
                     <th className="py-2 px-3 text-right">{t("common.cartons", "Cartons")}</th>
                     <th className="py-2 px-3 text-right">{t("shipments.approveModal.qtyCol", "Total Units")}</th>
@@ -3526,6 +3629,9 @@ export default function ShipmentsTransfersPage() {
                               : row.sku || t("shipments.approveModal.itemTypeMed", "Medicine")}
                           </span>
                         </div>
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono text-[11px] font-semibold text-slate-700">
+                        {row._isGift ? "—" : formatShortDate(row.expiry_date)}
                       </td>
                       <td className="py-2 px-3 text-center font-mono text-slate-600">
                         {row._isGift ? "—" : `${row.carton_packing || 1} / ctn`}

@@ -8,8 +8,8 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.entities import (
     User, Warehouse, Product, ProductCodeAlias, WarehouseOpeningStock,
-    WarehouseOpeningStockAuditLog, InventorySession, DailyReconciliationRecord,
-    MonthlyInventoryCycle, MonthlyInventoryItem, PhysicalCount
+    WarehouseOpeningStockLot, WarehouseOpeningStockAuditLog, InventorySession,
+    DailyReconciliationRecord, MonthlyInventoryCycle, MonthlyInventoryItem, PhysicalCount
 )
 from app.schemas.dto import OpeningStockSaveRequest, OpeningStockUnlockRequest
 from app.api.v1.reconciliation import get_or_create_session, recalculate_record
@@ -40,6 +40,31 @@ def _compute_total_units(
     if c > 0 or l > 0 or d > 0:
         return (c * max(1, int(units_per_carton or 1))) + l + d
     return 0
+
+
+def _parse_optional_date(val: Any) -> Optional[date]:
+    if val is None or val == "":
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    # Excel numeric serial date fallback (e.g. xlrd .xls dates)
+    if isinstance(val, (int, float)) and val > 20000:
+        try:
+            from datetime import timedelta
+            return date(1899, 12, 30) + timedelta(days=int(val))
+        except Exception:
+            pass
+    s = str(val).strip()
+    if not s or s in ("—", "-", "N/A", "null", "None"):
+        return None
+    for fmt in ("%Y-%m-%d", "%d-%m-%Y", "%d/%m/%Y", "%Y/%m/%d", "%m/%d/%Y"):
+        try:
+            return datetime.strptime(s[:10], fmt).date()
+        except ValueError:
+            continue
+    return None
 
 
 def _build_opening_snapshot(
@@ -288,10 +313,32 @@ def get_warehouse_opening_stock(
             WarehouseOpeningStock.warehouse_id == warehouse_id
         ).all()
     }
+    saved_lots_map: Dict[int, List[WarehouseOpeningStockLot]] = {}
+    for lot in db.query(WarehouseOpeningStockLot).filter(
+        WarehouseOpeningStockLot.warehouse_id == warehouse_id
+    ).order_by(WarehouseOpeningStockLot.expiry_date.asc().nullslast(), WarehouseOpeningStockLot.id.asc()).all():
+        saved_lots_map.setdefault(lot.product_id, []).append(lot)
 
     items = []
     for p in products:
         row = saved_rows.get(p.id)
+        p_lots = saved_lots_map.get(p.id, [])
+        serialized_lots = [
+            {
+                "batch_number": l.batch_number or "",
+                "expiry_date": str(l.expiry_date) if l.expiry_date else "",
+                "total_units": int(l.total_units or 0),
+                "remarks": l.remarks or "",
+            }
+            for l in p_lots
+        ]
+        eff_exp = None
+        if serialized_lots:
+            dated = [l["expiry_date"] for l in serialized_lots if l["expiry_date"]]
+            eff_exp = min(dated) if dated else None
+        elif row and getattr(row, "expiry_date", None):
+            eff_exp = str(row.expiry_date)
+
         items.append({
             "product_id": p.id,
             "sku": p.sku,
@@ -303,6 +350,9 @@ def get_warehouse_opening_stock(
             "loose_qty": row.loose_qty if row else 0,
             "display_qty": row.display_qty if row else 0,
             "total_units": row.total_units if row else 0,
+            "batch_number": (getattr(row, "batch_number", None) or "") if row else "",
+            "expiry_date": eff_exp or "",
+            "lots": serialized_lots,
             "remarks": (row.remarks or "") if row else "",
             "has_entry": row is not None,
         })
@@ -471,6 +521,8 @@ async def preview_opening_stock_excel(
     loose_col = _find_col(qty_headers, ["loose units", "loose", "avulso"])
     display_col = _find_col(qty_headers, ["display units", "display", "mostruario", "exposicao"])
     total_col = _find_col(qty_headers, ["total opening units", "total unidades abertura", "total units", "total unidades", "opening stock", "opening", "total", "qty", "quantity", "unidades"])
+    batch_col = _find_col(headers, ["batch #", "batch", "lot / batch", "lote", "batch number"])
+    expiry_col = _find_col(headers, ["expiry date", "data de validade", "validade", "expiry", "exp date", "exp"])
     remarks_col = _find_col(headers, ["remarks", "remark", "observacoes", "notes"])
 
     if sku_col == -1 and name_col == -1:
@@ -537,6 +589,8 @@ async def preview_opening_stock_excel(
         l_qty = _to_int(row[loose_col]) if loose_col != -1 and loose_col < len(row) else 0
         d_qty = _to_int(row[display_col]) if display_col != -1 and display_col < len(row) else 0
         raw_tot = _to_int(row[total_col]) if total_col != -1 and total_col < len(row) else 0
+        batch_val = str(row[batch_col] if batch_col != -1 and batch_col < len(row) else "").strip()[:50]
+        exp_parsed = _parse_optional_date(row[expiry_col]) if expiry_col != -1 and expiry_col < len(row) else None
         rem = str(row[remarks_col] if remarks_col != -1 and remarks_col < len(row) else "").strip()
 
         if prod:
@@ -558,6 +612,8 @@ async def preview_opening_stock_excel(
             "loose_qty": l_qty,
             "display_qty": d_qty,
             "total_units": tot_units,
+            "batch_number": batch_val,
+            "expiry_date": str(exp_parsed) if exp_parsed else "",
             "remarks": rem,
         })
 
@@ -606,6 +662,32 @@ def save_warehouse_opening_stock(
         d_qty = max(0, int(item.display_qty or 0))
         tot_units = _compute_total_units(c_qty, l_qty, d_qty, prod.units_per_carton or 1, item.total_units)
 
+        # Sync split expiry lots if supplied
+        db.query(WarehouseOpeningStockLot).filter(
+            WarehouseOpeningStockLot.warehouse_id == warehouse_id,
+            WarehouseOpeningStockLot.product_id == prod.id,
+        ).delete()
+
+        clean_batch = (item.batch_number or "").strip()[:50] or None
+        eff_exp = item.expiry_date
+        if item.lots:
+            valid_lots = [lt for lt in item.lots if max(0, int(lt.total_units or 0)) > 0]
+            if valid_lots:
+                tot_units = sum(max(0, int(lt.total_units or 0)) for lt in valid_lots)
+                dated_exps = [lt.expiry_date for lt in valid_lots if lt.expiry_date]
+                if dated_exps:
+                    eff_exp = min(dated_exps)
+                for lt in valid_lots:
+                    db.add(WarehouseOpeningStockLot(
+                        warehouse_id=warehouse_id,
+                        product_id=prod.id,
+                        opening_date=payload.opening_date,
+                        batch_number=(lt.batch_number or "").strip()[:50] or None,
+                        expiry_date=lt.expiry_date,
+                        total_units=max(0, int(lt.total_units or 0)),
+                        remarks=(item.remarks or "").strip()[:255] or None,
+                    ))
+
         rec = existing_map.get(prod.id)
         if rec:
             rec.opening_date = payload.opening_date
@@ -613,6 +695,8 @@ def save_warehouse_opening_stock(
             rec.loose_qty = l_qty
             rec.display_qty = d_qty
             rec.total_units = tot_units
+            rec.batch_number = clean_batch
+            rec.expiry_date = eff_exp
             rec.remarks = (item.remarks or "").strip()[:255] or None
             rec.entered_by = current_user.id
         else:
@@ -624,6 +708,8 @@ def save_warehouse_opening_stock(
                 loose_qty=l_qty,
                 display_qty=d_qty,
                 total_units=tot_units,
+                batch_number=clean_batch,
+                expiry_date=eff_exp,
                 remarks=(item.remarks or "").strip()[:255] or None,
                 entered_by=current_user.id,
             )

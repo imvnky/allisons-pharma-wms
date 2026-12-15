@@ -1,0 +1,742 @@
+import React, { useState, useEffect, useMemo } from "react";
+import { createPortal } from "react-dom";
+import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../context/LanguageContext";
+import { apiRequest } from "../services/api";
+import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate } from "../components/FefoExpiryBadges";
+import {
+  FileBarChart2,
+  Building2,
+  ClipboardCheck,
+  PackageCheck,
+  FileSpreadsheet,
+  Eye,
+  Calendar,
+  Search,
+  RefreshCw,
+  X,
+  Lock
+} from "lucide-react";
+
+export default function ReportsPage() {
+  const { user } = useAuth();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
+  const canViewReports = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(user?.role?.code);
+  const currentYear = new Date().getFullYear();
+
+  const [warehouses, setWarehouses] = useState([]);
+  const [selectedWhId, setSelectedWhId] = useState(null);
+  const [activeTab, setActiveTab] = useState("physical"); // 'physical' | 'net'
+  const [loadingWarehouses, setLoadingWarehouses] = useState(true);
+
+  // Tab 1: Physical Inventories
+  const [physYearFilter, setPhysYearFilter] = useState("ALL");
+  const [physData, setPhysData] = useState(null);
+  const [loadingPhys, setLoadingPhys] = useState(false);
+  const [viewSheetModal, setViewSheetModal] = useState(null);
+  const [loadingSheetId, setLoadingSheetId] = useState(null);
+  const [exportingCycleId, setExportingCycleId] = useState(null);
+
+  // Tab 2: Net Inventory (Annual Closing)
+  const [netYear, setNetYear] = useState(currentYear);
+  const [netData, setNetData] = useState(null);
+  const [loadingNet, setLoadingNet] = useState(false);
+  const [netSearch, setNetSearch] = useState("");
+  const [inStockOnly, setInStockOnly] = useState(false);
+
+  useEffect(() => {
+    if (canViewReports) {
+      loadWarehouses();
+    } else {
+      setLoadingWarehouses(false);
+    }
+  }, [canViewReports]);
+
+  useEffect(() => {
+    if (!selectedWhId || !canViewReports) return;
+    if (activeTab === "physical") {
+      loadPhysicalInventories(selectedWhId, physYearFilter);
+    } else {
+      loadNetInventory(selectedWhId, netYear);
+    }
+  }, [selectedWhId, activeTab, physYearFilter, netYear, canViewReports]);
+
+  async function loadWarehouses() {
+    setLoadingWarehouses(true);
+    try {
+      const res = await apiRequest("/reports/warehouses");
+      const list = res?.warehouses || [];
+      setWarehouses(list);
+      if (list.length > 0) {
+        setSelectedWhId((prev) =>
+          prev && list.some((w) => w.warehouse_id === prev) ? prev : list[0].warehouse_id
+        );
+      }
+    } catch (err) {
+      console.error("Failed to load report warehouses:", err);
+    } finally {
+      setLoadingWarehouses(false);
+    }
+  }
+
+  async function loadPhysicalInventories(whId, yearVal) {
+    setLoadingPhys(true);
+    try {
+      const qs = yearVal !== "ALL" ? `?year=${yearVal}` : "";
+      const res = await apiRequest(`/reports/${whId}/physical-inventories${qs}`);
+      setPhysData(res);
+    } catch (err) {
+      console.error("Failed to load physical inventory reports:", err);
+    } finally {
+      setLoadingPhys(false);
+    }
+  }
+
+  async function loadNetInventory(whId, yr) {
+    setLoadingNet(true);
+    try {
+      const res = await apiRequest(`/reports/${whId}/net-inventory?year=${yr}`);
+      setNetData(res);
+    } catch (err) {
+      console.error("Failed to load net inventory report:", err);
+    } finally {
+      setLoadingNet(false);
+    }
+  }
+
+  async function handleViewCycleSheet(cycleId) {
+    setLoadingSheetId(cycleId);
+    try {
+      const res = await apiRequest(`/inventory-cycles/${cycleId}/sheet`);
+      setViewSheetModal(res);
+    } catch (err) {
+      alert((isPt ? "Erro ao carregar folha: " : "Failed to load sheet: ") + err.message);
+    } finally {
+      setLoadingSheetId(null);
+    }
+  }
+
+  async function handleExportCycleExcel(cycleSummary) {
+    setExportingCycleId(cycleSummary.cycle_id);
+    try {
+      const sheet = await apiRequest(`/inventory-cycles/${cycleSummary.cycle_id}/sheet`);
+      const S = XLSX_STYLE;
+      const whName = sheet.cycle?.warehouse_name || cycleSummary.warehouse_name || "Warehouse";
+      const code = sheet.cycle?.cycle_code || cycleSummary.cycle_code;
+      const headers = isPt
+        ? [
+            "SKU",
+            "Produto",
+            "Categoria",
+            "Unid./Cx",
+            "Abertura",
+            "Entradas Mês",
+            "Saídas Mês",
+            "Vendas Mês",
+            "Razão",
+            "Caixas",
+            "Avulso",
+            "Vitrine",
+            "Físico",
+            "Variação",
+            "Validade (FEFO)"
+          ]
+        : [
+            "SKU",
+            "Product",
+            "Category",
+            "Units/Ctn",
+            "Opening",
+            "Month In",
+            "Month Out",
+            "Monthly Sales",
+            "Book Stock",
+            "Cartons",
+            "Loose",
+            "Display",
+            "Physical",
+            "Variance",
+            "Expiry (FEFO Qty)"
+          ];
+
+      const richRows = [
+        {
+          height: 22,
+          cells: [
+            { v: `${whName} — ${code}`, s: S.BANNER_CENTER_BOLD },
+            { v: `${isPt ? "Mês" : "Month"}: ${sheet.cycle?.cycle_month || ""}`, s: S.BANNER_INFO },
+            {
+              v: `${formatShortDate(sheet.cycle?.period_start_date)} - ${formatShortDate(sheet.cycle?.period_end_date)}`,
+              s: S.BANNER_INFO
+            },
+            { v: sheet.cycle?.status || "", s: S.BANNER_CENTER_BOLD },
+            ...Array.from({ length: headers.length - 4 }, () => ({ v: "", s: S.BANNER_INFO }))
+          ]
+        },
+        {
+          height: 23,
+          cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+        }
+      ];
+
+      (sheet.items || []).forEach((it) => {
+        richRows.push({
+          height: 19,
+          cells: [
+            { v: it.sku || "", s: S.CELL_CENTER },
+            { v: it.product_name || "", s: S.CELL_LEFT },
+            { v: it.category || "", s: S.CELL_LEFT },
+            { v: Number(it.units_per_carton) || 1, s: S.CELL_RIGHT },
+            { v: Number(it.opening_stock) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.arrivals_qty) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.transfers_qty) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.sales_qty) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.book_stock) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.carton_count) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.loose_count) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.display_count) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.physical_stock) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.variance) || 0, s: S.CELL_RIGHT },
+            { v: formatFefoLotsForExcel(it.expiry_lots, isPt, true), s: S.CELL_LEFT }
+          ]
+        });
+      });
+
+      const filename = isPt ? `Inventario_Fisico_${code}.xlsx` : `Physical_Inventory_${code}.xlsx`;
+      exportToXlsx(filename, [
+        {
+          name: sheet.cycle?.cycle_month || "Physical",
+          colWidths: [16, 32, 18, 10, 12, 12, 12, 14, 12, 10, 10, 10, 12, 12, 38],
+          richRows
+        }
+      ]);
+    } catch (err) {
+      alert((isPt ? "Erro ao exportar: " : "Export failed: ") + err.message);
+    } finally {
+      setExportingCycleId(null);
+    }
+  }
+
+  const filteredNetItems = useMemo(() => {
+    const list = netData?.items || [];
+    const q = netSearch.trim().toLowerCase();
+    return list.filter((it) => {
+      if (inStockOnly && (it.closing_units || 0) <= 0) return false;
+      if (!q) return true;
+      return (
+        (it.product_name || "").toLowerCase().includes(q) ||
+        (it.sku || "").toLowerCase().includes(q) ||
+        (it.category || "").toLowerCase().includes(q)
+      );
+    });
+  }, [netData, netSearch, inStockOnly]);
+
+  function handleExportNetExcel() {
+    if (!netData || !filteredNetItems.length) return;
+    const S = XLSX_STYLE;
+    const whCode = netData.warehouse?.warehouse_code || "WH";
+    const whName = netData.warehouse?.warehouse_name || "Warehouse";
+    const headers = isPt
+      ? ["SKU", "Produto", "Categoria", "Quantidade de Fecho (Unid.)", "Validade por Quantidade (FEFO)"]
+      : ["SKU", "Product", "Category", "Closing Quantity (Units)", "Expiry Breakdown (FEFO Qty)"];
+
+    const richRows = [
+      {
+        height: 22,
+        cells: [
+          { v: `${whName} (${whCode})`, s: S.BANNER_CENTER_BOLD },
+          { v: `${isPt ? "Inventário Líquido Ano" : "Net Inventory Year"}: ${netData.year}`, s: S.BANNER_INFO },
+          { v: `${isPt ? "Data Base" : "As Of"}: ${formatShortDate(netData.closing_date)}`, s: S.BANNER_INFO },
+          { v: "", s: S.BANNER_INFO },
+          { v: "", s: S.BANNER_INFO }
+        ]
+      },
+      {
+        height: 23,
+        cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+      }
+    ];
+
+    let sumUnits = 0;
+    filteredNetItems.forEach((it) => {
+      const units = Number(it.closing_units) || 0;
+      sumUnits += units;
+      richRows.push({
+        height: 19,
+        cells: [
+          { v: it.sku || "", s: S.CELL_CENTER },
+          { v: it.product_name || "", s: S.CELL_LEFT },
+          { v: it.category || "", s: S.CELL_LEFT },
+          { v: units, s: S.CELL_RIGHT },
+          { v: formatFefoLotsForExcel(it.expiry_lots, isPt, false), s: S.CELL_LEFT }
+        ]
+      });
+    });
+
+    richRows.push({
+      height: 21,
+      cells: [
+        { v: "", s: S.TOTAL_LABEL },
+        { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+        { v: "", s: S.TOTAL_LABEL },
+        { v: sumUnits, s: S.TOTAL_PLAIN_RIGHT },
+        { v: "", s: S.TOTAL_LABEL }
+      ]
+    });
+
+    const filename = isPt
+      ? `Inventario_Liquido_${whCode}_${netData.year}.xlsx`
+      : `Net_Inventory_${whCode}_${netData.year}.xlsx`;
+    exportToXlsx(filename, [{ name: `${whCode}-${netData.year}`, colWidths: [20, 38, 26, 22, 46], richRows }]);
+  }
+
+  if (!canViewReports) {
+    return (
+      <div className="p-8 max-w-xl mx-auto">
+        <div className="bento-card p-6 text-center space-y-2 border-rose-200 bg-rose-50/50">
+          <Lock className="w-8 h-8 text-rose-600 mx-auto" />
+          <h2 className="text-sm font-black text-slate-900">
+            {t("reports.restrictedTitle", "Authorized Management Only")}
+          </h2>
+          <p className="text-xs text-slate-600">
+            {t("reports.restrictedDesc", "Warehouse Reports are accessible only to Super Admin, HQ Admin, and Warehouse Supervisors.")}
+          </p>
+        </div>
+      </div>
+    );
+  }
+
+  const selectedWh = warehouses.find((w) => w.warehouse_id === selectedWhId);
+
+  return (
+    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+      {/* Header */}
+      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+        <div>
+          <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
+            <FileBarChart2 className="w-5 h-5 text-indigo-600" />
+            <span>{t("reports.title", "Warehouse Inventory Reports")}</span>
+          </h1>
+          <p className="text-xs text-slate-500 mt-0.5">
+            {t("reports.subtitle", "Select a warehouse card below to view monthly Physical Inventory sheets and annual Net Inventory closing stock.")}
+          </p>
+        </div>
+      </div>
+
+      {/* Per-Warehouse Cards */}
+      {loadingWarehouses ? (
+        <div className="bento-card p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+          <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
+          <span>{t("common.loading", "Loading...")}</span>
+        </div>
+      ) : (
+        <div className={`grid grid-cols-1 ${warehouses.length > 1 ? "md:grid-cols-3" : "md:grid-cols-1 max-w-md"} gap-4`}>
+          {warehouses.map((w) => {
+            const selected = w.warehouse_id === selectedWhId;
+            return (
+              <button
+                key={w.warehouse_id}
+                type="button"
+                onClick={() => setSelectedWhId(w.warehouse_id)}
+                className={`rounded-2xl p-4 text-left transition-all cursor-pointer space-y-2.5 ${
+                  selected
+                    ? "bg-indigo-50/90 border-2 border-indigo-600 shadow-md ring-2 ring-indigo-600/15"
+                    : "bg-white border border-slate-200 hover:border-indigo-300 hover:bg-slate-50/70 shadow-xs"
+                }`}
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 font-bold text-slate-900 text-sm">
+                    <span
+                      className={`p-1.5 rounded-lg transition-colors ${
+                        selected ? "bg-indigo-600 text-white" : "bg-slate-100 text-indigo-600"
+                      }`}
+                    >
+                      <Building2 className="w-4 h-4" />
+                    </span>
+                    <span>{w.warehouse_name}</span>
+                  </div>
+                  {selected && (
+                    <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black uppercase">
+                      {t("openingStock.selectedBadge", "Selected")}
+                    </span>
+                  )}
+                </div>
+
+                <div className="flex items-center justify-between text-[11px] text-slate-600 font-mono">
+                  <span>
+                    {w.total_monthly_cycles} {t("reports.cyclesLabel", "monthly files")}
+                  </span>
+                  <span className="font-bold text-slate-900">
+                    {(w.latest_closing_units || 0).toLocaleString()} {t("common.units", "units")}
+                  </span>
+                </div>
+              </button>
+            );
+          })}
+        </div>
+      )}
+
+      {/* Selected Warehouse Reports Workspace */}
+      {selectedWh && (
+        <div className="bento-card overflow-hidden">
+          <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 text-xs">
+            <div className="flex items-center gap-2 font-black tracking-wide">
+              <Building2 className="w-4 h-4 text-indigo-300" />
+              <span>{selectedWh.warehouse_name}</span>
+              <span className="px-2 py-0.5 rounded bg-white/10 font-mono text-[10px] text-indigo-200">
+                {selectedWh.warehouse_code}
+              </span>
+            </div>
+
+            {/* 2 Report Tabs */}
+            <div className="flex items-center p-1 rounded-xl bg-slate-800 border border-slate-700 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => setActiveTab("physical")}
+                className={`px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-all ${
+                  activeTab === "physical" ? "bg-indigo-600 text-white shadow-xs" : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <ClipboardCheck className="w-3.5 h-3.5" />
+                <span>{t("reports.tabPhysical", "Physical Inventory (Monthly)")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setActiveTab("net")}
+                className={`px-3.5 py-1.5 rounded-lg flex items-center gap-1.5 cursor-pointer transition-all ${
+                  activeTab === "net" ? "bg-indigo-600 text-white shadow-xs" : "text-slate-300 hover:text-white"
+                }`}
+              >
+                <PackageCheck className="w-3.5 h-3.5" />
+                <span>{t("reports.tabNet", "Net Inventory (Closing Stock)")}</span>
+              </button>
+            </div>
+          </div>
+
+          {/* ================= TAB 1: PHYSICAL INVENTORY MONTHLY FILES ================= */}
+          {activeTab === "physical" && (
+            <div className="p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="text-slate-600 font-semibold">
+                  {t("reports.physicalListDesc", "Monthly physical audit records for this warehouse — inspect full sheets or export to Excel.")}
+                </div>
+                <div className="flex items-center gap-2">
+                  <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                  <span className="font-bold text-slate-600">{t("reports.yearLabel", "Year:")}</span>
+                  <select
+                    value={physYearFilter}
+                    onChange={(e) => setPhysYearFilter(e.target.value)}
+                    className="px-3 py-1.5 border border-slate-200 rounded-xl bg-white font-bold text-slate-800 text-xs"
+                  >
+                    <option value="ALL">{t("common.all", "All")}</option>
+                    {(physData?.available_years || [currentYear]).map((yr) => (
+                      <option key={yr} value={yr}>
+                        {yr}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                      <th className="py-3 px-4">{t("reports.colMonth", "Month")}</th>
+                      <th className="py-3 px-4">{t("reports.colCycleCode", "Cycle Code")}</th>
+                      <th className="py-3 px-4">{t("reports.colPeriod", "Audit Period")}</th>
+                      <th className="py-3 px-4 text-center">{t("common.status", "Status")}</th>
+                      <th className="py-3 px-4 text-right">{t("reports.colBookTotal", "Book Stock")}</th>
+                      <th className="py-3 px-4 text-right">{t("reports.colPhysicalTotal", "Physical Stock")}</th>
+                      <th className="py-3 px-4 text-right">{t("common.variance", "Variance")}</th>
+                      <th className="py-3 px-4 text-right">{t("common.actions", "Actions")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {loadingPhys ? (
+                      <tr>
+                        <td colSpan="8" className="p-8 text-center text-slate-400">
+                          {t("common.loading", "Loading...")}
+                        </td>
+                      </tr>
+                    ) : !(physData?.cycles?.length) ? (
+                      <tr>
+                        <td colSpan="8" className="p-8 text-center text-slate-400">
+                          {t("reports.noPhysicalCycles", "No monthly physical inventory reports found for this warehouse.")}
+                        </td>
+                      </tr>
+                    ) : (
+                      physData.cycles.map((c) => (
+                        <tr key={c.cycle_id} className="hover:bg-slate-50/70">
+                          <td className="py-3 px-4 font-mono font-black text-slate-900">{c.cycle_month}</td>
+                          <td className="py-3 px-4 font-mono font-bold text-indigo-700">{c.cycle_code}</td>
+                          <td className="py-3 px-4 font-mono text-slate-600">
+                            {formatShortDate(c.period_start_date)} &rarr; {formatShortDate(c.period_end_date)}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            <span
+                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                                c.status === "ACTIVE"
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-slate-100 text-slate-700 border-slate-200"
+                              }`}
+                            >
+                              {c.status}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-semibold text-slate-700">
+                            {(c.total_book_stock || 0).toLocaleString()}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-black text-slate-900">
+                            {(c.total_physical_stock || 0).toLocaleString()}
+                          </td>
+                          <td className="py-3 px-4 text-right font-mono font-bold">
+                            <span
+                              className={
+                                c.total_variance < 0
+                                  ? "text-rose-600"
+                                  : c.total_variance > 0
+                                  ? "text-amber-700"
+                                  : "text-emerald-700"
+                              }
+                            >
+                              {c.total_variance > 0 ? `+${c.total_variance.toLocaleString()}` : (c.total_variance || 0).toLocaleString()}
+                            </span>
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-2">
+                              <button
+                                type="button"
+                                disabled={loadingSheetId === c.cycle_id}
+                                onClick={() => handleViewCycleSheet(c.cycle_id)}
+                                className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <Eye className="w-3.5 h-3.5" />
+                                <span>{t("reports.viewBtn", "View")}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={exportingCycleId === c.cycle_id}
+                                onClick={() => handleExportCycleExcel(c)}
+                                className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                              >
+                                <FileSpreadsheet className="w-3.5 h-3.5" />
+                                <span>{t("common.exportExcel", "Export Excel")}</span>
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+            </div>
+          )}
+
+          {/* ================= TAB 2: NET INVENTORY (ANNUAL CLOSING STOCK) ================= */}
+          {activeTab === "net" && (
+            <div className="p-4 space-y-4">
+              <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+                <div className="flex flex-wrap items-center gap-3">
+                  <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+                    <span className="font-bold text-slate-600">{t("reports.yearLabel", "Year:")}</span>
+                    <select
+                      value={netYear}
+                      onChange={(e) => setNetYear(parseInt(e.target.value, 10))}
+                      className="font-mono font-black text-slate-900 bg-transparent focus:outline-none cursor-pointer"
+                    >
+                      {(netData?.available_years || [currentYear]).map((yr) => (
+                        <option key={yr} value={yr}>
+                          {yr}
+                        </option>
+                      ))}
+                    </select>
+                  </div>
+
+                  <div className="relative">
+                    <Search className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                    <input
+                      type="text"
+                      placeholder={t("reports.searchProduct", "Search SKU or medicine...")}
+                      value={netSearch}
+                      onChange={(e) => setNetSearch(e.target.value)}
+                      className="pl-8 pr-3 py-1.5 border border-slate-200 rounded-xl bg-white text-xs w-60"
+                    />
+                  </div>
+
+                  <label className="flex items-center gap-1.5 text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                    <input
+                      type="checkbox"
+                      checked={inStockOnly}
+                      onChange={(e) => setInStockOnly(e.target.checked)}
+                      className="rounded border-slate-300 text-indigo-600"
+                    />
+                    <span>{t("reports.inStockOnly", "In-stock only (> 0)")}</span>
+                  </label>
+                </div>
+
+                <div className="flex items-center gap-3">
+                  {netData?.closing_date && (
+                    <span className="text-[11px] font-mono text-slate-500">
+                      {t("reports.asOfDate", "As of:")} <strong>{formatShortDate(netData.closing_date)}</strong>
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={handleExportNetExcel}
+                    disabled={!filteredNetItems.length}
+                    className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white font-bold flex items-center gap-1.5 shadow-xs cursor-pointer disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="w-3.5 h-3.5" />
+                    <span>{t("common.exportExcel", "Export Excel")}</span>
+                  </button>
+                </div>
+              </div>
+
+              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+                <table className="w-full text-left text-xs border-collapse">
+                  <thead>
+                    <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
+                      <th className="py-3 px-4">{t("products.cols.productCode", "SKU")}</th>
+                      <th className="py-3 px-4 min-w-[240px]">{t("products.cols.productName", "Product")}</th>
+                      <th className="py-3 px-4">{t("products.cols.category", "Category")}</th>
+                      <th className="py-3 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black">
+                        {t("reports.colClosingUnits", "Closing Quantity (Units)")}
+                      </th>
+                      <th className="py-3 px-4">{t("reports.colFefoExpiry", "Expiry Breakdown (FEFO Qty)")}</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 bg-white">
+                    {loadingNet ? (
+                      <tr>
+                        <td colSpan="5" className="p-8 text-center text-slate-400">
+                          {t("common.loading", "Loading...")}
+                        </td>
+                      </tr>
+                    ) : filteredNetItems.length === 0 ? (
+                      <tr>
+                        <td colSpan="5" className="p-8 text-center text-slate-400">
+                          {t("reports.noNetItems", "No products found for the selected filter.")}
+                        </td>
+                      </tr>
+                    ) : (
+                      filteredNetItems.map((it) => (
+                        <tr key={it.product_id} className="hover:bg-slate-50/60">
+                          <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{it.sku}</td>
+                          <td className="py-2.5 px-4 font-bold text-slate-900">{it.product_name}</td>
+                          <td className="py-2.5 px-4 text-slate-600">{it.category}</td>
+                          <td className="py-2.5 px-4 text-right font-mono font-black text-slate-900 bg-indigo-50/30">
+                            {(it.closing_units || 0).toLocaleString()} {t("common.units", "units")}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <FefoExpiryBadges lots={it.expiry_lots} isPt={isPt} showCartons={false} />
+                          </td>
+                        </tr>
+                      ))
+                    )}
+                  </tbody>
+                </table>
+              </div>
+
+              {netData && (
+                <div className="p-3 bg-slate-100 rounded-xl border border-slate-200 flex items-center justify-between text-xs font-bold text-slate-800">
+                  <span>
+                    {filteredNetItems.length} {t("common.skus", "SKUs")}
+                  </span>
+                  <span>
+                    {t("reports.totalClosingUnitsLabel", "Total Closing Stock:")}{" "}
+                    <span className="font-mono text-indigo-700 text-sm">
+                      {filteredNetItems.reduce((s, r) => s + (r.closing_units || 0), 0).toLocaleString()} {t("common.units", "units")}
+                    </span>
+                  </span>
+                </div>
+              )}
+            </div>
+          )}
+        </div>
+      )}
+
+      {/* ================= VIEW PHYSICAL INVENTORY SHEET MODAL ================= */}
+      {viewSheetModal && createPortal(
+        <div
+          onClick={() => setViewSheetModal(null)}
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="bento-card max-w-6xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[90vh] flex flex-col"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3 shrink-0">
+              <div>
+                <h3 className="text-base font-black text-slate-900 flex items-center gap-2 flex-wrap">
+                  <ClipboardCheck className="w-4 h-4 text-indigo-600" />
+                  <span>
+                    {viewSheetModal.cycle?.warehouse_name} — {viewSheetModal.cycle?.cycle_code}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
+                    {viewSheetModal.cycle?.cycle_month} ({formatShortDate(viewSheetModal.cycle?.period_start_date)} &rarr;{" "}
+                    {formatShortDate(viewSheetModal.cycle?.period_end_date)})
+                  </span>
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setViewSheetModal(null)}
+                className="p-1.5 text-slate-400 hover:text-slate-700 rounded-lg hover:bg-slate-100 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="overflow-auto border border-slate-200 rounded-xl flex-1">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 bg-slate-100 z-10">
+                  <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+                    <th className="py-2.5 px-3">{t("products.cols.productName", "Product")}</th>
+                    <th className="py-2.5 px-3 text-right">Opening</th>
+                    <th className="py-2.5 px-3 text-right">In</th>
+                    <th className="py-2.5 px-3 text-right">Out</th>
+                    <th className="py-2.5 px-3 text-right">Sales</th>
+                    <th className="py-2.5 px-3 text-right">Book</th>
+                    <th className="py-2.5 px-3 text-center">Ctns / Loose / Disp</th>
+                    <th className="py-2.5 px-3 text-right">Physical</th>
+                    <th className="py-2.5 px-3 text-right">Variance</th>
+                    <th className="py-2.5 px-3">{t("reports.colFefoExpiry", "Expiry (FEFO)")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {(viewSheetModal.items || []).map((it) => (
+                    <tr key={it.item_id} className="hover:bg-slate-50/50">
+                      <td className="py-2 px-3">
+                        <div className="font-bold text-slate-900">{it.product_name}</div>
+                        <div className="text-[10px] font-mono text-slate-400">{it.sku}</div>
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono">{(it.opening_stock || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono text-emerald-700">+{(it.arrivals_qty || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono text-amber-700">-{(it.transfers_qty || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono text-indigo-700">{(it.sales_qty || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold">{(it.book_stock || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-center font-mono text-slate-600">
+                        {it.carton_count} / {it.loose_count} / {it.display_count}
+                      </td>
+                      <td className="py-2 px-3 text-right font-mono font-black text-slate-900">{(it.physical_stock || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono font-bold">{it.variance}</td>
+                      <td className="py-2 px-3">
+                        <FefoExpiryBadges lots={it.expiry_lots} isPt={isPt} showCartons={true} />
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>,
+        document.body
+      )}
+    </div>
+  );
+}

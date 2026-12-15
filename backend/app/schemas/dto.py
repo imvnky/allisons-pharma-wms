@@ -120,12 +120,21 @@ class ProductBulkCreate(BaseModel):
     products: List[ProductCreate]
 
 
+class OpeningStockLotInput(BaseModel):
+    batch_number: Optional[str] = None
+    expiry_date: Optional[date] = None
+    total_units: int = 0
+
+
 class OpeningStockItemInput(BaseModel):
     product_id: int
     carton_qty: int = 0
     loose_qty: int = 0
     display_qty: int = 0
     total_units: Optional[int] = None
+    batch_number: Optional[str] = None
+    expiry_date: Optional[date] = None
+    lots: Optional[List[OpeningStockLotInput]] = None
     remarks: Optional[str] = None
 
 

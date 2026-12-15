@@ -51,6 +51,7 @@ export default function Navbar({ currentView, setCurrentView }) {
     counting: "Floor Counting Terminal",
     reconciliation: "Daily Approx Stock Summary",
     monthly_inventory: "Monthly Physical Inventory",
+    reports: "Warehouse Inventory Reports",
     shipments: "Shipments & Transfers Hub",
     alerts: "Differences & Expiry Alerts",
     hq: "HQ Master Angola Stock",

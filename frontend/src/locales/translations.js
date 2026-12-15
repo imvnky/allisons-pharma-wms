@@ -105,6 +105,7 @@ export const translations = {
       "hqMasterAngola": "HQ Master Angola Stock",
       "rolesAuth": "Roles & Authorization",
       "openingStock": "Initial Opening Stock",
+      "reports": "Reports",
       "masterDropdowns": "Master Dropdowns",
       "apiLogs": "API Observability Logs",
       "searchTrackPlaceholder": "Track Request ID, TRN, GRN, Ticket, or SKU...",
@@ -119,7 +120,8 @@ export const translations = {
         "roles": "Roles & Authorization",
         "lookups": "Master Dropdowns",
         "logs": "API & System Observability",
-        "opening_stock": "Initial Opening Stock Setup"
+        "opening_stock": "Initial Opening Stock Setup",
+        "reports": "Warehouse Inventory Reports"
       },
       "core": "Core",
       "dashboard": "Home / Dashboard",
@@ -228,6 +230,7 @@ export const translations = {
       "selectJustification": "Select mandatory justification reason...",
       "submitCount": "Log Count Submission",
       "mySubmissions": "My Submissions Today",
+      "myTodaySubmissions": "My Submissions",
       "myAuditSubmissions": "My Audit Submissions",
       "noSubmissions": "No counts logged by you yet today.",
       "time": "Time",
@@ -292,6 +295,7 @@ export const translations = {
       "colDisplay": "9. Display",
       "colRequired": "10. Required",
       "colApprox": "7. Approx",
+      "colExpiryFefo": "8. Expiry (FEFO)",
       "colPhysical": "11. Physical",
       "colDifference": "12. Difference",
       "colRemarks": "13. Remarks ✍️",
@@ -557,7 +561,9 @@ export const translations = {
         "totalUnitsLabel": "Total Units:",
         "transferPaperTitle": "Official Transfer Note Paper (Portrait Format)",
         "printPaperBtn": "Print Transfer Paper (Portrait)",
-        "transferPaperNum": "Transfer Paper Number"
+        "transferPaperNum": "Transfer Paper Number",
+        "fefoSplitCol": "FEFO Expiry Allocation",
+        "expiryCol": "Expiry"
       },
       "gifts": {
         "sectionTitle": "Gift / Promotional & Substitution Articles (Artigos para substituição)",
@@ -852,7 +858,36 @@ export const translations = {
       "confirmUnlockBtn": "Confirm Unlock",
       "unlockedNotice": "Unlocked for amendment — Live ledgers remain on the previous baseline until you click Commit & Lock.",
       "auditTrailTitle": "Opening Stock Governance & Audit Trail",
-      "dateChangedLabel": "Baseline Date Changed"
+      "dateChangedLabel": "Baseline Date Changed",
+      "expiryCol": "Expiry Date & Batch (FEFO)",
+      "splitExpiryBtn": "Split across multiple expiry dates",
+      "splitShort": "Split",
+      "addAnotherExpiry": "Add another expiry lot"
+    },
+    "reports": {
+      "restrictedTitle": "Authorized Management Only",
+      "restrictedDesc": "Warehouse Reports are accessible only to Super Admin, HQ Admin, and Warehouse Supervisors.",
+      "title": "Warehouse Inventory Reports",
+      "subtitle": "Select a warehouse card below to view monthly Physical Inventory sheets and annual Net Inventory closing stock.",
+      "cyclesLabel": "monthly files",
+      "tabPhysical": "Physical Inventory (Monthly)",
+      "tabNet": "Net Inventory (Closing Stock)",
+      "physicalListDesc": "Monthly physical audit records for this warehouse — inspect full sheets or export to Excel.",
+      "yearLabel": "Year:",
+      "colMonth": "Month",
+      "colCycleCode": "Cycle Code",
+      "colPeriod": "Audit Period",
+      "colBookTotal": "Book Stock",
+      "colPhysicalTotal": "Physical Stock",
+      "noPhysicalCycles": "No monthly physical inventory reports found for this warehouse.",
+      "viewBtn": "View",
+      "searchProduct": "Search SKU or medicine...",
+      "inStockOnly": "In-stock only (> 0)",
+      "asOfDate": "As of:",
+      "colClosingUnits": "Closing Quantity (Units)",
+      "colFefoExpiry": "Expiry Breakdown (FEFO Qty)",
+      "noNetItems": "No products found for the selected filter.",
+      "totalClosingUnitsLabel": "Total Closing Stock:"
     }
   },
   "pt": {
@@ -954,6 +989,7 @@ export const translations = {
       "hqMasterAngola": "Estoque Geral Angola (HQ)",
       "rolesAuth": "Cargos e Permissões",
       "openingStock": "Estoque Inicial de Abertura",
+      "reports": "Relatórios",
       "masterDropdowns": "Listas Mestras",
       "apiLogs": "Registos da API",
       "searchTrackPlaceholder": "Pesquisar ID de Pedido, TRN, GRN, Ticket ou SKU...",
@@ -968,7 +1004,8 @@ export const translations = {
         "roles": "Gestão de Perfis e Permissões",
         "lookups": "Listas e Tabelas de Apoio",
         "logs": "Observabilidade e Registos de Sistema",
-        "opening_stock": "Configuração de Estoque Inicial"
+        "opening_stock": "Configuração de Estoque Inicial",
+        "reports": "Relatórios de Inventário por Armazém"
       },
       "core": "Principal",
       "dashboard": "Painel Principal",
@@ -1077,6 +1114,7 @@ export const translations = {
       "selectJustification": "Selecione o motivo obrigatório...",
       "submitCount": "Submeter Registo de Contagem",
       "mySubmissions": "Minhas Contagens de Hoje",
+      "myTodaySubmissions": "Meus Registos",
       "myAuditSubmissions": "Meus Registos de Auditoria",
       "noSubmissions": "Ainda não registou contagens hoje.",
       "time": "Hora",
@@ -1141,6 +1179,7 @@ export const translations = {
       "colDisplay": "9. Vitrine",
       "colRequired": "10. Calculado",
       "colApprox": "7. Aproximado",
+      "colExpiryFefo": "8. Validade (FEFO)",
       "colPhysical": "11. Físico",
       "colDifference": "12. Diferença",
       "colRemarks": "13. Observações ✍️",
@@ -1406,7 +1445,9 @@ export const translations = {
         "totalUnitsLabel": "Total de Unidades:",
         "transferPaperTitle": "Guia Oficial de Transferência (Formato Vertical)",
         "printPaperBtn": "Imprimir Guia de Transferência",
-        "transferPaperNum": "Número da Guia de Transferência"
+        "transferPaperNum": "Número da Guia de Transferência",
+        "fefoSplitCol": "Alocação de Validade (FEFO)",
+        "expiryCol": "Validade"
       },
       "gifts": {
         "sectionTitle": "Artigos Promocionais / Brindes e Substituições (Artigos para substituição)",
@@ -1701,7 +1742,36 @@ export const translations = {
       "confirmUnlockBtn": "Confirmar Desbloqueio",
       "unlockedNotice": "Desbloqueado para edição — Os saldos ativos mantêm o valor anterior até clicar em Confirmar e Bloquear.",
       "auditTrailTitle": "Histórico e Auditoria de Estoque Inicial",
-      "dateChangedLabel": "Data Base Alterada"
+      "dateChangedLabel": "Data Base Alterada",
+      "expiryCol": "Data de Validade e Lote (FEFO)",
+      "splitExpiryBtn": "Dividir por múltiplas datas de validade",
+      "splitShort": "Dividir",
+      "addAnotherExpiry": "Adicionar outro lote de validade"
+    },
+    "reports": {
+      "restrictedTitle": "Acesso Exclusivo de Gestão",
+      "restrictedDesc": "Os Relatórios de Armazém estão acessíveis apenas para Super Admin, HQ Admin e Supervisores de Armazém.",
+      "title": "Relatórios de Inventário por Armazém",
+      "subtitle": "Selecione um armazém abaixo para consultar os Inventários Físicos mensais e o Inventário Líquido anual.",
+      "cyclesLabel": "ficheiros mensais",
+      "tabPhysical": "Inventário Físico (Mensal)",
+      "tabNet": "Inventário Líquido (Fecho)",
+      "physicalListDesc": "Registos mensais de auditoria física deste armazém — consulte a folha completa ou exporte para Excel.",
+      "yearLabel": "Ano:",
+      "colMonth": "Mês",
+      "colCycleCode": "Código do Ciclo",
+      "colPeriod": "Período de Auditoria",
+      "colBookTotal": "Estoque Contab.",
+      "colPhysicalTotal": "Estoque Físico",
+      "noPhysicalCycles": "Nenhum relatório mensal de inventário físico encontrado para este armazém.",
+      "viewBtn": "Ver",
+      "searchProduct": "Pesquisar SKU ou medicamento...",
+      "inStockOnly": "Apenas com estoque (> 0)",
+      "asOfDate": "Posição em:",
+      "colClosingUnits": "Quantidade Final (Unidades)",
+      "colFefoExpiry": "Detalhe de Validade (Qtd FEFO)",
+      "noNetItems": "Nenhum produto encontrado para o filtro selecionado.",
+      "totalClosingUnitsLabel": "Estoque Final Total:"
     }
   }
 };

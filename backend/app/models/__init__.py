@@ -4,6 +4,6 @@ from app.models.entities import (
     Product, InventorySession, DailyReconciliationRecord, PhysicalCount,
     ShipmentArrival, ShipmentArrivalItem, ShipmentArrivalAuditLog, Transfer, TransferItem, ApiLog,
     ProductCodeAlias, MonthlyInventoryCycle, MonthlyInventoryItem, SalesUploadLog,
-    WarehouseOpeningStock, WarehouseOpeningStockAuditLog
+    WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot
 )
 

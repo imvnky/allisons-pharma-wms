@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
+import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import {
   FileSpreadsheet,
   Download,
@@ -243,6 +244,9 @@ export default function ReconciliationPage() {
                 <th className="p-3 text-right bg-slate-100/90 font-black text-slate-900">
                   {t("reconciliation.colApprox", "7. Approx")}
                 </th>
+                <th className="p-3 min-w-[165px]">
+                  {t("reconciliation.colExpiryFefo", "8. Expiry (FEFO)")}
+                </th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -287,6 +291,11 @@ export default function ReconciliationPage() {
                     {/* 7. Approx Total */}
                     <td className="p-3 text-right font-mono font-black text-slate-900 bg-slate-50/80">
                       {(r.required_stock || 0).toLocaleString()}
+                    </td>
+
+                    {/* 8. FEFO Expiry Lots */}
+                    <td className="p-3">
+                      <FefoExpiryBadges lots={r.expiry_lots} isPt={isPt} showCartons={false} />
                     </td>
                   </tr>
                 );

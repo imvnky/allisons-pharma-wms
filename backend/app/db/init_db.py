@@ -6,7 +6,7 @@ from app.core.security import hash_password
 from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
     TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
-    WarehouseOpeningStock, WarehouseOpeningStockAuditLog
+    WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot
 )
 
 def run_migrations():
@@ -88,6 +88,19 @@ def run_migrations():
                     ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_last_unlock_reason VARCHAR(255);
                     UPDATE warehouses SET opening_stock_amended = FALSE WHERE opening_stock_amended IS NULL;
                     UPDATE warehouses SET opening_stock_edit_count = 0 WHERE opening_stock_edit_count IS NULL;
+
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS expiry_date DATE;
+                    ALTER TABLE monthly_inventory_cycles ADD COLUMN IF NOT EXISTS period_start_date DATE;
+                    ALTER TABLE monthly_inventory_cycles ADD COLUMN IF NOT EXISTS period_end_date DATE;
+                    UPDATE monthly_inventory_cycles
+                    SET period_start_date = to_date(cycle_month || '-01', 'YYYY-MM-DD')
+                    WHERE period_start_date IS NULL AND cycle_month ~ '^[0-9]{4}-[0-9]{2}$';
+                    UPDATE monthly_inventory_cycles
+                    SET period_end_date = (date_trunc('month', period_start_date) + interval '1 month - 1 day')::date
+                    WHERE period_end_date IS NULL AND period_start_date IS NOT NULL;
+
+                    ALTER TABLE warehouse_opening_stocks ADD COLUMN IF NOT EXISTS batch_number VARCHAR(50);
+                    ALTER TABLE warehouse_opening_stocks ADD COLUMN IF NOT EXISTS expiry_date DATE;
                 """))
                 conn.commit()
                 Base.metadata.create_all(bind=engine)

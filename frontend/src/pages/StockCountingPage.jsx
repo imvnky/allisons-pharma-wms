@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import {
   Boxes,
   Box,
@@ -19,7 +20,8 @@ import {
 
 export default function StockCountingPage() {
   const { user, activeWarehouse } = useAuth();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
 
   const initialMode =
     user?.role?.code === "CARTON_STAFF"
@@ -346,6 +348,7 @@ export default function StockCountingPage() {
                   <th className="py-3 px-4">SKU Code</th>
                   <th className="py-3 px-4">Product Name</th>
                   <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-center">Units / Carton</th>
                   <th className="py-3 px-4 w-44">
                     {countMode === "CARTON"
@@ -362,7 +365,7 @@ export default function StockCountingPage() {
               <tbody className="divide-y divide-slate-100">
                 {filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan={countMode === "DISPLAY" ? 8 : 7} className="py-10 text-center text-slate-400">
+                    <td colSpan={countMode === "DISPLAY" ? 9 : 8} className="py-10 text-center text-slate-400">
                       No active products found matching your search.
                     </td>
                   </tr>
@@ -388,6 +391,9 @@ export default function StockCountingPage() {
                           <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
                             {p.category}
                           </span>
+                        </td>
+                        <td className="py-2.5 px-4">
+                          <FefoExpiryBadges lots={p.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />
                         </td>
                         <td className="py-2.5 px-4 text-center font-mono font-bold text-slate-700">
                           {packSize}
@@ -460,6 +466,7 @@ export default function StockCountingPage() {
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                   <th className="py-3 px-4">Ticket Number</th>
                   <th className="py-3 px-4">Product</th>
+                  <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-center">Mode</th>
                   <th className="py-3 px-4 text-right">Quantity</th>
                   <th className="py-3 px-4">Justification</th>
@@ -469,7 +476,7 @@ export default function StockCountingPage() {
               <tbody className="divide-y divide-slate-100">
                 {mySubmissions.length === 0 ? (
                   <tr>
-                    <td colSpan="6" className="py-10 text-center text-slate-400">
+                    <td colSpan="7" className="py-10 text-center text-slate-400">
                       <Clock className="w-6 h-6 mx-auto mb-2 opacity-30" />
                       No counts logged yet for this shift in {countMode.toLowerCase()} mode.
                     </td>
@@ -484,6 +491,9 @@ export default function StockCountingPage() {
                         <div className="font-bold text-slate-900">{s.product_name}</div>
                         <div className="text-[10px] font-mono text-slate-400">{s.sku}</div>
                       </td>
+                      <td className="py-2.5 px-4">
+                        <FefoExpiryBadges lots={s.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />
+                      </td>
                       <td className="py-2.5 px-4 text-center">
                         <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
                           {countMode}
@@ -493,7 +503,7 @@ export default function StockCountingPage() {
                         {s.quantity.toLocaleString()} {countMode === "CARTON" ? "ctns" : "pcs"}
                       </td>
                       <td className="py-2.5 px-4 text-slate-600">{s.change_reason_key || "—"}</td>
-                      <td className="py-2.5 px-4 text-right font-mono text-slate-500">{s.submitted_at}</td>
+                      <td className="py-2.5 px-4 text-right font-mono text-slate-500">{s.submitted_at || s.created_at || "—"}</td>
                     </tr>
                   ))
                 )}

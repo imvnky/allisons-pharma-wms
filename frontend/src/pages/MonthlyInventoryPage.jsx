@@ -1,7 +1,9 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
+import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
+import FefoExpiryBadges, { formatShortDate } from "../components/FefoExpiryBadges";
 import {
   ClipboardCheck,
   Play,
@@ -16,13 +18,35 @@ import {
   History
 } from "lucide-react";
 
+function getMonthBounds(ym) {
+  if (!ym || !/^\d{4}-\d{2}$/.test(ym)) {
+    const now = new Date();
+    ym = now.toISOString().slice(0, 7);
+  }
+  const [y, m] = ym.split("-").map(Number);
+  const lastDay = String(new Date(y, m, 0).getDate()).padStart(2, "0");
+  return {
+    start: `${y}-${String(m).padStart(2, "0")}-01`,
+    end: `${y}-${String(m).padStart(2, "0")}-${lastDay}`,
+  };
+}
+
 export default function MonthlyInventoryPage() {
   const { user } = useAuth();
+  const { language } = useLanguage();
+  const isPt = language === "pt";
   const canManageCycles = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
   const canUploadSales = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(user?.role?.code);
 
+  const initialMonth = new Date().toISOString().slice(0, 7);
+  const initialBounds = getMonthBounds(initialMonth);
+
   const [cycleStatus, setCycleStatus] = useState(null);
-  const [selectedMonth, setSelectedMonth] = useState(new Date().toISOString().slice(0, 7));
+  const [selectedMonth, setSelectedMonth] = useState(initialMonth);
+  const [periodStartDate, setPeriodStartDate] = useState(initialBounds.start);
+  const [periodEndDate, setPeriodEndDate] = useState(initialBounds.end);
+  const [historyFrom, setHistoryFrom] = useState("");
+  const [historyTo, setHistoryTo] = useState("");
   const [selectedCycleId, setSelectedCycleId] = useState(null);
   const [sheetData, setSheetData] = useState(null);
   const [loading, setLoading] = useState(true);
@@ -42,18 +66,31 @@ export default function MonthlyInventoryPage() {
     }
   }, [selectedCycleId]);
 
-  async function loadStatus() {
+  function handleMonthChange(ym) {
+    setSelectedMonth(ym);
+    const bounds = getMonthBounds(ym);
+    setPeriodStartDate(bounds.start);
+    setPeriodEndDate(bounds.end);
+  }
+
+  async function loadStatus(fromDate = historyFrom, toDate = historyTo, preserveSelection = false) {
     setLoading(true);
     try {
-      const data = await apiRequest("/inventory-cycles/status");
+      const qs = new URLSearchParams();
+      if (fromDate) qs.set("start_date", fromDate);
+      if (toDate) qs.set("end_date", toDate);
+      const url = `/inventory-cycles/status${qs.toString() ? `?${qs.toString()}` : ""}`;
+      const data = await apiRequest(url);
       setCycleStatus(data);
 
-      // Auto-select first active cycle, or first historical cycle
-      const firstActive = data?.warehouses?.find((w) => w.is_active)?.active_cycle;
-      if (firstActive) {
-        setSelectedCycleId(firstActive.id);
-      } else if (data?.history?.length > 0 && !selectedCycleId) {
-        setSelectedCycleId(data.history[0].id);
+      // Auto-select first active cycle, or first historical cycle on initial load
+      if (!preserveSelection || !selectedCycleId) {
+        const firstActive = data?.warehouses?.find((w) => w.is_active)?.active_cycle;
+        if (firstActive) {
+          setSelectedCycleId(firstActive.id);
+        } else if (data?.history?.length > 0 && !selectedCycleId) {
+          setSelectedCycleId(data.history[0].id);
+        }
       }
     } catch (err) {
       console.error("Failed to load inventory cycle status:", err);
@@ -72,8 +109,13 @@ export default function MonthlyInventoryPage() {
   }
 
   async function handleStartInventory(warehouseId = null) {
+    if (periodStartDate && periodEndDate && periodEndDate < periodStartDate) {
+      alert(isPt ? "A data final deve ser posterior à data inicial." : "Period end date cannot be earlier than start date.");
+      return;
+    }
     const scopeLabel = warehouseId ? "this warehouse" : "ALL warehouses";
-    if (!confirm(`Start Monthly Physical Inventory for ${scopeLabel} (${selectedMonth})?\n\nThis will unlock Floor Counting for warehouse staff.`)) {
+    const rangeLabel = periodStartDate && periodEndDate ? ` (${periodStartDate} -> ${periodEndDate})` : "";
+    if (!confirm(`Start Monthly Physical Inventory for ${scopeLabel} (${selectedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`)) {
       return;
     }
     setToggling(true);
@@ -81,6 +123,8 @@ export default function MonthlyInventoryPage() {
       const res = await apiRequest("/inventory-cycles/start", "POST", {
         warehouse_id: warehouseId,
         cycle_month: selectedMonth,
+        period_start_date: periodStartDate || null,
+        period_end_date: periodEndDate || null,
       });
       alert(res.message || "Monthly Physical Inventory started!");
       await loadStatus();
@@ -158,8 +202,24 @@ export default function MonthlyInventoryPage() {
               <input
                 type="month"
                 value={selectedMonth}
-                onChange={(e) => setSelectedMonth(e.target.value)}
+                onChange={(e) => handleMonthChange(e.target.value)}
                 className="text-xs font-bold text-slate-800 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-2xs text-[11px]">
+              <span className="font-bold text-slate-500">{isPt ? "Período:" : "Period:"}</span>
+              <input
+                type="date"
+                value={periodStartDate}
+                onChange={(e) => setPeriodStartDate(e.target.value)}
+                className="font-mono font-bold text-slate-800 focus:outline-none bg-transparent"
+              />
+              <span className="text-slate-400">→</span>
+              <input
+                type="date"
+                value={periodEndDate}
+                onChange={(e) => setPeriodEndDate(e.target.value)}
+                className="font-mono font-bold text-slate-800 focus:outline-none bg-transparent"
               />
             </div>
             <button
@@ -208,6 +268,11 @@ export default function MonthlyInventoryPage() {
                   <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
                     {wh.is_active ? wh.active_cycle?.cycle_code : wh.last_completed ? `Last: ${wh.last_completed.cycle_code}` : "No cycles yet"}
                   </div>
+                  {(wh.active_cycle?.period_start_date || wh.last_completed?.period_start_date) && (
+                    <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                      {formatShortDate((wh.active_cycle || wh.last_completed).period_start_date)} → {formatShortDate((wh.active_cycle || wh.last_completed).period_end_date)}
+                    </div>
+                  )}
                 </div>
                 <span
                   className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
@@ -284,7 +349,16 @@ export default function MonthlyInventoryPage() {
                 </span>
               </div>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                Month: <strong>{sheetData.cycle.cycle_month}</strong> • Monthly Sales Excel:{" "}
+                {isPt ? "Mês:" : "Month:"} <strong>{sheetData.cycle.cycle_month}</strong>
+                {sheetData.cycle.period_start_date && sheetData.cycle.period_end_date && (
+                  <>
+                    {" "}• {isPt ? "Período:" : "Audit Window:"}{" "}
+                    <strong className="font-mono">
+                      {formatShortDate(sheetData.cycle.period_start_date)} → {formatShortDate(sheetData.cycle.period_end_date)}
+                    </strong>
+                  </>
+                )}{" "}
+                • {isPt ? "Excel Vendas Mensais:" : "Monthly Sales Excel:"}{" "}
                 {sheetData.cycle.monthly_sales_uploaded ? (
                   <span className="text-emerald-700 font-bold">{sheetData.cycle.monthly_sales_filename}</span>
                 ) : (
@@ -319,6 +393,7 @@ export default function MonthlyInventoryPage() {
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                     <th className="py-3 px-3">Product</th>
+                    <th className="py-3 px-3">{isPt ? "Validade (FEFO)" : "Expiry (FEFO)"}</th>
                     <th className="py-3 px-3 text-right">Opening</th>
                     <th className="py-3 px-3 text-right">Month In</th>
                     <th className="py-3 px-3 text-right">Month Out</th>
@@ -339,6 +414,9 @@ export default function MonthlyInventoryPage() {
                         <div className="text-[10px] font-mono text-slate-400">
                           {it.sku} • {it.units_per_carton}/ctn
                         </div>
+                      </td>
+                      <td className="py-2.5 px-3 min-w-[165px]">
+                        <FefoExpiryBadges lots={it.expiry_lots} isPt={isPt} showCartons={true} />
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono">{it.opening_stock.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono text-emerald-700">+{it.arrivals_qty.toLocaleString()}</td>
@@ -372,27 +450,75 @@ export default function MonthlyInventoryPage() {
       )}
 
       {/* Cycle History Selector */}
-      {cycleStatus?.history?.length > 0 && (
+      {cycleStatus && (
         <div className="bento-card p-4 space-y-3">
-          <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-            <History className="w-4 h-4 text-indigo-600" />
-            <span>Monthly Inventory Cycle History</span>
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+              <History className="w-4 h-4 text-indigo-600" />
+              <span>{isPt ? "Histórico de Ciclos de Inventário Mensal" : "Monthly Inventory Cycle History"}</span>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-bold text-slate-500">{isPt ? "Filtrar Data:" : "Date Range:"}</span>
+              <input
+                type="date"
+                value={historyFrom}
+                onChange={(e) => {
+                  setHistoryFrom(e.target.value);
+                  loadStatus(e.target.value, historyTo, true);
+                }}
+                className="px-2 py-1 border border-slate-200 rounded-lg font-mono text-slate-700 bg-white"
+              />
+              <span className="text-slate-400">→</span>
+              <input
+                type="date"
+                value={historyTo}
+                onChange={(e) => {
+                  setHistoryTo(e.target.value);
+                  loadStatus(historyFrom, e.target.value, true);
+                }}
+                className="px-2 py-1 border border-slate-200 rounded-lg font-mono text-slate-700 bg-white"
+              />
+              {(historyFrom || historyTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFrom("");
+                    setHistoryTo("");
+                    loadStatus("", "", true);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
+                >
+                  {isPt ? "Limpar" : "Clear"}
+                </button>
+              )}
+            </div>
           </div>
-          <div className="flex flex-wrap gap-2">
-            {cycleStatus.history.map((c) => (
-              <button
-                key={c.id}
-                onClick={() => setSelectedCycleId(c.id)}
-                className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
-                  selectedCycleId === c.id
-                    ? "bg-indigo-600 text-white border-indigo-600"
-                    : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                }`}
-              >
-                {c.cycle_code} ({c.status})
-              </button>
-            ))}
-          </div>
+          {cycleStatus?.history?.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {cycleStatus.history.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => setSelectedCycleId(c.id)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
+                    selectedCycleId === c.id
+                      ? "bg-indigo-600 text-white border-indigo-600"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
+                  }`}
+                >
+                  <span>{c.cycle_code} ({c.status})</span>
+                  {c.period_start_date && c.period_end_date && (
+                    <span className={`ml-1.5 text-[10px] font-mono ${selectedCycleId === c.id ? "text-indigo-100" : "text-slate-400"}`}>
+                      [{formatShortDate(c.period_start_date)}–{formatShortDate(c.period_end_date)}]
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-slate-400 py-2">
+              {isPt ? "Nenhum ciclo encontrado para este intervalo de datas." : "No cycles found for the selected date range."}
+            </div>
+          )}
         </div>
       )}
 

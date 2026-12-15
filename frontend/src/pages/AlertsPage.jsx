@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import {
   AlertTriangle,
   Clock,
@@ -18,7 +19,8 @@ import {
 
 export default function AlertsPage() {
   const { user, activeWarehouse } = useAuth();
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
   const [tab, setTab] = useState("diff"); // 'diff' | 'expiry'
   const [differences, setDifferences] = useState([]);
   const [nearExpiry, setNearExpiry] = useState([]);
@@ -134,6 +136,7 @@ export default function AlertsPage() {
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-3 px-4">{t("alerts.colsDifferences.sku", "SKU")}</th>
                   <th className="py-3 px-4">{t("alerts.colsDifferences.nameCategory", "Product Name & Category")}</th>
+                  <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-right">{t("alerts.colsDifferences.requiredStock", "Required Stock")}</th>
                   <th className="py-3 px-4 text-right">{t("alerts.colsDifferences.physicalCount", "Physical Count")}</th>
                   <th className="py-3 px-4 text-center">{t("alerts.colsDifferences.varianceQty", "Variance Qty")}</th>
@@ -145,7 +148,7 @@ export default function AlertsPage() {
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {differences.length === 0 ? (
                   <tr>
-                    <td colSpan="8" className="p-8 text-center text-slate-400">
+                    <td colSpan="9" className="p-8 text-center text-slate-400">
                       {t("alerts.noDifferences", "🎉 No discrepancies detected! All physical counts match required stock perfectly.")}
                     </td>
                   </tr>
@@ -156,6 +159,9 @@ export default function AlertsPage() {
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{d.product_name}</div>
                         <div className="text-[10px] text-slate-400">{d.category}</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        <FefoExpiryBadges lots={d.expiry_lots} isPt={isPt} showCartons={false} />
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-semibold text-slate-700">
                         {d.required_stock?.toLocaleString()}

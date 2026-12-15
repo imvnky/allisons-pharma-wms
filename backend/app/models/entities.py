@@ -308,6 +308,7 @@ class TransferItem(Base):
     item_category = Column(String(30), default="MEDICINE", nullable=False) # 'MEDICINE' or 'GIFT_ARTICLE'
     custom_item_name = Column(String(150), nullable=True)
     batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
     carton_packing = Column(Integer, default=1, nullable=False) # Carton Packing (How much Qty in a Carton)
     cartons_dispatched = Column(Integer, default=0, nullable=False) # Quantity of Cartons
     dispatched_qty = Column(Integer, nullable=False) # Total Units (cartons * packing)
@@ -357,6 +358,8 @@ class MonthlyInventoryCycle(Base):
     id = Column(Integer, primary_key=True, index=True)
     warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False, index=True)
     cycle_month = Column(String(7), nullable=False, index=True) # e.g. "2026-05"
+    period_start_date = Column(Date, nullable=True)
+    period_end_date = Column(Date, nullable=True)
     cycle_code = Column(String(50), unique=True, nullable=False) # e.g. "INV-PALANCA-202605-01"
     status = Column(String(20), default="ACTIVE", nullable=False) # 'ACTIVE', 'COMPLETED'
     started_by = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -436,6 +439,8 @@ class WarehouseOpeningStock(Base):
     loose_qty = Column(Integer, default=0, nullable=False)
     display_qty = Column(Integer, default=0, nullable=False)
     total_units = Column(Integer, default=0, nullable=False)
+    batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
     remarks = Column(String(255), nullable=True)
     entered_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -459,4 +464,21 @@ class WarehouseOpeningStockAuditLog(Base):
 
     warehouse = relationship("Warehouse")
     actor = relationship("User", foreign_keys=[performed_by])
+
+
+class WarehouseOpeningStockLot(Base):
+    __tablename__ = "warehouse_opening_stock_lots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    opening_date = Column(Date, nullable=False)
+    batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
+    total_units = Column(Integer, default=0, nullable=False)
+    remarks = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    warehouse = relationship("Warehouse")
+    product = relationship("Product")
 

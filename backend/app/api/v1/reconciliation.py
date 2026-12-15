@@ -13,6 +13,7 @@ from app.models.entities import (
 )
 from app.schemas.dto import SalesUpdateRequest, RemarksUpdateRequest
 from app.api.v1.inventory_cycles import CommitSalesUploadRequest
+from app.services.fefo_service import calculate_warehouse_fefo_state
 
 router = APIRouter(prefix="/reconciliation", tags=["Daily Reconciliation"])
 
@@ -199,7 +200,11 @@ def get_daily_sheet(
         DailyReconciliationRecord.session_id == session.id
     ).all()
 
-    # Format result for the 13 columns
+    fefo_map = calculate_warehouse_fefo_state(
+        db, wh_id, as_of_date=target_date, include_depleted=False, include_undated=False
+    )
+
+    # Format result for ledger columns + quantity-wise FEFO expiry lots
     result = []
     for r in records:
         result.append({
@@ -220,7 +225,8 @@ def get_daily_sheet(
             "required_stock": r.required_stock,
             "physical_stock": r.physical_stock,
             "difference": r.difference,
-            "remarks": r.remarks or ""
+            "remarks": r.remarks or "",
+            "expiry_lots": fefo_map.get(r.product.id, []),
         })
 
     return {

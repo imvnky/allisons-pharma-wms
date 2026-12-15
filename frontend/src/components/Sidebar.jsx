@@ -18,7 +18,8 @@ import {
   ChevronRight,
   ShieldAlert,
   ClipboardCheck,
-  Database
+  Database,
+  FileBarChart2
 } from "lucide-react";
 
 export default function Sidebar({ currentView, setCurrentView }) {
@@ -40,6 +41,7 @@ export default function Sidebar({ currentView, setCurrentView }) {
         { id: "counting", label: t("nav.floorCounting", "Floor Counting"), icon: Boxes, visible: isCarton || isLoose || isDisplay },
         { id: "reconciliation", label: "Daily Approx Summary", icon: FileSpreadsheet, visible: isSupervisor || isHQ },
         { id: "monthly_inventory", label: "Monthly Inventory", icon: ClipboardCheck, visible: isSupervisor || isHQ },
+        { id: "reports", label: t("nav.reports", "Reports"), icon: FileBarChart2, visible: isSupervisor || isHQ },
       ],
     },
     {

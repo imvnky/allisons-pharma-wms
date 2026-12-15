@@ -16,6 +16,7 @@ from app.models.entities import (
     Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock
 )
 from app.services.excel_sales_parser import parse_sales_excel
+from app.services.fefo_service import calculate_warehouse_fefo_state
 
 router = APIRouter(prefix="/inventory-cycles", tags=["Monthly Physical Inventory"])
 
@@ -23,6 +24,8 @@ router = APIRouter(prefix="/inventory-cycles", tags=["Monthly Physical Inventory
 class StartCycleRequest(BaseModel):
     warehouse_id: Optional[int] = None  # None = start for all active warehouses
     cycle_month: Optional[str] = None   # "YYYY-MM", defaults to current month
+    period_start_date: Optional[date] = None
+    period_end_date: Optional[date] = None
     notes: Optional[str] = None
 
 
@@ -54,6 +57,14 @@ def _month_date_bounds(cycle_month: str):
     return first_day, last_day
 
 
+def _cycle_date_bounds(cycle: MonthlyInventoryCycle):
+    first_day, last_day = _month_date_bounds(cycle.cycle_month)
+    return (
+        getattr(cycle, "period_start_date", None) or first_day,
+        getattr(cycle, "period_end_date", None) or last_day,
+    )
+
+
 def _recalc_monthly_item(item: MonthlyInventoryItem, product: Product):
     item.book_stock = item.opening_stock + item.arrivals_qty - item.transfers_qty - item.sales_qty
     item.physical_stock = (item.carton_count * (product.units_per_carton or 1)) + item.loose_count + item.display_count
@@ -64,12 +75,12 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
     if cycle.status == "COMPLETED":
         return
 
-    first_day, last_day = _month_date_bounds(cycle.cycle_month)
+    first_day, last_day = _cycle_date_bounds(cycle)
     wh_id = cycle.warehouse_id
     items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
 
     for it in items:
-        # 1. Month-to-date verified arrivals
+        # 1. Period-to-date verified arrivals
         arr_sum = db.query(func.sum(ShipmentArrivalItem.units_received)).join(ShipmentArrival).filter(
             ShipmentArrival.warehouse_id == wh_id,
             ShipmentArrival.received_date >= first_day,
@@ -88,11 +99,11 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
         ).scalar() or 0
         it.arrivals_qty = arr_sum + inward_trf
 
-        # 2. Month-to-date outward transfers
+        # 2. Period-to-date outward transfers
         outward_trf = db.query(func.sum(TransferItem.dispatched_qty)).join(Transfer).filter(
             Transfer.from_warehouse_id == wh_id,
-            func.date(Transfer.dispatched_at) >= first_day,
-            func.date(Transfer.dispatched_at) <= last_day,
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) >= first_day,
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) <= last_day,
             TransferItem.product_id == it.product_id
         ).scalar() or 0
         it.transfers_qty = outward_trf
@@ -127,6 +138,8 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
 
 @router.get("/status")
 def get_inventory_cycles_status(
+    start_date: Optional[date] = None,
+    end_date: Optional[date] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -146,6 +159,9 @@ def get_inventory_cycles_status(
             MonthlyInventoryCycle.status == "COMPLETED"
         ).order_by(MonthlyInventoryCycle.stopped_at.desc()).first()
 
+        act_bounds = _cycle_date_bounds(active_cycle) if active_cycle else None
+        last_bounds = _cycle_date_bounds(last_completed) if last_completed else None
+
         warehouse_states.append({
             "warehouse_id": w.id,
             "warehouse_code": w.code,
@@ -155,6 +171,8 @@ def get_inventory_cycles_status(
                 "id": active_cycle.id,
                 "cycle_code": active_cycle.cycle_code,
                 "cycle_month": active_cycle.cycle_month,
+                "period_start_date": str(act_bounds[0]),
+                "period_end_date": str(act_bounds[1]),
                 "started_at": str(active_cycle.started_at),
                 "started_by": active_cycle.starter.full_name if active_cycle.starter else "Super Admin",
                 "monthly_sales_uploaded": active_cycle.monthly_sales_uploaded,
@@ -164,6 +182,8 @@ def get_inventory_cycles_status(
                 "id": last_completed.id,
                 "cycle_code": last_completed.cycle_code,
                 "cycle_month": last_completed.cycle_month,
+                "period_start_date": str(last_bounds[0]),
+                "period_end_date": str(last_bounds[1]),
                 "stopped_at": str(last_completed.stopped_at) if last_completed.stopped_at else None,
             } if last_completed else None
         })
@@ -171,22 +191,28 @@ def get_inventory_cycles_status(
     recent_query = db.query(MonthlyInventoryCycle)
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and current_user.warehouse_id:
         recent_query = recent_query.filter(MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id)
-    recent_cycles = recent_query.order_by(MonthlyInventoryCycle.started_at.desc()).limit(15).all()
-    history = [
-        {
+    all_cycles = recent_query.order_by(MonthlyInventoryCycle.cycle_month.desc(), MonthlyInventoryCycle.started_at.desc()).limit(120).all()
+    history = []
+    for c in all_cycles:
+        p_start, p_end = _cycle_date_bounds(c)
+        if start_date and p_end < start_date:
+            continue
+        if end_date and p_start > end_date:
+            continue
+        history.append({
             "id": c.id,
             "warehouse_id": c.warehouse_id,
             "warehouse_name": c.warehouse.name if c.warehouse else "",
             "cycle_code": c.cycle_code,
             "cycle_month": c.cycle_month,
+            "period_start_date": str(p_start),
+            "period_end_date": str(p_end),
             "status": c.status,
             "started_at": str(c.started_at) if c.started_at else "",
             "stopped_at": str(c.stopped_at) if c.stopped_at else "",
             "monthly_sales_uploaded": c.monthly_sales_uploaded,
             "monthly_sales_filename": c.monthly_sales_filename or ""
-        }
-        for c in recent_cycles
-    ]
+        })
 
     return {
         "warehouses": warehouse_states,
@@ -207,7 +233,7 @@ def start_monthly_inventory(
             detail="Only Super Admin or HQ Admin can start or stop the Monthly Physical Inventory cycle."
         )
 
-    target_month = payload.cycle_month or date.today().strftime("%Y-%m")
+    target_month = payload.cycle_month or (payload.period_start_date.strftime("%Y-%m") if payload.period_start_date else date.today().strftime("%Y-%m"))
     if payload.warehouse_id:
         warehouses = db.query(Warehouse).filter(Warehouse.id == payload.warehouse_id, Warehouse.is_active == True).all()
     else:
@@ -218,7 +244,11 @@ def start_monthly_inventory(
 
     started_cycles = []
     products = db.query(Product).filter(Product.is_active == True).all()
-    first_day, _ = _month_date_bounds(target_month)
+    default_first_day, default_last_day = _month_date_bounds(target_month)
+    first_day = payload.period_start_date or default_first_day
+    last_day = payload.period_end_date or default_last_day
+    if first_day > last_day:
+        raise HTTPException(status_code=400, detail="Period start date cannot be after end date.")
 
     for w in warehouses:
         existing = db.query(MonthlyInventoryCycle).filter(
@@ -237,6 +267,8 @@ def start_monthly_inventory(
         cycle = MonthlyInventoryCycle(
             warehouse_id=w.id,
             cycle_month=target_month,
+            period_start_date=first_day,
+            period_end_date=last_day,
             cycle_code=cycle_code,
             status="ACTIVE",
             started_by=current_user.id,
@@ -411,6 +443,12 @@ def get_monthly_cycle_sheet(
     if cycle.status == "ACTIVE":
         sync_monthly_cycle(db, cycle)
 
+    p_start, p_end = _cycle_date_bounds(cycle)
+    as_of = p_end if cycle.status == "COMPLETED" else None
+    fefo_map = calculate_warehouse_fefo_state(
+        db, cycle.warehouse_id, as_of_date=as_of, include_depleted=False, include_undated=False
+    )
+
     items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
     rows = []
     for it in items:
@@ -432,7 +470,8 @@ def get_monthly_cycle_sheet(
             "book_stock": it.book_stock,
             "physical_stock": it.physical_stock,
             "variance": it.variance,
-            "remarks": it.remarks or ""
+            "remarks": it.remarks or "",
+            "expiry_lots": fefo_map.get(it.product.id, []),
         })
 
     return {
@@ -442,6 +481,8 @@ def get_monthly_cycle_sheet(
             "warehouse_name": cycle.warehouse.name if cycle.warehouse else "",
             "cycle_code": cycle.cycle_code,
             "cycle_month": cycle.cycle_month,
+            "period_start_date": str(p_start),
+            "period_end_date": str(p_end),
             "status": cycle.status,
             "started_at": str(cycle.started_at),
             "stopped_at": str(cycle.stopped_at) if cycle.stopped_at else None,

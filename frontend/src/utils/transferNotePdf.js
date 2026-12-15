@@ -74,6 +74,7 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
         bannerPrefix: "NOTA DE TRANSFERÊNCIA PARA AMALDINA COMÉRCIO GERAL, LDA -",
         sNo: "S no",
         productCol: "Nome de Produtos",
+        expiryCol: "Validade",
         packingCol: "Quanti da caixa",
         cartonsCol: "Caixas",
         unitsCol: "Unidades",
@@ -98,6 +99,7 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
         bannerPrefix: "TRANSFER NOTE FOR AMALDINA COMÉRCIO GERAL, LDA -",
         sNo: "S.No",
         productCol: "Name of Products",
+        expiryCol: "Expiry",
         packingCol: "Units/Carton",
         cartonsCol: "Cartons",
         unitsCol: "Units",
@@ -187,16 +189,16 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
     return bannerY - 6;
   };
 
-  // Column layout matching Image 2: S no | Nome de Produtos | Quanti da caixa | caixas | Units
-  const colWidths = [36, 255, 80, 68, contentWidth - 439];
+  // Column layout: S no | Nome de Produtos | Validade | Quanti da caixa | caixas | Units
+  const colWidths = [28, 212, 62, 64, 54, contentWidth - 420];
   const rowH = 19;
 
   const drawTableHeader = (y) => {
     let cx = margin;
-    const cols = [labels.sNo, labels.productCol, labels.packingCol, labels.cartonsCol, labels.unitsCol];
+    const cols = [labels.sNo, labels.productCol, labels.expiryCol, labels.packingCol, labels.cartonsCol, labels.unitsCol];
     cols.forEach((title, idx) => {
       drawRect(cx, y - rowH, colWidths[idx], rowH, [0.91, 0.93, 0.96], [0.2, 0.25, 0.35], 0.8);
-      drawText(title, cx + 5, y - 13, "F2", 8.5);
+      drawText(title, cx + 5, y - 13, "F2", 8);
       cx += colWidths[idx];
     });
     return y - rowH;
@@ -218,19 +220,21 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
   medicines.forEach((it, idx) => {
     ensureSpace(rowH);
     let cx = margin;
+    const expStr = it.expiry_date ? formatDateDisplay(it.expiry_date) : "-";
     const vals = [
       String(idx + 1),
-      String(it.product_name || "").slice(0, 44),
+      String(it.product_name || "").slice(0, 38),
+      expStr,
       String(it.carton_packing || 1),
       String(it.cartons_dispatched || 0),
       String((Number(it.dispatched_qty) || 0).toLocaleString("en-US")),
     ];
     vals.forEach((v, cIdx) => {
       drawRect(cx, curY - rowH, colWidths[cIdx], rowH, null, [0.35, 0.4, 0.48], 0.6);
-      if (cIdx >= 2) {
-        drawTextRight(v, cx + colWidths[cIdx] - 6, curY - 13, cIdx === 4 ? "F2" : "F1", 8.5);
+      if (cIdx >= 3) {
+        drawTextRight(v, cx + colWidths[cIdx] - 6, curY - 13, cIdx === 5 ? "F2" : "F1", 8.5);
       } else {
-        drawText(v, cx + 6, curY - 13, cIdx === 1 ? "F2" : "F1", 8.5);
+        drawText(v, cx + 5, curY - 13, cIdx === 1 ? "F2" : "F1", cIdx === 2 ? 7.8 : 8.5);
       }
       cx += colWidths[cIdx];
     });
@@ -239,12 +243,12 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
 
   // Sub Total Row (Medicines)
   ensureSpace(rowH);
-  const labelW = colWidths[0] + colWidths[1] + colWidths[2];
+  const labelW = colWidths[0] + colWidths[1] + colWidths[2] + colWidths[3];
   drawRect(margin, curY - rowH, labelW, rowH, [0.95, 0.96, 0.98], [0.2, 0.25, 0.35], 0.8);
   drawTextRight(labels.subTotal, margin + labelW - 10, curY - 13, "F2", 9, [0.55, 0.1, 0.2]);
-  drawRect(margin + labelW, curY - rowH, colWidths[3], rowH, [0.95, 0.96, 0.98], [0.2, 0.25, 0.35], 0.8);
-  drawTextRight(String(medCartons), margin + labelW + colWidths[3] - 6, curY - 13, "F2", 9);
-  drawRect(margin + labelW + colWidths[3], curY - rowH, colWidths[4], rowH, [0.95, 0.96, 0.98], [0.2, 0.25, 0.35], 0.8);
+  drawRect(margin + labelW, curY - rowH, colWidths[4], rowH, [0.95, 0.96, 0.98], [0.2, 0.25, 0.35], 0.8);
+  drawTextRight(String(medCartons), margin + labelW + colWidths[4] - 6, curY - 13, "F2", 9);
+  drawRect(margin + labelW + colWidths[4], curY - rowH, colWidths[5], rowH, [0.95, 0.96, 0.98], [0.2, 0.25, 0.35], 0.8);
   drawTextRight(String(totalUnits.toLocaleString("en-US")), margin + contentWidth - 6, curY - 13, "F2", 9);
   curY -= rowH;
 
@@ -260,7 +264,8 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
       let cx = margin;
       const gVals = [
         String(idx + 1),
-        String(g.custom_item_name || g.product_name || "").slice(0, 44),
+        String(g.custom_item_name || g.product_name || "").slice(0, 38),
+        "",
         "",
         String(g.cartons_dispatched || 0),
         "",
@@ -268,7 +273,7 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
       gVals.forEach((v, cIdx) => {
         drawRect(cx, curY - rowH, colWidths[cIdx], rowH, null, [0.35, 0.4, 0.48], 0.6);
         if (v) {
-          if (cIdx === 3) drawTextRight(v, cx + colWidths[cIdx] - 6, curY - 13, "F2", 8.5);
+          if (cIdx === 4) drawTextRight(v, cx + colWidths[cIdx] - 6, curY - 13, "F2", 8.5);
           else drawText(v, cx + 6, curY - 13, cIdx === 1 ? "F2" : "F1", 8.5);
         }
         cx += colWidths[cIdx];
@@ -281,9 +286,9 @@ export function generateTransferNotePdfBytes(transfer, destinationBranchName, la
   ensureSpace(rowH + 10);
   drawRect(margin, curY - rowH - 2, labelW, rowH + 2, [0.91, 0.93, 0.96], [0.15, 0.15, 0.15], 1.0);
   drawText(`${labels.totalBoxes} ----------------->>>>>>>>`, margin + 10, curY - 14, "F2", 9, [0.55, 0.1, 0.2]);
-  drawRect(margin + labelW, curY - rowH - 2, colWidths[3], rowH + 2, [0.91, 0.93, 0.96], [0.15, 0.15, 0.15], 1.0);
-  drawTextRight(String(grandTotalCartons), margin + labelW + colWidths[3] - 6, curY - 14, "F2", 10);
-  drawRect(margin + labelW + colWidths[3], curY - rowH - 2, colWidths[4], rowH + 2, [0.91, 0.93, 0.96], [0.15, 0.15, 0.15], 1.0);
+  drawRect(margin + labelW, curY - rowH - 2, colWidths[4], rowH + 2, [0.91, 0.93, 0.96], [0.15, 0.15, 0.15], 1.0);
+  drawTextRight(String(grandTotalCartons), margin + labelW + colWidths[4] - 6, curY - 14, "F2", 10);
+  drawRect(margin + labelW + colWidths[4], curY - rowH - 2, colWidths[5], rowH + 2, [0.91, 0.93, 0.96], [0.15, 0.15, 0.15], 1.0);
   curY -= rowH + 2;
 
   // Open Signature & Stamp Footer on final page (Entreguei / Assinatura / Recebi)

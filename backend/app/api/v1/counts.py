@@ -7,6 +7,7 @@ from app.core.deps import get_current_user
 from app.models.entities import User, PhysicalCount, Product, InventorySession, MonthlyInventoryCycle
 from app.schemas.dto import CountSubmission
 from app.api.v1.reconciliation import get_or_create_session
+from app.services.fefo_service import calculate_warehouse_fefo_state
 
 router = APIRouter(prefix="/counts", tags=["Stock Counting"])
 
@@ -106,10 +107,12 @@ def get_my_submissions(
         query = query.filter(PhysicalCount.count_type == count_type)
 
     submissions = query.order_by(PhysicalCount.created_at.desc()).all()
+    fefo_map = calculate_warehouse_fefo_state(db, current_user.warehouse_id, include_depleted=False, include_undated=False)
 
     return [
         {
             "id": s.id,
+            "product_id": s.product_id,
             "sku": s.product.sku,
             "product_name": s.product.name,
             "category": s.product.category,
@@ -119,7 +122,8 @@ def get_my_submissions(
             "change_reason": s.change_reason_key,
             "ticket_number": getattr(s, "ticket_number", None) or f"CNT-2026-{s.id:04d}",
             "request_id": getattr(s, "request_id", None) or "",
-            "created_at": s.created_at.strftime("%H:%M:%S") if s.created_at else ""
+            "created_at": s.created_at.strftime("%H:%M:%S") if s.created_at else "",
+            "expiry_lots": fefo_map.get(s.product_id, []),
         }
         for s in submissions
     ]
@@ -221,6 +225,11 @@ def get_counting_products(
     if category and category != "All":
         query = query.filter(Product.category == category)
     products = query.order_by(Product.name).all()
+    fefo_map = (
+        calculate_warehouse_fefo_state(db, current_user.warehouse_id, include_depleted=False, include_undated=False)
+        if current_user.warehouse_id
+        else {}
+    )
 
     return [
         {
@@ -229,7 +238,8 @@ def get_counting_products(
             "name": p.name,
             "category": p.category,
             "units_per_carton": p.units_per_carton,
-            "unit_of_measure": p.unit_of_measure
+            "unit_of_measure": p.unit_of_measure,
+            "expiry_lots": fefo_map.get(p.id, []),
         }
         for p in products
     ]

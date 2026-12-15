@@ -10,6 +10,7 @@ from app.models.entities import (
     MonthlyInventoryCycle, SalesUploadLog
 )
 from app.api.v1.reconciliation import get_or_create_session
+from app.services.fefo_service import get_national_fefo_lots_by_product
 
 router = APIRouter(prefix="/hq", tags=["HQ Executive Oversight"])
 
@@ -110,6 +111,7 @@ def get_master_inventory(
             (Product.name.ilike(f"%{search_query}%")) | (Product.sku.ilike(f"%{search_query}%"))
         )
     products = prod_query.all()
+    national_fefo = get_national_fefo_lots_by_product(db, [w.id for w in warehouses])
 
     master_list = []
     for p in products:
@@ -165,6 +167,7 @@ def get_master_inventory(
             "total_angola_stock": total_angola,
             "total_sales_today": total_sales,
             "net_difference": total_diff,
+            "expiry_lots": national_fefo.get(p.id, []),
             "status": "Optimal" if total_angola > 1000 else ("Low Stock" if total_angola > 200 else "Critical Low")
         })
 

@@ -14,6 +14,7 @@ from app.api.v1.dashboard import router as dashboard_router
 from app.api.v1.tracking import router as tracking_router
 from app.api.v1.inventory_cycles import router as inventory_cycles_router
 from app.api.v1.opening_stock import router as opening_stock_router
+from app.api.v1.reports import router as reports_router
 
 app = FastAPI(
     title=settings.PROJECT_NAME,
@@ -53,6 +54,7 @@ app.include_router(dashboard_router, prefix=settings.API_V1_STR)
 app.include_router(tracking_router, prefix=settings.API_V1_STR)
 app.include_router(inventory_cycles_router, prefix=settings.API_V1_STR)
 app.include_router(opening_stock_router, prefix=settings.API_V1_STR)
+app.include_router(reports_router, prefix=settings.API_V1_STR)
 
 @app.get("/")
 def root():

@@ -15,6 +15,7 @@ from app.schemas.dto import (
     ShipmentArrivalDeleteRequest, TransferCreate
 )
 from app.api.v1.reconciliation import recalculate_record, sync_session_calculations
+from app.services.fefo_service import calculate_warehouse_fefo_state, allocate_transfer_fefo_splits
 
 router = APIRouter(prefix="/shipments", tags=["Shipments & Transfers"])
 
@@ -621,6 +622,7 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
             "item_category": cat,
             "custom_item_name": getattr(i, "custom_item_name", None) or prod_name,
             "batch_number": i.batch_number or "BAT-GEN",
+            "expiry_date": str(i.expiry_date) if getattr(i, "expiry_date", None) else "",
             "carton_packing": packing,
             "cartons_dispatched": ctns,
             "dispatched_qty": i.dispatched_qty,
@@ -661,6 +663,27 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
         "items": med_items,
         "gift_items": gift_items,
     }
+
+
+@router.get("/warehouse-lots")
+def get_warehouse_active_lots(
+    warehouse_id: Optional[int] = Query(None),
+    product_id: Optional[int] = Query(None),
+    current_user: User = Depends(require_permission("TRANSFERS", "VIEW")),
+    db: Session = Depends(get_db)
+):
+    """Returns active FEFO expiry lots for the given warehouse so Create Transfer previews FEFO splits."""
+    wh_id = (
+        warehouse_id or current_user.warehouse_id
+        if current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
+        else current_user.warehouse_id
+    )
+    if not wh_id:
+        wh_id = 1
+    fefo_map = calculate_warehouse_fefo_state(db, wh_id, include_depleted=False, include_undated=False)
+    if product_id is not None:
+        return {"warehouse_id": wh_id, "product_id": product_id, "lots": fefo_map.get(product_id, [])}
+    return {"warehouse_id": wh_id, "lots_by_product": fefo_map}
 
 
 @router.get("/transfers")
@@ -745,17 +768,46 @@ def create_transfer(
             packing = int(prod.units_per_carton or it.get("carton_packing") or 1)
             cartons = int(it.get("cartons_dispatched", 0) or 0)
             dispatched_units = int(it.get("dispatched_qty", 0) or (cartons * packing))
-            db.add(TransferItem(
-                transfer_id=transfer.id,
-                product_id=prod.id,
-                item_category=cat,
-                custom_item_name=it.get("custom_item_name") or prod.name,
-                batch_number=it.get("batch_number", "BAT-DEFAULT"),
-                carton_packing=packing,
-                cartons_dispatched=cartons,
-                dispatched_qty=dispatched_units,
-                received_qty=None,
-            ))
+
+            exp_raw = it.get("expiry_date")
+            explicit_exp = None
+            if exp_raw:
+                try:
+                    explicit_exp = date.fromisoformat(str(exp_raw)[:10])
+                except ValueError:
+                    explicit_exp = None
+
+            if cat == "MEDICINE":
+                splits = allocate_transfer_fefo_splits(
+                    db=db,
+                    warehouse_id=wh_id,
+                    product=prod,
+                    requested_cartons=cartons,
+                    requested_units=dispatched_units,
+                    explicit_batch=it.get("batch_number"),
+                    explicit_expiry=explicit_exp,
+                )
+            else:
+                splits = [{
+                    "batch_number": it.get("batch_number", "BAT-DEFAULT"),
+                    "expiry_date": explicit_exp,
+                    "cartons_dispatched": cartons,
+                    "dispatched_qty": dispatched_units,
+                }]
+
+            for sp in splits:
+                db.add(TransferItem(
+                    transfer_id=transfer.id,
+                    product_id=prod.id,
+                    item_category=cat,
+                    custom_item_name=it.get("custom_item_name") or prod.name,
+                    batch_number=sp["batch_number"],
+                    expiry_date=sp["expiry_date"],
+                    carton_packing=packing,
+                    cartons_dispatched=sp["cartons_dispatched"],
+                    dispatched_qty=sp["dispatched_qty"],
+                    received_qty=None,
+                ))
         elif cat == "GIFT_ARTICLE":
             gift_name = (it.get("custom_item_name") or "").strip()
             if not gift_name:
@@ -774,11 +826,13 @@ def create_transfer(
             ))
 
     db.commit()
+    db.refresh(transfer)
     return {
         "status": "success",
         "transfer_number": trf_num,
         "transfer_id": transfer.id,
         "message": "Transfer dispatched successfully!",
+        "transfer": _serialize_transfer(transfer, wh_id),
     }
 
 

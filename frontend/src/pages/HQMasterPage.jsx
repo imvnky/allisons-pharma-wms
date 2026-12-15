@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import {
   Globe,
   Activity,
@@ -19,7 +20,8 @@ import {
 } from "lucide-react";
 
 export default function HQMasterPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
   const [tab, setTab] = useState("monitor"); // 'monitor' | 'master'
   const [warehouseStatuses, setWarehouseStatuses] = useState([]);
   const [masterInventory, setMasterInventory] = useState([]);
@@ -263,6 +265,7 @@ export default function HQMasterPage() {
                     <th className="py-3 px-4">{t("hq.cols.sku", "SKU")}</th>
                     <th className="py-3 px-4 min-w-48">{t("hq.cols.description", "Description")}</th>
                     <th className="py-3 px-4">{t("hq.cols.category", "Category")}</th>
+                    <th className="py-3 px-4 min-w-[165px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.mulembaStock", "Mulemba Stock")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.palancaStock", "Palanca Stock")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.lobitoStock", "Lobito Stock")}</th>
@@ -279,6 +282,9 @@ export default function HQMasterPage() {
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">{item.sku}</td>
                       <td className="py-3 px-4 font-bold text-slate-900">{item.product_name}</td>
                       <td className="py-3 px-4 text-slate-500">{item.category}</td>
+                      <td className="py-3 px-4">
+                        <FefoExpiryBadges lots={item.expiry_lots} isPt={isPt} showCartons={false} />
+                      </td>
                       <td className="py-3 px-4 text-right font-mono text-slate-600">
                         {item.mulemba_stock?.toLocaleString()}
                       </td>
