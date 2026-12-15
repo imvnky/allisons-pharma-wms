@@ -137,11 +137,11 @@ def _generate_promo_sku(db: Session) -> str:
 @router.post("", status_code=status.HTTP_201_CREATED)
 def create_product(
     payload: ProductCreate,
-    current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "SUBMIT")),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail="Only Super Admin can add products.")
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can add products.")
     ptype = (payload.product_type or "Medicines").strip()
     if ptype not in ("Medicines", "Promotional Articles"):
         ptype = "Medicines"
@@ -208,11 +208,11 @@ def create_product(
 def update_product(
     product_id: int,
     payload: ProductUpdate,
-    current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "EDIT_OWN")),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail="Only Super Admin can edit products.")
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can edit products.")
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -255,11 +255,11 @@ def update_product(
 def toggle_product_status(
     product_id: int,
     is_active: Optional[bool] = None,
-    current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "APPROVE")),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail="Only Super Admin can discontinue or enable products.")
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can discontinue or enable products.")
     product = db.query(Product).filter(Product.id == product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -280,11 +280,11 @@ def toggle_product_status(
 @router.post("/bulk")
 def bulk_upload_products(
     payload: ProductBulkCreate,
-    current_user: User = Depends(require_permission("ROLES_AUTHORIZATION", "SUBMIT")),
+    current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if current_user.role.code != "SUPER_ADMIN":
-        raise HTTPException(status_code=403, detail="Only Super Admin can bulk import products.")
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can bulk import products.")
     created_count = 0
     updated_count = 0
 

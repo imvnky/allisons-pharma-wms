@@ -160,8 +160,8 @@ def test_monthly_inventory_start_stop_hq_admin_and_superadmin_rbac(client, db_se
     assert len(stop_resp.json()["stopped_cycles"]) == 1
 
 
-def test_products_catalog_mutations_strictly_superadmin_only(client, db_session):
-    """HQ_ADMIN and SUPERVISOR cannot create, edit, discontinue, or bulk import products."""
+def test_products_catalog_mutations_superadmin_and_hq_admin_only(client, db_session):
+    """SUPER_ADMIN and HQ_ADMIN can manage products; SUPERVISOR is denied (403)."""
     hq_user = db_session.query(User).filter_by(username="hq.test").first()
     sup_user = db_session.query(User).filter_by(username="supervisor.mulemba").first()
     product = db_session.query(Product).first()
@@ -169,24 +169,42 @@ def test_products_catalog_mutations_strictly_superadmin_only(client, db_session)
     hq_headers = make_auth_headers(hq_user.username, hq_user.role.code, hq_user.id, None)
     sup_headers = make_auth_headers(sup_user.username, sup_user.role.code, sup_user.id, sup_user.warehouse_id)
 
-    for hdrs in (hq_headers, sup_headers):
-        assert client.post(
-            "/api/v1/products",
-            json={"sku": "TEST-BLOCK", "name": "Blocked Med", "category": "Antibiotics", "units_per_carton": 10},
-            headers=hdrs,
-        ).status_code == 403
-        assert client.put(
-            f"/api/v1/products/{product.id}",
-            json={"name": "Blocked Edit"},
-            headers=hdrs,
-        ).status_code == 403
-        assert client.patch(
-            f"/api/v1/products/{product.id}/status",
-            headers=hdrs,
-        ).status_code == 403
-        assert client.post(
-            "/api/v1/products/bulk",
-            json={"products": []},
-            headers=hdrs,
-        ).status_code == 403
+    # Supervisor blocked on all product mutations
+    assert client.post(
+        "/api/v1/products",
+        json={"sku": "TEST-BLOCK", "name": "Blocked Med", "category": "Antibiotics", "units_per_carton": 10},
+        headers=sup_headers,
+    ).status_code == 403
+    assert client.put(
+        f"/api/v1/products/{product.id}",
+        json={"name": "Blocked Edit"},
+        headers=sup_headers,
+    ).status_code == 403
+    assert client.patch(
+        f"/api/v1/products/{product.id}/status",
+        headers=sup_headers,
+    ).status_code == 403
+    assert client.post(
+        "/api/v1/products/bulk",
+        json={"products": []},
+        headers=sup_headers,
+    ).status_code == 403
+
+    # HQ Admin allowed on product mutations (without requiring ROLES_AUTHORIZATION)
+    create_resp = client.post(
+        "/api/v1/products",
+        json={"sku": "TEST-HQ-OK", "name": "HQ Allowed Med", "category": "Antibiotics", "units_per_carton": 12},
+        headers=hq_headers,
+    )
+    assert create_resp.status_code == 201
+    new_id = create_resp.json()["id"]
+    assert client.put(
+        f"/api/v1/products/{new_id}",
+        json={"name": "HQ Edited Med"},
+        headers=hq_headers,
+    ).status_code == 200
+    assert client.patch(
+        f"/api/v1/products/{new_id}/status",
+        headers=hq_headers,
+    ).status_code == 200
 
