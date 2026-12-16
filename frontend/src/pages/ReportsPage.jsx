@@ -137,11 +137,13 @@ export default function ReportsPage() {
             "Vendas Mês",
             "Razão",
             "Caixas",
+            "Validade Caixas",
             "Avulso",
+            "Validade Avulso",
             "Vitrine",
             "Físico",
             "Variação",
-            "Validade (FEFO)"
+            "Retificado Por"
           ]
         : [
             "SKU",
@@ -154,11 +156,13 @@ export default function ReportsPage() {
             "Monthly Sales",
             "Book Stock",
             "Cartons",
+            "Carton Expiry",
             "Loose",
+            "Loose Expiry",
             "Display",
             "Physical",
             "Variance",
-            "Expiry (FEFO Qty)"
+            "Rectified By"
           ];
 
       const richRows = [
@@ -195,11 +199,23 @@ export default function ReportsPage() {
             { v: Number(it.sales_qty) || 0, s: S.CELL_RIGHT },
             { v: Number(it.book_stock) || 0, s: S.CELL_RIGHT },
             { v: Number(it.carton_count) || 0, s: S.CELL_RIGHT },
+            {
+              v: (it.carton_expiry_lots || [])
+                .map((l) => `${l.cartons ?? 0} ${isPt ? "cx" : "ctn"} • ${formatShortDate(l.expiry_date)}`)
+                .join(" | ") || "—",
+              s: S.CELL_LEFT
+            },
             { v: Number(it.loose_count) || 0, s: S.CELL_RIGHT },
+            {
+              v: (it.loose_expiry_lots || [])
+                .map((l) => `${l.loose ?? 0} ${isPt ? "un" : "pcs"} • ${formatShortDate(l.expiry_date)}`)
+                .join(" | ") || "—",
+              s: S.CELL_LEFT
+            },
             { v: Number(it.display_count) || 0, s: S.CELL_RIGHT },
             { v: Number(it.physical_stock) || 0, s: S.CELL_RIGHT },
             { v: Number(it.variance) || 0, s: S.CELL_RIGHT },
-            { v: formatFefoLotsForExcel(it.expiry_lots, isPt, true), s: S.CELL_LEFT }
+            { v: it.is_rectified ? (it.rectified_by_name || "Admin") : "—", s: S.CELL_LEFT }
           ]
         });
       });
@@ -208,7 +224,7 @@ export default function ReportsPage() {
       exportToXlsx(filename, [
         {
           name: sheet.cycle?.cycle_month || "Physical",
-          colWidths: [16, 32, 18, 10, 12, 12, 12, 14, 12, 10, 10, 10, 12, 12, 38],
+          colWidths: [16, 32, 18, 10, 12, 12, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 24],
           richRows
         }
       ]);
@@ -702,17 +718,27 @@ export default function ReportsPage() {
                     <th className="py-2.5 px-3 text-right">Out</th>
                     <th className="py-2.5 px-3 text-right">Sales</th>
                     <th className="py-2.5 px-3 text-right">Book</th>
-                    <th className="py-2.5 px-3 text-center">Ctns / Loose / Disp</th>
+                    <th className="py-2.5 px-3 text-center">Cartons</th>
+                    <th className="py-2.5 px-3">Expiry</th>
+                    <th className="py-2.5 px-3 text-center">Loose</th>
+                    <th className="py-2.5 px-3">Expiry</th>
+                    <th className="py-2.5 px-3 text-center">Display</th>
                     <th className="py-2.5 px-3 text-right">Physical</th>
                     <th className="py-2.5 px-3 text-right">Variance</th>
-                    <th className="py-2.5 px-3">{t("reports.colFefoExpiry", "Expiry (FEFO)")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {(viewSheetModal.items || []).map((it) => (
                     <tr key={it.item_id} className="hover:bg-slate-50/50">
                       <td className="py-2 px-3">
-                        <div className="font-bold text-slate-900">{it.product_name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900">{it.product_name}</span>
+                          {it.is_rectified && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-black">
+                              Rectified by: {it.rectified_by_name || "Admin"}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] font-mono text-slate-400">{it.sku}</div>
                       </td>
                       <td className="py-2 px-3 text-right font-mono">{(it.opening_stock || 0).toLocaleString()}</td>
@@ -720,14 +746,29 @@ export default function ReportsPage() {
                       <td className="py-2 px-3 text-right font-mono text-amber-700">-{(it.transfers_qty || 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono text-indigo-700">{(it.sales_qty || 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono font-bold">{(it.book_stock || 0).toLocaleString()}</td>
-                      <td className="py-2 px-3 text-center font-mono text-slate-600">
-                        {it.carton_count} / {it.loose_count} / {it.display_count}
+                      <td className="py-2 px-3 text-center font-mono font-bold">{it.carton_count}</td>
+                      <td className="py-2 px-3 font-mono text-[10px]">
+                        {(it.carton_expiry_lots || []).length > 0
+                          ? it.carton_expiry_lots.map((l, idx) => (
+                              <div key={idx} className="whitespace-nowrap">
+                                {formatShortDate(l.expiry_date)} ({l.cartons ?? 0} ctn)
+                              </div>
+                            ))
+                          : "—"}
                       </td>
+                      <td className="py-2 px-3 text-center font-mono font-bold">{it.loose_count}</td>
+                      <td className="py-2 px-3 font-mono text-[10px]">
+                        {(it.loose_expiry_lots || []).length > 0
+                          ? it.loose_expiry_lots.map((l, idx) => (
+                              <div key={idx} className="whitespace-nowrap">
+                                {formatShortDate(l.expiry_date)} ({l.loose ?? 0} pcs)
+                              </div>
+                            ))
+                          : "—"}
+                      </td>
+                      <td className="py-2 px-3 text-center font-mono">{it.display_count}</td>
                       <td className="py-2 px-3 text-right font-mono font-black text-slate-900">{(it.physical_stock || 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono font-bold">{it.variance}</td>
-                      <td className="py-2 px-3">
-                        <FefoExpiryBadges lots={it.expiry_lots} isPt={isPt} showCartons={true} />
-                      </td>
                     </tr>
                   ))}
                 </tbody>

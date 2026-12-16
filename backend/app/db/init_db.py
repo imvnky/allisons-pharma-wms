@@ -6,7 +6,8 @@ from app.core.security import hash_password
 from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
     TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
-    WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot
+    WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot,
+    MonthlyInventoryRectificationLog
 )
 
 def run_migrations():
@@ -101,6 +102,29 @@ def run_migrations():
 
                     ALTER TABLE warehouse_opening_stocks ADD COLUMN IF NOT EXISTS batch_number VARCHAR(50);
                     ALTER TABLE warehouse_opening_stocks ADD COLUMN IF NOT EXISTS expiry_date DATE;
+
+                    ALTER TABLE physical_counts ADD COLUMN IF NOT EXISTS expiry_date DATE;
+
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verified_by INTEGER REFERENCES users(id);
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30);
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verification_notes TEXT;
+                    UPDATE transfers SET verification_status = 'MATCHED' WHERE status = 'APPROVED' AND verification_status IS NULL;
+
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS sent_loose_qty INTEGER DEFAULT 0;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS received_cartons INTEGER;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS received_loose_qty INTEGER;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS variance_units INTEGER;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20);
+                    UPDATE transfer_items SET sent_loose_qty = 0 WHERE sent_loose_qty IS NULL;
+
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS is_rectified BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_by INTEGER REFERENCES users(id);
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_at TIMESTAMPTZ;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_reason VARCHAR(255);
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
+                    UPDATE monthly_inventory_items SET is_rectified = FALSE WHERE is_rectified IS NULL;
                 """))
                 conn.commit()
                 Base.metadata.create_all(bind=engine)

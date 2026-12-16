@@ -199,6 +199,7 @@ class PhysicalCount(Base):
     submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     count_type = Column(String(20), nullable=False) # 'CARTON', 'LOOSE', 'DISPLAY'
     quantity = Column(Integer, nullable=False)
+    expiry_date = Column(Date, nullable=True)
     change_reason_key = Column(String(50), nullable=True) # Required for display change
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -293,11 +294,17 @@ class Transfer(Base):
     status = Column(String(30), default="IN_TRANSIT") # 'DRAFT', 'IN_TRANSIT', 'APPROVED', 'DISCREPANCY'
     approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)
+    verified_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    verification_status = Column(String(30), nullable=True) # 'MATCHED' | 'DISCREPANCY'
+    verification_notes = Column(Text, nullable=True)
     notes = Column(Text, nullable=True)
 
     items = relationship("TransferItem", back_populates="transfer", cascade="all, delete-orphan")
     from_warehouse = relationship("Warehouse", foreign_keys=[from_warehouse_id])
     to_warehouse = relationship("Warehouse", foreign_keys=[to_warehouse_id])
+    approver = relationship("User", foreign_keys=[approved_by])
+    verifier = relationship("User", foreign_keys=[verified_by])
 
 class TransferItem(Base):
     __tablename__ = "transfer_items"
@@ -311,8 +318,13 @@ class TransferItem(Base):
     expiry_date = Column(Date, nullable=True)
     carton_packing = Column(Integer, default=1, nullable=False) # Carton Packing (How much Qty in a Carton)
     cartons_dispatched = Column(Integer, default=0, nullable=False) # Quantity of Cartons
-    dispatched_qty = Column(Integer, nullable=False) # Total Units (cartons * packing)
+    sent_loose_qty = Column(Integer, default=0, nullable=False) # Optional loose units sent
+    dispatched_qty = Column(Integer, nullable=False) # Total Units (cartons * packing + loose)
+    received_cartons = Column(Integer, nullable=True)
+    received_loose_qty = Column(Integer, nullable=True)
     received_qty = Column(Integer, nullable=True)
+    variance_units = Column(Integer, nullable=True)
+    verification_status = Column(String(20), nullable=True) # 'MATCHED' | 'SHORTAGE' | 'SURPLUS'
 
     transfer = relationship("Transfer", back_populates="items")
     product = relationship("Product")
@@ -397,10 +409,37 @@ class MonthlyInventoryItem(Base):
     variance = Column(Integer, default=0, nullable=False)
     remarks = Column(Text, nullable=True)
     is_physical_reset = Column(Boolean, default=False, nullable=False)
+    is_rectified = Column(Boolean, default=False, nullable=False)
+    rectified_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    rectified_at = Column(DateTime(timezone=True), nullable=True)
+    rectified_reason = Column(String(255), nullable=True)
+    rectified_carton_lots = Column(JSON, nullable=True)
+    rectified_loose_lots = Column(JSON, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     cycle = relationship("MonthlyInventoryCycle", back_populates="items")
     product = relationship("Product")
+    rectifier = relationship("User", foreign_keys=[rectified_by])
+    rectification_logs = relationship("MonthlyInventoryRectificationLog", back_populates="monthly_item", cascade="all, delete-orphan")
+
+
+class MonthlyInventoryRectificationLog(Base):
+    __tablename__ = "monthly_inventory_rectifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    monthly_item_id = Column(Integer, ForeignKey("monthly_inventory_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    performed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    performed_at = Column(DateTime(timezone=True), server_default=func.now())
+    reason = Column(String(255), nullable=True)
+    previous_values = Column(JSON, nullable=True)
+    new_values = Column(JSON, nullable=True)
+
+    cycle = relationship("MonthlyInventoryCycle")
+    monthly_item = relationship("MonthlyInventoryItem", back_populates="rectification_logs")
+    product = relationship("Product")
+    actor = relationship("User", foreign_keys=[performed_by])
 
 
 class SalesUploadLog(Base):

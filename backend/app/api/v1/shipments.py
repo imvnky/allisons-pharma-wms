@@ -12,7 +12,7 @@ from app.models.entities import (
 )
 from app.schemas.dto import (
     ShipmentArrivalCreate, ShipmentArrivalUpdate,
-    ShipmentArrivalDeleteRequest, TransferCreate
+    ShipmentArrivalDeleteRequest, TransferCreate, TransferVerifyApproveRequest
 )
 from app.api.v1.reconciliation import recalculate_record, sync_session_calculations
 from app.services.fefo_service import calculate_warehouse_fefo_state, allocate_transfer_fefo_splits
@@ -616,6 +616,7 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
         sku_val = i.product.sku if i.product else "GIFT"
 
         row = {
+            "id": i.id,
             "product_id": i.product_id,
             "sku": sku_val,
             "product_name": prod_name,
@@ -625,8 +626,13 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
             "expiry_date": str(i.expiry_date) if getattr(i, "expiry_date", None) else "",
             "carton_packing": packing,
             "cartons_dispatched": ctns,
+            "sent_loose_qty": getattr(i, "sent_loose_qty", 0) or 0,
             "dispatched_qty": i.dispatched_qty,
+            "received_cartons": getattr(i, "received_cartons", None),
+            "received_loose_qty": getattr(i, "received_loose_qty", None),
             "received_qty": i.received_qty,
+            "variance_units": getattr(i, "variance_units", None),
+            "verification_status": getattr(i, "verification_status", None),
         }
         if cat == "GIFT_ARTICLE":
             gift_items.append(row)
@@ -655,6 +661,10 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
         "notes": t.notes or "",
         "dispatched_at": str(t.dispatched_at),
         "approved_at": str(t.approved_at) if t.approved_at else None,
+        "verified_by_name": t.verifier.full_name if getattr(t, "verifier", None) else (t.approver.full_name if getattr(t, "approver", None) else None),
+        "verified_at": str(t.verified_at) if getattr(t, "verified_at", None) else (str(t.approved_at) if t.approved_at else None),
+        "verification_status": getattr(t, "verification_status", None) or ("MATCHED" if t.status == "APPROVED" else None),
+        "verification_notes": getattr(t, "verification_notes", None) or "",
         "medicine_cartons": med_cartons,
         "gift_cartons": gift_cartons,
         "total_cartons": med_cartons + gift_cartons,
@@ -839,6 +849,7 @@ def create_transfer(
 @router.post("/transfers/{transfer_id}/approve")
 def approve_transfer(
     transfer_id: int,
+    payload: Optional[TransferVerifyApproveRequest] = Body(default=None),
     current_user: User = Depends(require_permission("TRANSFERS", "APPROVE")),
     db: Session = Depends(get_db)
 ):
@@ -853,12 +864,62 @@ def approve_transfer(
     if transfer.status == "APPROVED":
         raise HTTPException(status_code=400, detail="Transfer has already been approved")
 
+    item_inputs = {it.item_id: it for it in (payload.items or [])} if payload and payload.items else {}
+    any_mismatch = False
+
+    for item in transfer.items:
+        cat = getattr(item, "item_category", None) or "MEDICINE"
+        packing = max(1, int(getattr(item, "carton_packing", 1) or 1))
+        sent_ctns = int(getattr(item, "cartons_dispatched", 0) or 0)
+        sent_loose = int(getattr(item, "sent_loose_qty", 0) or 0)
+        sent_units = int(item.dispatched_qty or 0)
+
+        if item.id in item_inputs:
+            inp = item_inputs[item.id]
+            rec_ctns = max(0, int(inp.received_cartons or 0))
+            rec_loose = max(0, int(inp.received_loose_qty or 0))
+            rec_units = (rec_ctns * packing + rec_loose) if cat == "MEDICINE" else (rec_ctns + rec_loose)
+        else:
+            rec_ctns = sent_ctns
+            rec_loose = sent_loose
+            rec_units = sent_units
+
+        variance = rec_units - sent_units
+        if variance == 0:
+            v_status = "MATCHED"
+        elif variance < 0:
+            v_status = "SHORTAGE"
+            any_mismatch = True
+        else:
+            v_status = "SURPLUS"
+            any_mismatch = True
+
+        item.received_cartons = rec_ctns
+        item.received_loose_qty = rec_loose
+        item.received_qty = rec_units
+        item.variance_units = variance
+        item.verification_status = v_status
+
+    clean_notes = (payload.verification_notes or "").strip() if payload and payload.verification_notes else ""
+    if any_mismatch and len(clean_notes) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Approver comments are required when verified received quantities do not match dispatched quantities."
+        )
+
     transfer.status = "APPROVED"
     transfer.approved_by = current_user.id
     transfer.approved_at = func.now()
-
-    for item in transfer.items:
-        item.received_qty = item.dispatched_qty
+    transfer.verified_by = current_user.id
+    transfer.verified_at = func.now()
+    transfer.verification_status = "DISCREPANCY" if any_mismatch else "MATCHED"
+    transfer.verification_notes = clean_notes or None
 
     db.commit()
-    return {"status": "success", "message": f"Transfer {transfer.transfer_number} approved and added to your stock!"}
+    db.refresh(transfer)
+    return {
+        "status": "success",
+        "verification_status": transfer.verification_status,
+        "message": f"Transfer {transfer.transfer_number} verified & approved ({transfer.verification_status})!",
+        "transfer": _serialize_transfer(transfer, current_user.warehouse_id),
+    }

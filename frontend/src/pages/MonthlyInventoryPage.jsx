@@ -1,9 +1,10 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
-import FefoExpiryBadges, { formatShortDate } from "../components/FefoExpiryBadges";
+import { formatShortDate } from "../components/FefoExpiryBadges";
 import {
   ClipboardCheck,
   Play,
@@ -15,8 +16,41 @@ import {
   Lock,
   Calendar,
   AlertTriangle,
-  History
+  History,
+  Edit3,
+  Plus,
+  Trash2,
+  X
 } from "lucide-react";
+
+function renderLotExpiryPills(lots = [], unitSuffix = "ctns") {
+  if (!lots || lots.length === 0) {
+    return <span className="text-slate-400 font-mono text-[11px]">—</span>;
+  }
+  return (
+    <div className="flex flex-col gap-1">
+      {lots.map((lt, idx) => {
+        const qty = unitSuffix === "ctns" ? (lt.cartons ?? 0) : (lt.loose ?? 0);
+        const isRect = lt.source === "RECTIFIED";
+        return (
+          <div
+            key={`${lt.expiry_date || "none"}-${idx}`}
+            className={`inline-flex items-center justify-between gap-2 px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold whitespace-nowrap ${
+              isRect
+                ? "bg-amber-50 text-amber-800 border-amber-300"
+                : "bg-indigo-50 text-indigo-800 border-indigo-200"
+            }`}
+          >
+            <span>{formatShortDate(lt.expiry_date)}</span>
+            <span className="opacity-85">
+              {qty} {unitSuffix}
+            </span>
+          </div>
+        );
+      })}
+    </div>
+  );
+}
 
 function getMonthBounds(ym) {
   if (!ym || !/^\d{4}-\d{2}$/.test(ym)) {
@@ -33,10 +67,18 @@ function getMonthBounds(ym) {
 
 export default function MonthlyInventoryPage() {
   const { user } = useAuth();
-  const { language } = useLanguage();
+  const { language, t } = useLanguage();
   const isPt = language === "pt";
-  const canManageCycles = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
-  const canUploadSales = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(user?.role?.code);
+  const roleCode = user?.role?.code || "";
+  const isSuperAdmin = roleCode === "SUPER_ADMIN";
+  const canManageCycles = ["SUPER_ADMIN", "HQ_ADMIN"].includes(roleCode);
+  const canUploadSales = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(roleCode);
+
+  const canRectifyCycle = (cycle) => {
+    if (!cycle) return false;
+    if (cycle.status === "COMPLETED") return isSuperAdmin;
+    return ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(roleCode);
+  };
 
   const initialMonth = new Date().toISOString().slice(0, 7);
   const initialBounds = getMonthBounds(initialMonth);
@@ -53,6 +95,68 @@ export default function MonthlyInventoryPage() {
   const [toggling, setToggling] = useState(false);
   const [showSalesModal, setShowSalesModal] = useState(false);
   const [search, setSearch] = useState("");
+  const [rectifyItem, setRectifyItem] = useState(null);
+  const [rectCartons, setRectCartons] = useState(0);
+  const [rectLoose, setRectLoose] = useState(0);
+  const [rectDisplay, setRectDisplay] = useState(0);
+  const [rectCartonLots, setRectCartonLots] = useState([]);
+  const [rectLooseLots, setRectLooseLots] = useState([]);
+  const [rectReason, setRectReason] = useState("");
+  const [rectifying, setRectifying] = useState(false);
+
+  function openRectifyModal(it) {
+    setRectifyItem(it);
+    setRectCartons(it.carton_count || 0);
+    setRectLoose(it.loose_count || 0);
+    setRectDisplay(it.display_count || 0);
+    setRectCartonLots(
+      (it.carton_expiry_lots || []).length > 0
+        ? it.carton_expiry_lots.map((l) => ({ expiry_date: l.expiry_date || "", cartons: l.cartons ?? 0 }))
+        : [{ expiry_date: "", cartons: it.carton_count || 0 }]
+    );
+    setRectLooseLots(
+      (it.loose_expiry_lots || []).length > 0
+        ? it.loose_expiry_lots.map((l) => ({ expiry_date: l.expiry_date || "", loose: l.loose ?? 0 }))
+        : it.loose_count > 0
+        ? [{ expiry_date: "", loose: it.loose_count || 0 }]
+        : []
+    );
+    setRectReason("");
+  }
+
+  async function handleSaveRectify(e) {
+    e.preventDefault();
+    if (!rectifyItem || !sheetData?.cycle?.id) return;
+    if (!rectReason.trim() || rectReason.trim().length < 3) {
+      alert(isPt ? "Introduza o motivo da retificação (mín. 3 caracteres)." : "Please provide a clear Rectification Reason (min 3 characters).");
+      return;
+    }
+    setRectifying(true);
+    try {
+      await apiRequest(
+        `/inventory-cycles/${sheetData.cycle.id}/items/${rectifyItem.item_id}/rectify`,
+        "POST",
+        {
+          carton_count: parseInt(rectCartons, 10) || 0,
+          loose_count: parseInt(rectLoose, 10) || 0,
+          display_count: parseInt(rectDisplay, 10) || 0,
+          carton_lots: rectCartonLots
+            .filter((l) => l.expiry_date || (parseInt(l.cartons, 10) || 0) > 0)
+            .map((l) => ({ expiry_date: l.expiry_date || null, cartons: parseInt(l.cartons, 10) || 0 })),
+          loose_lots: rectLooseLots
+            .filter((l) => l.expiry_date || (parseInt(l.loose, 10) || 0) > 0)
+            .map((l) => ({ expiry_date: l.expiry_date || null, loose: parseInt(l.loose, 10) || 0 })),
+          reason: rectReason.trim(),
+        }
+      );
+      setRectifyItem(null);
+      await loadCycleSheet(sheetData.cycle.id);
+    } catch (err) {
+      alert((isPt ? "Erro ao retificar: " : "Rectification error: ") + err.message);
+    } finally {
+      setRectifying(false);
+    }
+  }
 
   useEffect(() => {
     loadStatus();
@@ -393,38 +497,55 @@ export default function MonthlyInventoryPage() {
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                     <th className="py-3 px-3">Product</th>
-                    <th className="py-3 px-3">{isPt ? "Validade (FEFO)" : "Expiry (FEFO)"}</th>
                     <th className="py-3 px-3 text-right">Opening</th>
                     <th className="py-3 px-3 text-right">Month In</th>
                     <th className="py-3 px-3 text-right">Month Out</th>
                     <th className="py-3 px-3 text-right">Monthly Sales</th>
                     <th className="py-3 px-3 text-right">Book Stock</th>
                     <th className="py-3 px-3 text-center">Cartons</th>
+                    <th className="py-3 px-3 min-w-[140px]">{isPt ? "Validade" : "Expiry"}</th>
                     <th className="py-3 px-3 text-center">Loose</th>
+                    <th className="py-3 px-3 min-w-[140px]">{isPt ? "Validade" : "Expiry"}</th>
                     <th className="py-3 px-3 text-center">Display</th>
                     <th className="py-3 px-3 text-right">Physical</th>
                     <th className="py-3 px-3 text-right">Variance</th>
+                    {canRectifyCycle(sheetData.cycle) && (
+                      <th className="py-3 px-3 text-right">{t("common.actions", "Actions")}</th>
+                    )}
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
                   {filteredItems.map((it) => (
-                    <tr key={it.item_id} className="hover:bg-slate-50/60">
+                    <tr key={it.item_id} className="hover:bg-slate-50/60 align-top">
                       <td className="py-2.5 px-3">
-                        <div className="font-bold text-slate-900">{it.product_name}</div>
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className="font-bold text-slate-900">{it.product_name}</span>
+                          {it.is_rectified && (
+                            <span
+                              title={it.rectified_reason ? `${it.rectified_by_name}: ${it.rectified_reason}` : undefined}
+                              className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-black whitespace-nowrap"
+                            >
+                              {t("monthly.rectifiedByPrefix", "Rectified by:")} {it.rectified_by_name || "Admin"}
+                            </span>
+                          )}
+                        </div>
                         <div className="text-[10px] font-mono text-slate-400">
                           {it.sku} • {it.units_per_carton}/ctn
                         </div>
-                      </td>
-                      <td className="py-2.5 px-3 min-w-[165px]">
-                        <FefoExpiryBadges lots={it.expiry_lots} isPt={isPt} showCartons={true} />
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono">{it.opening_stock.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono text-emerald-700">+{it.arrivals_qty.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono text-amber-700">-{it.transfers_qty.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-indigo-700">{it.sales_qty.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold">{it.book_stock.toLocaleString()}</td>
-                      <td className="py-2.5 px-3 text-center font-mono">{it.carton_count}</td>
-                      <td className="py-2.5 px-3 text-center font-mono">{it.loose_count}</td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold">{it.carton_count}</td>
+                      <td className="py-2.5 px-3">
+                        {renderLotExpiryPills(it.carton_expiry_lots, isPt ? "cxs" : "ctns")}
+                      </td>
+                      <td className="py-2.5 px-3 text-center font-mono font-bold">{it.loose_count}</td>
+                      <td className="py-2.5 px-3">
+                        {renderLotExpiryPills(it.loose_expiry_lots, isPt ? "un" : "pcs")}
+                      </td>
                       <td className="py-2.5 px-3 text-center font-mono">{it.display_count}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-black text-slate-900">{it.physical_stock.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold">
@@ -440,6 +561,18 @@ export default function MonthlyInventoryPage() {
                           {it.variance > 0 ? `+${it.variance}` : it.variance}
                         </span>
                       </td>
+                      {canRectifyCycle(sheetData.cycle) && (
+                        <td className="py-2.5 px-3 text-right">
+                          <button
+                            type="button"
+                            onClick={() => openRectifyModal(it)}
+                            className="px-2.5 py-1 rounded-lg border border-amber-200 bg-amber-50 hover:bg-amber-100 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit3 className="w-3 h-3" />
+                            <span>{t("monthly.rectifyBtn", "Rectify")}</span>
+                          </button>
+                        </td>
+                      )}
                     </tr>
                   ))}
                 </tbody>
@@ -537,6 +670,258 @@ export default function MonthlyInventoryPage() {
             loadCycleSheet(sheetData.cycle.id);
           }}
         />
+      )}
+
+      {/* Monthly Physical Inventory Rectification Modal */}
+      {rectifyItem && createPortal(
+        <div
+          onClick={() => !rectifying && setRectifyItem(null)}
+          className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+        >
+          <form
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleSaveRectify}
+            className="bento-card max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[90vh] overflow-y-auto text-xs"
+          >
+            <div className="flex items-start justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <Edit3 className="w-4 h-4 text-amber-600" />
+                  <span>{t("monthly.rectifyModalTitle", "Rectify Physical Count & Expiry")}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  <strong>{rectifyItem.product_name}</strong> ({rectifyItem.sku}) • {rectifyItem.units_per_carton}/ctn
+                </p>
+              </div>
+              <button
+                type="button"
+                disabled={rectifying}
+                onClick={() => setRectifyItem(null)}
+                className="p-1 text-slate-400 hover:text-slate-700 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {t("common.cartons", "Cartons")}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={rectCartons}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRectCartons(val);
+                    const num = Math.max(0, parseInt(val, 10) || 0);
+                    setRectCartonLots((prev) =>
+                      prev.length === 1 ? [{ ...prev[0], cartons: num }] : prev
+                    );
+                  }}
+                  className="w-full px-3 py-1.5 border border-slate-200 rounded-xl font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {t("monthly.looseCol", "Loose Units")}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={rectLoose}
+                  onChange={(e) => {
+                    const val = e.target.value;
+                    setRectLoose(val);
+                    const num = Math.max(0, parseInt(val, 10) || 0);
+                    setRectLooseLots((prev) =>
+                      prev.length === 1 ? [{ ...prev[0], loose: num }] : prev
+                    );
+                  }}
+                  className="w-full px-3 py-1.5 border border-slate-200 rounded-xl font-mono font-bold"
+                />
+              </div>
+              <div>
+                <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                  {t("monthly.displayCol", "Display Units")}
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={rectDisplay}
+                  onChange={(e) => setRectDisplay(e.target.value)}
+                  className="w-full px-3 py-1.5 border border-slate-200 rounded-xl font-mono font-bold"
+                />
+              </div>
+            </div>
+
+            {/* Carton Expiry Lots */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-800">{t("monthly.cartonExpiryLots", "Carton Expiry Lots")}</span>
+                <button
+                  type="button"
+                  onClick={() => setRectCartonLots((prev) => [...prev, { expiry_date: "", cartons: 0 }])}
+                  className="text-[11px] font-bold text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{t("openingStock.addAnotherExpiry", "Add lot")}</span>
+                </button>
+              </div>
+              {rectCartonLots.map((lt, idx) => (
+                <div key={idx} className="flex items-center gap-2">
+                  <input
+                    type="date"
+                    value={lt.expiry_date || ""}
+                    onChange={(e) =>
+                      setRectCartonLots((prev) =>
+                        prev.map((r, i) => (i === idx ? { ...r, expiry_date: e.target.value } : r))
+                      )
+                    }
+                    className="px-2.5 py-1 border border-slate-200 rounded-lg bg-white font-mono"
+                  />
+                  <input
+                    type="number"
+                    min="0"
+                    placeholder="Cartons"
+                    value={lt.cartons}
+                    onChange={(e) => {
+                      const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                      setRectCartonLots((prev) => {
+                        const next = prev.map((r, i) => (i === idx ? { ...r, cartons: val } : r));
+                        setRectCartons(next.reduce((s, r) => s + (parseInt(r.cartons, 10) || 0), 0));
+                        return next;
+                      });
+                    }}
+                    className="w-28 px-2.5 py-1 border border-slate-200 rounded-lg bg-white font-mono font-bold text-right"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setRectCartonLots((prev) => prev.filter((_, i) => i !== idx))}
+                    className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            {/* Loose Expiry Lots */}
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="font-bold text-slate-800">{t("monthly.looseExpiryLots", "Loose Expiry Lots")}</span>
+                <button
+                  type="button"
+                  onClick={() => setRectLooseLots((prev) => [...prev, { expiry_date: "", loose: 0 }])}
+                  className="text-[11px] font-bold text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
+                >
+                  <Plus className="w-3 h-3" />
+                  <span>{t("openingStock.addAnotherExpiry", "Add lot")}</span>
+                </button>
+              </div>
+              {rectLooseLots.length === 0 ? (
+                <div className="text-[11px] text-slate-400">No loose expiry lots added.</div>
+              ) : (
+                rectLooseLots.map((lt, idx) => (
+                  <div key={idx} className="flex items-center gap-2">
+                    <input
+                      type="date"
+                      value={lt.expiry_date || ""}
+                      onChange={(e) =>
+                        setRectLooseLots((prev) =>
+                          prev.map((r, i) => (i === idx ? { ...r, expiry_date: e.target.value } : r))
+                        )
+                      }
+                      className="px-2.5 py-1 border border-slate-200 rounded-lg bg-white font-mono"
+                    />
+                    <input
+                      type="number"
+                      min="0"
+                      placeholder="Loose pcs"
+                      value={lt.loose}
+                      onChange={(e) => {
+                        const val = Math.max(0, parseInt(e.target.value, 10) || 0);
+                        setRectLooseLots((prev) => {
+                          const next = prev.map((r, i) => (i === idx ? { ...r, loose: val } : r));
+                          setRectLoose(next.reduce((s, r) => s + (parseInt(r.loose, 10) || 0), 0));
+                          return next;
+                        });
+                      }}
+                      className="w-28 px-2.5 py-1 border border-slate-200 rounded-lg bg-white font-mono font-bold text-right"
+                    />
+                    <button
+                      type="button"
+                      onClick={() => setRectLooseLots((prev) => prev.filter((_, i) => i !== idx))}
+                      className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                ))
+              )}
+            </div>
+
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                {t("monthly.rectifyReasonLabel", "Rectification Reason / Audit Note")} <span className="text-rose-500">*</span>
+              </label>
+              <textarea
+                rows={2}
+                required
+                value={rectReason}
+                onChange={(e) => setRectReason(e.target.value)}
+                placeholder={t("monthly.rectifyReasonPlaceholder", "e.g., Recounted pallet #3 after cycle audit...")}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white"
+              />
+            </div>
+
+            {rectifyItem.rectification_logs?.length > 0 && (
+              <div className="p-3 rounded-xl bg-amber-50/60 border border-amber-200 space-y-1.5">
+                <div className="text-[11px] font-black text-amber-900">
+                  {t("monthly.rectifyAuditHistory", "Previous Rectification Audit")}
+                </div>
+                {rectifyItem.rectification_logs.map((lg) => (
+                  <div key={lg.id} className="text-[11px] text-slate-700 border-t border-amber-200/70 pt-1">
+                    <span className="font-bold">{t("monthly.rectifiedByPrefix", "Rectified by:")} {lg.actor_name}</span>{" "}
+                    <span className="font-mono text-[10px] text-slate-500">({lg.performed_at})</span> — {lg.reason}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            <div className="flex items-center justify-between pt-2 border-t border-slate-100">
+              <div className="text-[11px] font-mono text-slate-600">
+                New Physical:{" "}
+                <strong className="text-indigo-700">
+                  {(
+                    (parseInt(rectCartons, 10) || 0) * (rectifyItem.units_per_carton || 1) +
+                    (parseInt(rectLoose, 10) || 0) +
+                    (parseInt(rectDisplay, 10) || 0)
+                  ).toLocaleString()}
+                </strong>
+              </div>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={rectifying}
+                  onClick={() => setRectifyItem(null)}
+                  className="px-4 py-2 rounded-xl border border-slate-200 font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  {t("common.cancel", "Cancel")}
+                </button>
+                <button
+                  type="submit"
+                  disabled={rectifying}
+                  className="px-4 py-2 rounded-xl bg-amber-600 hover:bg-amber-700 text-white font-bold cursor-pointer disabled:opacity-60"
+                >
+                  {rectifying ? t("common.saving", "Saving...") : t("monthly.saveRectifyBtn", "Save Rectification")}
+                </button>
+              </div>
+            </div>
+          </form>
+        </div>,
+        document.body
       )}
     </div>
   );

@@ -884,12 +884,20 @@ export default function OpeningStockSetupPage() {
                           </div>
                         )}
                         {(lg.diff.changed_items || []).map((ci) => (
-                          <div key={ci.sku} className="text-slate-700">
-                            <span className="font-bold">{ci.sku}</span> ({ci.product_name}): {ci.old_units} &rarr;{" "}
-                            <span className="font-bold">{ci.new_units}</span>{" "}
-                            <span className={ci.delta >= 0 ? "text-emerald-700" : "text-rose-700"}>
-                              ({ci.delta >= 0 ? `+${ci.delta}` : ci.delta})
+                          <div key={ci.sku} className="text-slate-700 flex flex-wrap items-center gap-2">
+                            <span>
+                              <span className="font-bold">{ci.sku}</span> ({ci.product_name}): {ci.old_units} &rarr;{" "}
+                              <span className="font-bold">{ci.new_units}</span>{" "}
+                              <span className={ci.delta >= 0 ? "text-emerald-700" : "text-rose-700"}>
+                                ({ci.delta >= 0 ? `+${ci.delta}` : ci.delta})
+                              </span>
                             </span>
+                            {ci.expiry_changed && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px]">
+                                Expiry: {ci.old_expiry || "—"} &rarr; {ci.new_expiry || "—"}
+                                {ci.new_lots?.length > 1 ? ` (${ci.new_lots.length} lots)` : ""}
+                              </span>
+                            )}
                           </div>
                         ))}
                       </div>

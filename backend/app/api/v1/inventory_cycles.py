@@ -11,10 +11,11 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
     User, Warehouse, Product, ProductCodeAlias,
-    MonthlyInventoryCycle, MonthlyInventoryItem, SalesUploadLog,
+    MonthlyInventoryCycle, MonthlyInventoryItem, MonthlyInventoryRectificationLog, SalesUploadLog,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem,
     Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock
 )
+from app.schemas.dto import MonthlyItemRectifyRequest
 from app.services.excel_sales_parser import parse_sales_excel
 from app.services.fefo_service import calculate_warehouse_fefo_state
 
@@ -108,28 +109,29 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
         ).scalar() or 0
         it.transfers_qty = outward_trf
 
-        # 3. Physical counts linked to this monthly cycle
-        carton_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-            PhysicalCount.monthly_cycle_id == cycle.id,
-            PhysicalCount.product_id == it.product_id,
-            PhysicalCount.count_type == "CARTON"
-        ).scalar() or 0
-        it.carton_count = carton_sum
+        # 3. Physical counts linked to this monthly cycle (preserve manual rectifications!)
+        if not getattr(it, "is_rectified", False):
+            carton_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
+                PhysicalCount.monthly_cycle_id == cycle.id,
+                PhysicalCount.product_id == it.product_id,
+                PhysicalCount.count_type == "CARTON"
+            ).scalar() or 0
+            it.carton_count = carton_sum
 
-        loose_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-            PhysicalCount.monthly_cycle_id == cycle.id,
-            PhysicalCount.product_id == it.product_id,
-            PhysicalCount.count_type == "LOOSE"
-        ).scalar() or 0
-        it.loose_count = loose_sum
+            loose_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
+                PhysicalCount.monthly_cycle_id == cycle.id,
+                PhysicalCount.product_id == it.product_id,
+                PhysicalCount.count_type == "LOOSE"
+            ).scalar() or 0
+            it.loose_count = loose_sum
 
-        display_entry = db.query(PhysicalCount).filter(
-            PhysicalCount.monthly_cycle_id == cycle.id,
-            PhysicalCount.product_id == it.product_id,
-            PhysicalCount.count_type == "DISPLAY"
-        ).order_by(PhysicalCount.created_at.desc()).first()
-        if display_entry:
-            it.display_count = display_entry.quantity
+            display_entry = db.query(PhysicalCount).filter(
+                PhysicalCount.monthly_cycle_id == cycle.id,
+                PhysicalCount.product_id == it.product_id,
+                PhysicalCount.count_type == "DISPLAY"
+            ).order_by(PhysicalCount.created_at.desc()).first()
+            if display_entry:
+                it.display_count = display_entry.quantity
 
         _recalc_monthly_item(it, it.product)
 
@@ -449,12 +451,120 @@ def get_monthly_cycle_sheet(
         db, cycle.warehouse_id, as_of_date=as_of, include_depleted=False, include_undated=False
     )
 
+    # Gather physical floor count expiries grouped by (product_id, count_type, expiry_date)
+    count_rows = (
+        db.query(PhysicalCount)
+        .filter(PhysicalCount.monthly_cycle_id == cycle.id)
+        .order_by(PhysicalCount.expiry_date.asc().nullslast(), PhysicalCount.id.asc())
+        .all()
+    )
+    counted_carton_lots: Dict[int, Dict[str, int]] = {}
+    counted_loose_lots: Dict[int, Dict[str, int]] = {}
+    for pc in count_rows:
+        exp_key = str(pc.expiry_date) if getattr(pc, "expiry_date", None) else ""
+        if pc.count_type == "CARTON":
+            bucket = counted_carton_lots.setdefault(pc.product_id, {})
+            bucket[exp_key] = bucket.get(exp_key, 0) + int(pc.quantity or 0)
+        elif pc.count_type == "LOOSE":
+            bucket = counted_loose_lots.setdefault(pc.product_id, {})
+            bucket[exp_key] = bucket.get(exp_key, 0) + int(pc.quantity or 0)
+
+    # Pre-load rectification logs per item
+    rect_logs_by_item: Dict[int, List[Dict[str, Any]]] = {}
+    for lg in (
+        db.query(MonthlyInventoryRectificationLog)
+        .filter(MonthlyInventoryRectificationLog.cycle_id == cycle.id)
+        .order_by(MonthlyInventoryRectificationLog.id.desc())
+        .all()
+    ):
+        rect_logs_by_item.setdefault(lg.monthly_item_id, []).append({
+            "id": lg.id,
+            "actor_name": lg.actor.full_name if lg.actor else "Admin",
+            "performed_at": str(lg.performed_at) if lg.performed_at else "",
+            "reason": lg.reason or "",
+            "previous_values": lg.previous_values,
+            "new_values": lg.new_values,
+        })
+
     items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
     rows = []
     for it in items:
+        pid = it.product.id
+        pack = max(1, int(it.product.units_per_carton or 1))
+        fefo_lots = fefo_map.get(pid, [])
+
+        # Cartons expiry breakdown: Rectified -> Floor Counted -> FEFO fallback
+        if getattr(it, "is_rectified", False) and getattr(it, "rectified_carton_lots", None) is not None:
+            c_exp_lots = [
+                {
+                    "expiry_date": l.get("expiry_date") or None,
+                    "cartons": int(l.get("cartons") or 0),
+                    "units": int(l.get("cartons") or 0) * pack,
+                    "source": "RECTIFIED",
+                }
+                for l in (it.rectified_carton_lots or [])
+                if l.get("expiry_date") or int(l.get("cartons") or 0) > 0
+            ]
+        elif counted_carton_lots.get(pid):
+            c_exp_lots = [
+                {
+                    "expiry_date": exp_k or None,
+                    "cartons": qty,
+                    "units": qty * pack,
+                    "source": "COUNTED",
+                }
+                for exp_k, qty in sorted(counted_carton_lots[pid].items(), key=lambda x: x[0] or "9999-12-31")
+                if exp_k or qty > 0
+            ]
+        else:
+            c_exp_lots = [
+                {
+                    "expiry_date": l.get("expiry_date"),
+                    "cartons": int(l.get("remaining_cartons") or 0),
+                    "units": int(l.get("remaining_cartons") or 0) * pack,
+                    "source": "FEFO",
+                    "urgency": l.get("urgency"),
+                }
+                for l in fefo_lots
+                if int(l.get("remaining_cartons") or 0) > 0
+            ]
+
+        # Loose expiry breakdown: Rectified -> Floor Counted -> FEFO fallback
+        if getattr(it, "is_rectified", False) and getattr(it, "rectified_loose_lots", None) is not None:
+            l_exp_lots = [
+                {
+                    "expiry_date": l.get("expiry_date") or None,
+                    "loose": int(l.get("loose") or 0),
+                    "source": "RECTIFIED",
+                }
+                for l in (it.rectified_loose_lots or [])
+                if l.get("expiry_date") or int(l.get("loose") or 0) > 0
+            ]
+        elif counted_loose_lots.get(pid):
+            l_exp_lots = [
+                {
+                    "expiry_date": exp_k or None,
+                    "loose": qty,
+                    "source": "COUNTED",
+                }
+                for exp_k, qty in sorted(counted_loose_lots[pid].items(), key=lambda x: x[0] or "9999-12-31")
+                if exp_k or qty > 0
+            ]
+        else:
+            l_exp_lots = [
+                {
+                    "expiry_date": l.get("expiry_date"),
+                    "loose": int(l.get("loose_units") or 0),
+                    "source": "FEFO",
+                    "urgency": l.get("urgency"),
+                }
+                for l in fefo_lots
+                if int(l.get("loose_units") or 0) > 0
+            ]
+
         rows.append({
             "item_id": it.id,
-            "product_id": it.product.id,
+            "product_id": pid,
             "sku": it.product.sku,
             "product_name": it.product.name,
             "product_type": it.product.product_type or "Medicines",
@@ -471,7 +581,14 @@ def get_monthly_cycle_sheet(
             "physical_stock": it.physical_stock,
             "variance": it.variance,
             "remarks": it.remarks or "",
-            "expiry_lots": fefo_map.get(it.product.id, []),
+            "expiry_lots": fefo_lots,
+            "carton_expiry_lots": c_exp_lots,
+            "loose_expiry_lots": l_exp_lots,
+            "is_rectified": bool(getattr(it, "is_rectified", False)),
+            "rectified_by_name": it.rectifier.full_name if getattr(it, "rectifier", None) else None,
+            "rectified_at": str(it.rectified_at) if getattr(it, "rectified_at", None) else None,
+            "rectified_reason": getattr(it, "rectified_reason", None) or "",
+            "rectification_logs": rect_logs_by_item.get(it.id, []),
         })
 
     return {
@@ -601,4 +718,181 @@ def commit_monthly_sales_excel(
         "unmatched_rows": unmatched,
         "total_units_sold": total_units,
         "message": f"Monthly sales Excel applied ({total_units:,} units across {matched} products)."
+    }
+
+
+@router.post("/{cycle_id}/items/{item_id}/rectify")
+def rectify_monthly_inventory_item(
+    cycle_id: int,
+    item_id: int,
+    payload: MonthlyItemRectifyRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Rectifies Cartons, Loose, Display, and lot-wise Expiries for a monthly inventory item.
+    RBAC:
+      - ACTIVE cycle: SUPER_ADMIN, HQ_ADMIN, SUPERVISOR (own warehouse only)
+      - COMPLETED cycle: SUPER_ADMIN ONLY
+    """
+    role_code = current_user.role.code if current_user.role else ""
+    cycle = db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.id == cycle_id).first()
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Monthly inventory cycle not found.")
+
+    if cycle.status == "COMPLETED":
+        if role_code != "SUPER_ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin can rectify a COMPLETED monthly inventory cycle."
+            )
+    else:
+        if role_code not in ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin, HQ Admin, or Warehouse Supervisor can rectify active monthly counts."
+            )
+        if role_code == "SUPERVISOR" and current_user.warehouse_id != cycle.warehouse_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Supervisors may only rectify monthly counts for their assigned warehouse."
+            )
+
+    item = db.query(MonthlyInventoryItem).filter(
+        MonthlyInventoryItem.id == item_id,
+        MonthlyInventoryItem.cycle_id == cycle.id
+    ).first()
+    if not item:
+        raise HTTPException(status_code=404, detail="Monthly inventory item not found.")
+
+    prev_snapshot = {
+        "carton_count": item.carton_count,
+        "loose_count": item.loose_count,
+        "display_count": item.display_count,
+        "physical_stock": item.physical_stock,
+        "variance": item.variance,
+        "carton_lots": getattr(item, "rectified_carton_lots", None) or [],
+        "loose_lots": getattr(item, "rectified_loose_lots", None) or [],
+    }
+
+    # Normalize lot lists if supplied
+    c_lots_clean = None
+    if payload.carton_lots is not None:
+        c_lots_clean = [
+            {
+                "expiry_date": str(lt.expiry_date) if lt.expiry_date else None,
+                "cartons": max(0, int(lt.cartons or 0)),
+            }
+            for lt in payload.carton_lots
+            if (lt.expiry_date is not None or int(lt.cartons or 0) > 0)
+        ]
+
+    l_lots_clean = None
+    if payload.loose_lots is not None:
+        l_lots_clean = [
+            {
+                "expiry_date": str(lt.expiry_date) if lt.expiry_date else None,
+                "loose": max(0, int(lt.loose or 0)),
+            }
+            for lt in payload.loose_lots
+            if (lt.expiry_date is not None or int(lt.loose or 0) > 0)
+        ]
+
+    if payload.carton_count is not None:
+        item.carton_count = max(0, int(payload.carton_count))
+    elif c_lots_clean is not None and len(c_lots_clean) > 0:
+        item.carton_count = sum(lt["cartons"] for lt in c_lots_clean)
+
+    if payload.loose_count is not None:
+        item.loose_count = max(0, int(payload.loose_count))
+    elif l_lots_clean is not None and len(l_lots_clean) > 0:
+        item.loose_count = sum(lt["loose"] for lt in l_lots_clean)
+
+    if payload.display_count is not None:
+        item.display_count = max(0, int(payload.display_count))
+
+    if c_lots_clean is not None:
+        item.rectified_carton_lots = c_lots_clean
+    if l_lots_clean is not None:
+        item.rectified_loose_lots = l_lots_clean
+
+    _recalc_monthly_item(item, item.product)
+
+    clean_reason = (payload.reason or "").strip()[:255] or "Inventory Rectification"
+    item.is_rectified = True
+    item.rectified_by = current_user.id
+    item.rectified_at = func.now()
+    item.rectified_reason = clean_reason
+
+    new_snapshot = {
+        "carton_count": item.carton_count,
+        "loose_count": item.loose_count,
+        "display_count": item.display_count,
+        "physical_stock": item.physical_stock,
+        "variance": item.variance,
+        "carton_lots": item.rectified_carton_lots or [],
+        "loose_lots": item.rectified_loose_lots or [],
+    }
+
+    db.add(MonthlyInventoryRectificationLog(
+        cycle_id=cycle.id,
+        monthly_item_id=item.id,
+        product_id=item.product_id,
+        performed_by=current_user.id,
+        reason=clean_reason,
+        previous_values=prev_snapshot,
+        new_values=new_snapshot,
+    ))
+
+    # If cycle was COMPLETED and finalized a Daily session, keep that reset record and open subsequent days aligned
+    if cycle.status == "COMPLETED":
+        from app.api.v1.reconciliation import recalculate_record
+        reset_sessions = db.query(InventorySession).filter(
+            InventorySession.warehouse_id == cycle.warehouse_id,
+            InventorySession.audit_cycle_number == cycle.cycle_code,
+        ).all()
+        for rs in reset_sessions:
+            rec = db.query(DailyReconciliationRecord).filter(
+                DailyReconciliationRecord.session_id == rs.id,
+                DailyReconciliationRecord.product_id == item.product_id,
+            ).first()
+            if rec:
+                rec.carton_count = item.carton_count
+                rec.loose_count = item.loose_count
+                rec.display_count = item.display_count
+                rec.physical_stock = item.physical_stock
+                rec.difference = item.physical_stock - rec.required_stock
+
+            # Cascade opening_stock forward through open subsequent daily sessions until next INVENTORY_DONE
+            next_sessions = (
+                db.query(InventorySession)
+                .filter(
+                    InventorySession.warehouse_id == cycle.warehouse_id,
+                    InventorySession.audit_date > rs.audit_date,
+                )
+                .order_by(InventorySession.audit_date.asc())
+                .all()
+            )
+            carry_opening = item.physical_stock
+            for ns in next_sessions:
+                if ns.status == "INVENTORY_DONE":
+                    break
+                nrec = db.query(DailyReconciliationRecord).filter(
+                    DailyReconciliationRecord.session_id == ns.id,
+                    DailyReconciliationRecord.product_id == item.product_id,
+                ).first()
+                if nrec:
+                    nrec.opening_stock = carry_opening
+                    recalculate_record(nrec, item.product)
+                    carry_opening = nrec.required_stock
+
+    db.commit()
+    db.refresh(item)
+    return {
+        "status": "success",
+        "item_id": item.id,
+        "rectified_by_name": current_user.full_name,
+        "physical_stock": item.physical_stock,
+        "variance": item.variance,
+        "message": f"Rectified {item.product.name} ({cycle.cycle_code}) — Rectified by {current_user.full_name}",
     }

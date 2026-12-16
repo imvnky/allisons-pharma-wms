@@ -23,10 +23,16 @@ class UserCreate(BaseModel):
 class PasswordReset(BaseModel):
     new_password: str
 
+class CountEntryInput(BaseModel):
+    quantity: int
+    expiry_date: Optional[date] = None
+
 class CountSubmission(BaseModel):
     product_id: int
     count_type: str # 'CARTON', 'LOOSE', 'DISPLAY'
-    quantity: int
+    quantity: Optional[int] = None
+    expiry_date: Optional[date] = None
+    entries: Optional[List[CountEntryInput]] = None
     change_reason_key: Optional[str] = None
 
 class SalesUpdateRequest(BaseModel):
@@ -147,4 +153,30 @@ class OpeningStockSaveRequest(BaseModel):
 
 class OpeningStockUnlockRequest(BaseModel):
     reason: str
+
+
+class TransferItemVerifyInput(BaseModel):
+    item_id: int
+    received_cartons: int = 0
+    received_loose_qty: int = 0
+
+
+class TransferVerifyApproveRequest(BaseModel):
+    items: Optional[List[TransferItemVerifyInput]] = None
+    verification_notes: Optional[str] = None
+
+
+class MonthlyRectifyLotInput(BaseModel):
+    expiry_date: Optional[date] = None
+    cartons: Optional[int] = None
+    loose: Optional[int] = None
+
+
+class MonthlyItemRectifyRequest(BaseModel):
+    carton_count: Optional[int] = None
+    loose_count: Optional[int] = None
+    display_count: Optional[int] = None
+    carton_lots: Optional[List[MonthlyRectifyLotInput]] = None
+    loose_lots: Optional[List[MonthlyRectifyLotInput]] = None
+    reason: Optional[str] = "Manual Inventory Rectification"
 

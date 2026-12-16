@@ -71,15 +71,31 @@ def _build_opening_snapshot(
     opening_date: Optional[date],
     opening_map: Dict[int, WarehouseOpeningStock],
     product_map: Dict[int, Product],
+    lots_map: Optional[Dict[int, List[WarehouseOpeningStockLot]]] = None,
 ) -> Dict[str, Any]:
     sku_totals: Dict[str, Any] = {}
     for pid, row in opening_map.items():
         prod = product_map.get(pid)
-        if prod and row.total_units > 0:
+        p_lots = (lots_map or {}).get(pid, [])
+        lot_list = [
+            {
+                "batch_number": l.batch_number or "",
+                "expiry_date": str(l.expiry_date) if l.expiry_date else None,
+                "total_units": int(l.total_units or 0),
+            }
+            for l in p_lots
+            if int(l.total_units or 0) > 0
+        ]
+        lot_list.sort(key=lambda x: (x["expiry_date"] or "9999-12-31", x["batch_number"]))
+        row_exp = str(row.expiry_date) if getattr(row, "expiry_date", None) else None
+        if prod and (row.total_units > 0 or row_exp or lot_list):
             sku_totals[prod.sku] = {
                 "product_id": pid,
                 "product_name": prod.name,
                 "total_units": row.total_units,
+                "expiry_date": row_exp,
+                "batch_number": getattr(row, "batch_number", None) or "",
+                "lots": lot_list,
             }
     return {
         "opening_date": str(opening_date) if opening_date else None,
@@ -102,16 +118,27 @@ def _compute_snapshot_diff(
     all_skus = sorted(set(prev_skus.keys()) | set(new_skus.keys()))
     changed_items = []
     for sku in all_skus:
-        old_u = int((prev_skus.get(sku) or {}).get("total_units") or 0)
-        new_u = int((new_skus.get(sku) or {}).get("total_units") or 0)
-        if old_u != new_u:
-            name = (new_skus.get(sku) or prev_skus.get(sku) or {}).get("product_name") or sku
+        old_obj = prev_skus.get(sku) or {}
+        new_obj = new_skus.get(sku) or {}
+        old_u = int(old_obj.get("total_units") or 0)
+        new_u = int(new_obj.get("total_units") or 0)
+        old_exp = old_obj.get("expiry_date")
+        new_exp = new_obj.get("expiry_date")
+        old_lots = old_obj.get("lots") or []
+        new_lots = new_obj.get("lots") or []
+        if old_u != new_u or old_exp != new_exp or old_lots != new_lots:
+            name = (new_obj or old_obj).get("product_name") or sku
             changed_items.append({
                 "sku": sku,
                 "product_name": name,
                 "old_units": old_u,
                 "new_units": new_u,
                 "delta": new_u - old_u,
+                "old_expiry": old_exp,
+                "new_expiry": new_exp,
+                "expiry_changed": (old_exp != new_exp or old_lots != new_lots),
+                "old_lots": old_lots,
+                "new_lots": new_lots,
             })
     return {
         "date_changed": prev_date != new_date,
@@ -440,7 +467,12 @@ def unlock_warehouse_opening_stock(
             WarehouseOpeningStock.warehouse_id == warehouse_id
         ).all()
     }
-    snap = _build_opening_snapshot(wh.opening_stock_date, existing_map, product_map)
+    unlock_lots_map: Dict[int, List[WarehouseOpeningStockLot]] = {}
+    for lot in db.query(WarehouseOpeningStockLot).filter(
+        WarehouseOpeningStockLot.warehouse_id == warehouse_id
+    ).all():
+        unlock_lots_map.setdefault(lot.product_id, []).append(lot)
+    snap = _build_opening_snapshot(wh.opening_stock_date, existing_map, product_map, unlock_lots_map)
 
     db.add(WarehouseOpeningStockAuditLog(
         warehouse_id=wh.id,
@@ -761,7 +793,12 @@ def save_warehouse_opening_stock(
             previous_opening_date=prev_locked_date,
         )
 
-        new_snap = _build_opening_snapshot(payload.opening_date, existing_map, product_map)
+        new_lots_map: Dict[int, List[WarehouseOpeningStockLot]] = {}
+        for lot in db.query(WarehouseOpeningStockLot).filter(
+            WarehouseOpeningStockLot.warehouse_id == warehouse_id
+        ).all():
+            new_lots_map.setdefault(lot.product_id, []).append(lot)
+        new_snap = _build_opening_snapshot(payload.opening_date, existing_map, product_map, new_lots_map)
         if is_recommit:
             wh.opening_stock_amended = True
             wh.opening_stock_edit_count = int(getattr(wh, "opening_stock_edit_count", 0) or 0) + 1

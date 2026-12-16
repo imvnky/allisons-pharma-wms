@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import FefoExpiryBadges from "../components/FefoExpiryBadges";
+import FefoExpiryBadges, { formatShortDate } from "../components/FefoExpiryBadges";
 import {
   Boxes,
   Box,
@@ -15,7 +15,10 @@ import {
   Copy,
   Check,
   Filter,
-  ListChecks
+  ListChecks,
+  Plus,
+  Trash2,
+  Lock
 } from "lucide-react";
 
 export default function StockCountingPage() {
@@ -38,6 +41,7 @@ export default function StockCountingPage() {
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchQuery, setSearchQuery] = useState("");
   const [rowInputs, setRowInputs] = useState({});
+  const [rowCountEntries, setRowCountEntries] = useState({});
   const [rowReasons, setRowReasons] = useState({});
   const [submittingId, setSubmittingId] = useState(null);
   const [mySubmissions, setMySubmissions] = useState([]);
@@ -79,40 +83,118 @@ export default function StockCountingPage() {
       .catch(console.log);
   }
 
+  function getCountEntries(productId) {
+    return rowCountEntries[productId] || [{ expiry_date: "", quantity: "" }];
+  }
+
+  function addCountEntryBox(productId) {
+    setRowCountEntries((prev) => {
+      const cur = prev[productId] || [{ expiry_date: "", quantity: "" }];
+      return { ...prev, [productId]: [...cur, { expiry_date: "", quantity: "" }] };
+    });
+  }
+
+  function updateCountEntryBox(productId, idx, field, value) {
+    setRowCountEntries((prev) => {
+      const cur = prev[productId] || [{ expiry_date: "", quantity: "" }];
+      const next = cur.map((en, i) => (i === idx ? { ...en, [field]: value } : en));
+      return { ...prev, [productId]: next };
+    });
+  }
+
+  function removeCountEntryBox(productId, idx) {
+    setRowCountEntries((prev) => {
+      const cur = prev[productId] || [{ expiry_date: "", quantity: "" }];
+      if (cur.length <= 1) return prev;
+      return { ...prev, [productId]: cur.filter((_, i) => i !== idx) };
+    });
+  }
+
   async function handleSubmitRow(product) {
-    const qty = parseInt(rowInputs[product.id], 10);
-    if (isNaN(qty) || qty < 0) {
-      alert("Please enter a valid quantity (0 or greater).");
+    if (countMode === "DISPLAY") {
+      const qty = parseInt(rowInputs[product.id], 10);
+      if (isNaN(qty) || qty < 0) {
+        alert(isPt ? "Introduza uma quantidade válida (0 ou superior)." : "Please enter a valid quantity (0 or greater).");
+        return;
+      }
+
+      const reasonKey = rowReasons[product.id] || (qty > 0 ? "AUDIT_CORRECTION" : null);
+      setSubmittingId(product.id);
+      try {
+        const res = await apiRequest("/counts/submit", "POST", {
+          product_id: product.id,
+          count_type: countMode,
+          quantity: qty,
+          change_reason_key: reasonKey,
+        });
+
+        const ticket = res.ticket_number || `CNT-2026-${res.count_id || 1}`;
+        const reqId = res.request_id || res._request_id || "";
+
+        setSuccessData({
+          ticket,
+          reqId,
+          product: product.name,
+          quantity: qty,
+          mode: countMode.toLowerCase(),
+        });
+
+        setTimeout(() => setSuccessData(null), 6000);
+        setRowInputs((prev) => ({ ...prev, [product.id]: "" }));
+        loadSubmissions();
+      } catch (err) {
+        alert("Submission error: " + err.message);
+      } finally {
+        setSubmittingId(null);
+      }
       return;
     }
 
-    const reasonKey =
-      countMode === "DISPLAY"
-        ? rowReasons[product.id] || (qty > 0 ? "AUDIT_CORRECTION" : null)
-        : null;
+    // CARTON or LOOSE multi-location entries with Expiry-first gate
+    const entries = getCountEntries(product.id);
+    const isMedicine = (product.product_type || "Medicines") !== "Promotional Articles";
+    const validEntries = entries.filter((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)));
+    if (validEntries.length === 0) {
+      alert(isPt ? "Introduza pelo menos uma quantidade válida." : "Please enter at least one valid quantity.");
+      return;
+    }
+    for (let i = 0; i < validEntries.length; i++) {
+      const qty = parseInt(validEntries[i].quantity, 10);
+      if (isNaN(qty) || qty < 0) {
+        alert(isPt ? `Linha ${i + 1}: Quantidade inválida.` : `Box #${i + 1}: Please enter a valid quantity (0 or greater).`);
+        return;
+      }
+      if (isMedicine && !validEntries[i].expiry_date) {
+        alert(isPt ? `Linha ${i + 1}: Introduza primeiro a data de validade.` : `Box #${i + 1}: Expiry date is mandatory before counting.`);
+        return;
+      }
+    }
 
     setSubmittingId(product.id);
     try {
       const res = await apiRequest("/counts/submit", "POST", {
         product_id: product.id,
         count_type: countMode,
-        quantity: qty,
-        change_reason_key: reasonKey,
+        entries: validEntries.map((en) => ({
+          quantity: parseInt(en.quantity, 10) || 0,
+          expiry_date: en.expiry_date || null,
+        })),
       });
 
       const ticket = res.ticket_number || `CNT-2026-${res.count_id || 1}`;
       const reqId = res.request_id || res._request_id || "";
+      const totalLogged = validEntries.reduce((s, en) => s + (parseInt(en.quantity, 10) || 0), 0);
 
       setSuccessData({
         ticket,
         reqId,
         product: product.name,
-        quantity: qty,
+        quantity: totalLogged,
         mode: countMode.toLowerCase(),
       });
 
       setTimeout(() => setSuccessData(null), 6000);
-      setRowInputs((prev) => ({ ...prev, [product.id]: "" }));
+      setRowCountEntries((prev) => ({ ...prev, [product.id]: [{ expiry_date: "", quantity: "" }] }));
       loadSubmissions();
     } catch (err) {
       alert("Submission error: " + err.message);
@@ -350,13 +432,18 @@ export default function StockCountingPage() {
                   <th className="py-3 px-4">Category</th>
                   <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-center">Units / Carton</th>
-                  <th className="py-3 px-4 w-44">
+                  <th className="py-3 px-4 w-52">
                     {countMode === "CARTON"
-                      ? "Cartons Counted"
+                      ? t("counting.cartonsCountedCol", "Cartons Counted")
                       : countMode === "LOOSE"
-                      ? "Loose Units Counted"
-                      : "Display Units Counted"}
+                      ? t("counting.looseCountedCol", "Loose Units Counted")
+                      : t("counting.displayCountedCol", "Display Units Counted")}
                   </th>
+                  {countMode !== "DISPLAY" && (
+                    <th className="py-3 px-4 min-w-[180px]">
+                      {t("counting.expiryMandatoryCol", "Expiry")} <span className="text-rose-500">*</span>
+                    </th>
+                  )}
                   <th className="py-3 px-4 text-right">Total Pieces</th>
                   {countMode === "DISPLAY" && <th className="py-3 px-4 w-56">Justification Reason</th>}
                   <th className="py-3 px-4 text-right w-32">Action</th>
@@ -365,24 +452,42 @@ export default function StockCountingPage() {
               <tbody className="divide-y divide-slate-100">
                 {filteredProducts.length === 0 ? (
                   <tr>
-                    <td colSpan={countMode === "DISPLAY" ? 9 : 8} className="py-10 text-center text-slate-400">
+                    <td colSpan={9} className="py-10 text-center text-slate-400">
                       No active products found matching your search.
                     </td>
                   </tr>
                 ) : (
                   filteredProducts.map((p) => {
                     const packSize = p.units_per_carton || 1;
+                    const isBusy = submittingId === p.id;
+                    const isMedicine = (p.product_type || "Medicines") !== "Promotional Articles";
+
+                    // DISPLAY MODE stays untouched
                     const rawVal = rowInputs[p.id] ?? "";
                     const parsedVal = parseInt(rawVal, 10);
-                    const totalPieces = !isNaN(parsedVal)
-                      ? countMode === "CARTON"
-                        ? parsedVal * packSize
-                        : parsedVal
-                      : 0;
-                    const isBusy = submittingId === p.id;
+
+                    // CARTON & LOOSE multi-location entries
+                    const entries = getCountEntries(p.id);
+                    const sumQty = entries.reduce((acc, en) => {
+                      const q = parseInt(en.quantity, 10);
+                      return acc + (!isNaN(q) && q >= 0 ? q : 0);
+                    }, 0);
+
+                    const totalPieces =
+                      countMode === "DISPLAY"
+                        ? !isNaN(parsedVal)
+                          ? parsedVal
+                          : 0
+                        : countMode === "CARTON"
+                        ? sumQty * packSize
+                        : sumQty;
+
+                    const canSubmitMulti = entries.some(
+                      (en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)) && (!isMedicine || Boolean(en.expiry_date))
+                    );
 
                     return (
-                      <tr key={p.id} className="hover:bg-slate-50/70 transition-colors">
+                      <tr key={p.id} className="hover:bg-slate-50/70 transition-colors align-top">
                         <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">
                           {p.sku}
                         </td>
@@ -398,25 +503,105 @@ export default function StockCountingPage() {
                         <td className="py-2.5 px-4 text-center font-mono font-bold text-slate-700">
                           {packSize}
                         </td>
-                        <td className="py-2.5 px-4">
-                          <input
-                            type="number"
-                            min="0"
-                            disabled={isLocked || isBusy}
-                            placeholder="Enter qty"
-                            value={rawVal}
-                            onChange={(e) =>
-                              setRowInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
-                            }
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" && !isLocked && rawVal !== "") {
-                                e.preventDefault();
-                                handleSubmitRow(p);
+                        {countMode === "DISPLAY" ? (
+                          <td className="py-2.5 px-4">
+                            <input
+                              type="number"
+                              min="0"
+                              disabled={isLocked || isBusy}
+                              placeholder="Enter qty"
+                              value={rawVal}
+                              onChange={(e) =>
+                                setRowInputs((prev) => ({ ...prev, [p.id]: e.target.value }))
                               }
-                            }}
-                            className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-slate-100"
-                          />
-                        </td>
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" && !isLocked && rawVal !== "") {
+                                  e.preventDefault();
+                                  handleSubmitRow(p);
+                                }
+                              }}
+                              className="w-full px-3 py-1.5 rounded-lg border border-slate-200 bg-white font-mono font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-slate-100"
+                            />
+                          </td>
+                        ) : (
+                          <>
+                            <td className="py-2.5 px-4">
+                              <div className="space-y-1.5">
+                                {entries.map((en, idx) => {
+                                  const qtyUnlocked = !isMedicine || Boolean(en.expiry_date);
+                                  return (
+                                    <div key={idx} className="flex items-center gap-1.5">
+                                      <input
+                                        type="number"
+                                        min="0"
+                                        disabled={isLocked || isBusy || !qtyUnlocked}
+                                        placeholder={
+                                          qtyUnlocked
+                                            ? isPt
+                                              ? "Qtd"
+                                              : "Qty"
+                                            : isPt
+                                            ? "Validade 1º"
+                                            : "Expiry first"
+                                        }
+                                        title={
+                                          !qtyUnlocked
+                                            ? t("counting.unlockWithExpiryTip", "Enter Expiry Date first to unlock quantity box")
+                                            : undefined
+                                        }
+                                        value={en.quantity}
+                                        onChange={(e) => updateCountEntryBox(p.id, idx, "quantity", e.target.value)}
+                                        className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
+                                      />
+                                      {!qtyUnlocked && (
+                                        <Lock className="w-3 h-3 text-slate-400 shrink-0" />
+                                      )}
+                                      {idx === entries.length - 1 && !isLocked && (
+                                        <button
+                                          type="button"
+                                          onClick={() => addCountEntryBox(p.id)}
+                                          title={t("counting.addLocationBox", "Add another location count + expiry box")}
+                                          className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer shrink-0"
+                                        >
+                                          <Plus className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
+                              </div>
+                            </td>
+                            <td className="py-2.5 px-4">
+                              <div className="space-y-1.5">
+                                {entries.map((en, idx) => (
+                                  <div key={idx} className="flex items-center gap-1">
+                                    <input
+                                      type="date"
+                                      disabled={isLocked || isBusy}
+                                      value={en.expiry_date}
+                                      onChange={(e) => updateCountEntryBox(p.id, idx, "expiry_date", e.target.value)}
+                                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
+                                        isMedicine && !en.expiry_date
+                                          ? "border-amber-300 focus:border-indigo-500"
+                                          : "border-slate-200"
+                                      }`}
+                                    />
+                                    {entries.length > 1 && !isLocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeCountEntryBox(p.id, idx)}
+                                        className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                                        title={t("common.remove", "Remove")}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
+                              </div>
+                            </td>
+                          </>
+                        )}
                         <td className="py-2.5 px-4 text-right font-mono font-black text-indigo-700 whitespace-nowrap">
                           {totalPieces.toLocaleString()} pcs
                         </td>
@@ -442,7 +627,11 @@ export default function StockCountingPage() {
                         <td className="py-2.5 px-4 text-right">
                           <button
                             type="button"
-                            disabled={isLocked || isBusy || rawVal === ""}
+                            disabled={
+                              isLocked ||
+                              isBusy ||
+                              (countMode === "DISPLAY" ? rawVal === "" : !canSubmitMulti)
+                            }
                             onClick={() => handleSubmitRow(p)}
                             className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
                           >
@@ -492,7 +681,13 @@ export default function StockCountingPage() {
                         <div className="text-[10px] font-mono text-slate-400">{s.sku}</div>
                       </td>
                       <td className="py-2.5 px-4">
-                        <FefoExpiryBadges lots={s.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />
+                        {s.expiry_date ? (
+                          <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px] font-bold">
+                            {formatShortDate(s.expiry_date)}
+                          </span>
+                        ) : (
+                          <FefoExpiryBadges lots={s.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />
+                        )}
                       </td>
                       <td className="py-2.5 px-4 text-center">
                         <span className="px-2 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">

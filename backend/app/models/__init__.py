@@ -3,7 +3,7 @@ from app.models.entities import (
     TileSubPermission, RoleSubPermission, LookupType, LookupValue,
     Product, InventorySession, DailyReconciliationRecord, PhysicalCount,
     ShipmentArrival, ShipmentArrivalItem, ShipmentArrivalAuditLog, Transfer, TransferItem, ApiLog,
-    ProductCodeAlias, MonthlyInventoryCycle, MonthlyInventoryItem, SalesUploadLog,
+    ProductCodeAlias, MonthlyInventoryCycle, MonthlyInventoryItem, MonthlyInventoryRectificationLog, SalesUploadLog,
     WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot
 )
 

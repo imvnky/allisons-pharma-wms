@@ -59,32 +59,61 @@ def submit_physical_count(
 
     # Extract correlation trace ID
     req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    is_medicine = (product.product_type or "Medicines") != "Promotional Articles"
 
-    # Create count record linked to both daily session and active monthly cycle
-    count_entry = PhysicalCount(
-        session_id=session.id,
-        monthly_cycle_id=active_cycle.id,
-        product_id=product.id,
-        submitted_by=current_user.id,
-        count_type=payload.count_type,
-        quantity=max(0, payload.quantity),
-        change_reason_key=payload.change_reason_key,
-        request_id=req_id
-    )
-    db.add(count_entry)
-    db.flush()
-    count_entry.ticket_number = f"CNT-2026-{count_entry.id:04d}"
+    if payload.entries and len(payload.entries) > 0:
+        entry_rows = payload.entries
+        if payload.count_type in ("CARTON", "LOOSE") and is_medicine:
+            for idx, en in enumerate(entry_rows, start=1):
+                if en.expiry_date is None:
+                    raise HTTPException(
+                        status_code=status.HTTP_400_BAD_REQUEST,
+                        detail=f"Row #{idx}: Expiry date is mandatory for {payload.count_type.lower()} counts."
+                    )
+    else:
+        if payload.quantity is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail="Quantity is required."
+            )
+        entry_rows = [type("SingleEntry", (), {"quantity": payload.quantity, "expiry_date": payload.expiry_date})()]
+
+    created_entries = []
+    for en in entry_rows:
+        qty_val = max(0, int(en.quantity or 0))
+        c_entry = PhysicalCount(
+            session_id=session.id,
+            monthly_cycle_id=active_cycle.id,
+            product_id=product.id,
+            submitted_by=current_user.id,
+            count_type=payload.count_type,
+            quantity=qty_val,
+            expiry_date=en.expiry_date if payload.count_type in ("CARTON", "LOOSE") else None,
+            change_reason_key=payload.change_reason_key,
+            request_id=req_id
+        )
+        db.add(c_entry)
+        db.flush()
+        c_entry.ticket_number = f"CNT-2026-{c_entry.id:04d}"
+        created_entries.append(c_entry)
+
     db.commit()
-    db.refresh(count_entry)
+    for ce in created_entries:
+        db.refresh(ce)
+
+    first_entry = created_entries[0]
+    total_qty = sum(ce.quantity for ce in created_entries)
 
     return {
         "status": "success",
-        "count_id": count_entry.id,
-        "ticket_number": count_entry.ticket_number,
+        "count_id": first_entry.id,
+        "count_ids": [ce.id for ce in created_entries],
+        "ticket_number": first_entry.ticket_number,
         "request_id": req_id,
         "product_name": product.name,
-        "count_type": count_entry.count_type,
-        "quantity": count_entry.quantity,
+        "count_type": first_entry.count_type,
+        "quantity": total_qty,
+        "entries_logged": len(created_entries),
         "submitted_by": current_user.full_name
     }
 
@@ -119,10 +148,12 @@ def get_my_submissions(
             "units_per_carton": s.product.units_per_carton,
             "count_type": s.count_type,
             "quantity": s.quantity,
+            "expiry_date": str(s.expiry_date) if getattr(s, "expiry_date", None) else "",
             "change_reason": s.change_reason_key,
             "ticket_number": getattr(s, "ticket_number", None) or f"CNT-2026-{s.id:04d}",
             "request_id": getattr(s, "request_id", None) or "",
             "created_at": s.created_at.strftime("%H:%M:%S") if s.created_at else "",
+            "submitted_at": s.created_at.strftime("%H:%M:%S") if s.created_at else "",
             "expiry_lots": fefo_map.get(s.product_id, []),
         }
         for s in submissions
@@ -149,7 +180,10 @@ def update_physical_count(
     if current_user.role.code not in ["SUPER_ADMIN", "SUPERVISOR"] and count_entry.submitted_by != current_user.id:
         raise HTTPException(status_code=403, detail="Cannot edit another staff member's count submission")
 
-    count_entry.quantity = max(0, payload.quantity)
+    if payload.quantity is not None:
+        count_entry.quantity = max(0, payload.quantity)
+    if payload.expiry_date is not None:
+        count_entry.expiry_date = payload.expiry_date
     if payload.change_reason_key:
         count_entry.change_reason_key = payload.change_reason_key
 
@@ -236,6 +270,7 @@ def get_counting_products(
             "id": p.id,
             "sku": p.sku,
             "name": p.name,
+            "product_type": p.product_type or "Medicines",
             "category": p.category,
             "units_per_carton": p.units_per_carton,
             "unit_of_measure": p.unit_of_measure,

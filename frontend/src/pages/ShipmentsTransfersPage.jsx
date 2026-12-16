@@ -94,6 +94,8 @@ export default function ShipmentsTransfersPage() {
   // Modals
   const [viewTransferModal, setViewTransferModal] = useState(null);
   const [reviewTransferModal, setReviewTransferModal] = useState(null);
+  const [verifyItemInputs, setVerifyItemInputs] = useState({});
+  const [verifyNotes, setVerifyNotes] = useState("");
   const [approvingTransfer, setApprovingTransfer] = useState(false);
   const [viewArrivalModal, setViewArrivalModal] = useState(null);
   const [showQuickAddModal, setShowQuickAddModal] = useState(false);
@@ -897,12 +899,67 @@ export default function ShipmentsTransfersPage() {
     }
   }
 
+  function openVerifyTransferModal(trf) {
+    const initialMap = {};
+    [...(trf.items || []), ...(trf.gift_items || [])].forEach((it) => {
+      if (it.id) {
+        initialMap[it.id] = { received_cartons: "", received_loose_qty: "" };
+      }
+    });
+    setVerifyItemInputs(initialMap);
+    setVerifyNotes("");
+    setReviewTransferModal(trf);
+  }
+
   async function handleConfirmApproveTransfer(transferId) {
+    if (!reviewTransferModal) return;
+    const allLines = [...(reviewTransferModal.items || []), ...(reviewTransferModal.gift_items || [])];
+    const itemsPayload = [];
+    let anyMismatch = false;
+
+    for (const row of allLines) {
+      const inp = verifyItemInputs[row.id] || { received_cartons: "", received_loose_qty: "" };
+      if (inp.received_cartons === "" || inp.received_loose_qty === "") {
+        alert(
+          t(
+            "shipments.approveModal.fillAllVerified",
+            "Please enter both Verified Cartons and Verified Loose units (enter 0 if none) for every line item."
+          )
+        );
+        return;
+      }
+      const rc = Math.max(0, parseInt(inp.received_cartons, 10) || 0);
+      const rl = Math.max(0, parseInt(inp.received_loose_qty, 10) || 0);
+      const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
+      const isGift = (row.item_category || "").toUpperCase() === "GIFT_ARTICLE";
+      const recUnits = isGift ? rc + rl : rc * pack + rl;
+      if (recUnits !== (parseInt(row.dispatched_qty, 10) || 0)) {
+        anyMismatch = true;
+      }
+      itemsPayload.push({ item_id: row.id, received_cartons: rc, received_loose_qty: rl });
+    }
+
+    if (anyMismatch && verifyNotes.trim().length < 3) {
+      alert(
+        t(
+          "shipments.approveModal.notesRequiredMismatch",
+          "Please enter Approver Verification Comments explaining the discrepancy (min 3 characters)."
+        )
+      );
+      return;
+    }
+
     setApprovingTransfer(true);
     try {
-      await apiRequest(`/shipments/transfers/${transferId}/approve`, "POST");
+      const res = await apiRequest(`/shipments/transfers/${transferId}/approve`, "POST", {
+        items: itemsPayload,
+        verification_notes: verifyNotes.trim() || null
+      });
       setReviewTransferModal(null);
-      alert(t("shipments.transferApproved", "Transfer approved! Stock auto-added to your Arrivals column."));
+      alert(
+        res?.message ||
+          t("shipments.transferApproved", "Transfer verified & approved! Stock added to your Arrivals column.")
+      );
       loadData();
     } catch (err) {
       alert("Approval error: " + err.message);
@@ -1693,7 +1750,14 @@ export default function ShipmentsTransfersPage() {
                   filteredTransfers.map((trf) => (
                     <tr key={trf.id} className="hover:bg-slate-50/60 transition-colors">
                       <td className="py-3 px-4 font-mono font-bold text-indigo-700">
-                        {trf.transfer_number}
+                        <button
+                          type="button"
+                          onClick={() => setViewTransferModal(trf)}
+                          className="hover:underline cursor-pointer"
+                          title={t("shipments.viewDetailsAudit", "View Transfer Note & Verification Audit")}
+                        >
+                          {trf.transfer_number}
+                        </button>
                       </td>
                       <td className="py-3 px-4 font-mono text-slate-700">{trf.transfer_date}</td>
                       <td className="py-3 px-4 text-slate-600 text-[11px]">{trf.lot_size || "—"}</td>
@@ -1723,14 +1787,26 @@ export default function ShipmentsTransfersPage() {
                         {trf.total_units?.toLocaleString() || 0}
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span
-                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${trf.status === "APPROVED"
-                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                            : "bg-amber-50 text-amber-700 border-amber-200"
-                            }`}
-                        >
-                          {formatTransferStatusLabel(trf.status || "IN_TRANSIT")}
-                        </span>
+                        <div className="inline-flex flex-col items-center gap-1">
+                          <span
+                            className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${trf.status === "APPROVED"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-amber-50 text-amber-700 border-amber-200"
+                              }`}
+                          >
+                            {formatTransferStatusLabel(trf.status || "IN_TRANSIT")}
+                          </span>
+                          {trf.status === "APPROVED" && trf.verification_status === "DISCREPANCY" && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-50 text-rose-700 border border-rose-200">
+                              {t("shipments.approveModal.discrepancyPill", "Discrepancy")}
+                            </span>
+                          )}
+                          {trf.status === "APPROVED" && trf.verification_status === "MATCHED" && (
+                            <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              {t("shipments.approveModal.matchedPill", "Verified Match")}
+                            </span>
+                          )}
+                        </div>
                       </td>
                       <td className="py-3 px-4 text-right">
                         <div className="flex items-center justify-end gap-1.5">
@@ -1756,14 +1832,15 @@ export default function ShipmentsTransfersPage() {
                           >
                             <FileSpreadsheet className="w-3.5 h-3.5" />
                           </button>
-                          {trf.is_incoming && trf.status === "IN_TRANSIT" && (
+                          {(trf.is_incoming || (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) && trf.to_warehouse_id === activeWarehouse?.id)) &&
+                            trf.status === "IN_TRANSIT" && (
                             <button
                               type="button"
-                              onClick={() => setReviewTransferModal(trf)}
+                              onClick={() => openVerifyTransferModal(trf)}
                               className="px-2.5 py-1 rounded-lg bg-emerald-600 hover:bg-emerald-700 text-white flex items-center gap-1 text-[11px] font-bold shadow-2xs cursor-pointer"
                             >
                               <Check className="w-3 h-3" />
-                              <span>{t("common.approve", "Approve")}</span>
+                              <span>{t("shipments.verifyApproveBtn", "Verify & Approve")}</span>
                             </button>
                           )}
                         </div>
@@ -3218,6 +3295,98 @@ export default function ShipmentsTransfersPage() {
                   </div>
                 </div>
               </div>
+
+              {/* Receipt Verification Audit Summary (Shown when APPROVED, excluded from paper print) */}
+              {viewTransferModal.status === "APPROVED" && (
+                <div className="no-print mt-4 p-4 rounded-xl border border-slate-200 bg-slate-50/80 space-y-3 text-xs">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2 font-black text-slate-900">
+                      <CheckCircle2 className="w-4 h-4 text-emerald-600" />
+                      <span>{t("shipments.approveModal.auditHeader", "Receiving Verification & Audit Comparison")}</span>
+                      {viewTransferModal.verification_status === "DISCREPANCY" ? (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-100 text-rose-800 border border-rose-300 text-[10px] font-black">
+                          {t("shipments.approveModal.discrepancyPill", "Discrepancy")}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-800 border border-emerald-300 text-[10px] font-black">
+                          {t("shipments.approveModal.matchedPill", "Verified Match")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-500">
+                      {t("shipments.approveModal.verifiedByLabel", "Verified by:")}{" "}
+                      <strong className="text-slate-800">{viewTransferModal.verified_by_name || "Supervisor"}</strong>{" "}
+                      {viewTransferModal.verified_at ? `• ${viewTransferModal.verified_at.slice(0, 19)}` : ""}
+                    </div>
+                  </div>
+
+                  {viewTransferModal.verification_notes && (
+                    <div className="p-2.5 rounded-lg bg-white border border-slate-200 text-slate-700">
+                      <span className="font-bold text-slate-900">{t("shipments.approveModal.approverComments", "Approver Comments:")} </span>
+                      {viewTransferModal.verification_notes}
+                    </div>
+                  )}
+
+                  <div className="overflow-x-auto border border-slate-200 rounded-lg bg-white">
+                    <table className="w-full text-left text-[11px] border-collapse">
+                      <thead>
+                        <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">
+                          <th className="py-2 px-3">{t("products.cols.name", "Product")}</th>
+                          <th className="py-2 px-3 text-right">{t("shipments.approveModal.sentCol", "Sent (Ctn / Loose / Units)")}</th>
+                          <th className="py-2 px-3 text-right">{t("shipments.approveModal.receivedCol", "Verified Received")}</th>
+                          <th className="py-2 px-3 text-right">{t("common.variance", "Variance")}</th>
+                          <th className="py-2 px-3 text-center">{t("common.status", "Status")}</th>
+                        </tr>
+                      </thead>
+                      <tbody className="divide-y divide-slate-100">
+                        {[...(viewTransferModal.items || []), ...(viewTransferModal.gift_items || [])].map((row, rIdx) => {
+                          const sentUnits = parseInt(row.dispatched_qty, 10) || 0;
+                          const recUnits = row.received_qty != null ? parseInt(row.received_qty, 10) : sentUnits;
+                          const recCtns = row.received_cartons != null ? row.received_cartons : row.cartons_dispatched;
+                          const recLoose = row.received_loose_qty != null ? row.received_loose_qty : (row.sent_loose_qty || 0);
+                          const diff = row.variance_units != null ? row.variance_units : (recUnits - sentUnits);
+                          return (
+                            <tr key={rIdx}>
+                              <td className="py-2 px-3 font-bold text-slate-900">
+                                {row.product_name || row.custom_item_name}
+                                {row.expiry_date && (
+                                  <span className="ml-1.5 text-[10px] font-mono text-slate-500">
+                                    (Exp {formatShortDate(row.expiry_date)})
+                                  </span>
+                                )}
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono text-slate-600">
+                                {row.cartons_dispatched ?? 0} ctn / {row.sent_loose_qty ?? 0} loose ({sentUnits.toLocaleString()} un)
+                              </td>
+                              <td className="py-2 px-3 text-right font-mono font-bold text-indigo-800">
+                                {recCtns ?? 0} ctn / {recLoose ?? 0} loose ({recUnits.toLocaleString()} un)
+                              </td>
+                              <td className={`py-2 px-3 text-right font-mono font-bold ${diff === 0 ? "text-emerald-700" : "text-rose-700"}`}>
+                                {diff > 0 ? `+${diff}` : diff}
+                              </td>
+                              <td className="py-2 px-3 text-center">
+                                {diff === 0 ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                                    {t("shipments.approveModal.matchedPill", "Verified Match")}
+                                  </span>
+                                ) : diff < 0 ? (
+                                  <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                                    {t("shipments.approveModal.shortagePill", "Shortage")}
+                                  </span>
+                                ) : (
+                                  <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                                    {t("shipments.approveModal.surplusPill", "Surplus")}
+                                  </span>
+                                )}
+                              </td>
+                            </tr>
+                          );
+                        })}
+                      </tbody>
+                    </table>
+                  </div>
+                </div>
+              )}
             </div>
           </div>,
           document.body
@@ -3536,7 +3705,7 @@ export default function ShipmentsTransfersPage() {
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bento-card max-w-3xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto"
+            className="bento-card max-w-5xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[90vh] overflow-y-auto"
           >
             <div className="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
@@ -3592,69 +3761,153 @@ export default function ShipmentsTransfersPage() {
               </div>
             </div>
 
-            {/* Line Items Table (Medicines + Gift Articles) */}
+            {/* Line Items Verification Table (Sent vs. Approver Physical Count) */}
             <div className="overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">
-                    <th className="py-2 px-3 w-10 text-center">#</th>
+                    <th className="py-2 px-3 w-8 text-center">#</th>
                     <th className="py-2 px-3">{t("products.cols.name", "Product / Item")}</th>
                     <th className="py-2 px-3 text-center">{t("shipments.modalTransfer.expiryCol", "Expiry")}</th>
-                    <th className="py-2 px-3 text-center">{t("shipments.approveModal.packCol", "Packing")}</th>
-                    <th className="py-2 px-3 text-right">{t("common.cartons", "Cartons")}</th>
-                    <th className="py-2 px-3 text-right">{t("shipments.approveModal.qtyCol", "Total Units")}</th>
+                    <th className="py-2 px-3 text-right">{t("shipments.approveModal.sentCol", "Sent (Manifest)")}</th>
+                    <th className="py-2 px-3 text-center">{t("shipments.approveModal.verifiedCartonsCol", "Verified Ctns *")}</th>
+                    <th className="py-2 px-3 text-center">{t("shipments.approveModal.verifiedLooseCol", "Verified Loose *")}</th>
+                    <th className="py-2 px-3 text-center">{t("shipments.approveModal.statusCol", "Match Check")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
                   {[
                     ...(reviewTransferModal.items || []).map((it) => ({ ...it, _isGift: false })),
                     ...(reviewTransferModal.gift_items || []).map((g) => ({ ...g, _isGift: true })),
-                  ].map((row, idx) => (
-                    <tr key={idx} className="hover:bg-slate-50/50">
-                      <td className="py-2 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
-                      <td className="py-2 px-3">
-                        <div className="flex items-center gap-2 flex-wrap">
-                          <span className="font-bold text-slate-900">
-                            {row.product_name || row.custom_item_name || "Item"}
-                          </span>
-                          <span
-                            className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
-                              row._isGift
-                                ? "bg-amber-50 text-amber-800 border-amber-200"
-                                : "bg-indigo-50 text-indigo-700 border-indigo-200"
-                            }`}
-                          >
-                            {row._isGift
-                              ? t("shipments.approveModal.itemTypeGift", "Gift Article")
-                              : row.sku || t("shipments.approveModal.itemTypeMed", "Medicine")}
-                          </span>
-                        </div>
-                      </td>
-                      <td className="py-2 px-3 text-center font-mono text-[11px] font-semibold text-slate-700">
-                        {row._isGift ? "—" : formatShortDate(row.expiry_date)}
-                      </td>
-                      <td className="py-2 px-3 text-center font-mono text-slate-600">
-                        {row._isGift ? "—" : `${row.carton_packing || 1} / ctn`}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono font-bold text-slate-800">
-                        {row.cartons_dispatched ?? 0}
-                      </td>
-                      <td className="py-2 px-3 text-right font-mono font-black text-indigo-700">
-                        {(row.dispatched_qty ?? 0).toLocaleString()}
-                      </td>
-                    </tr>
-                  ))}
+                  ].map((row, idx) => {
+                    const inp = verifyItemInputs[row.id] || { received_cartons: "", received_loose_qty: "" };
+                    const hasInputs = inp.received_cartons !== "" && inp.received_loose_qty !== "";
+                    const rc = parseInt(inp.received_cartons, 10) || 0;
+                    const rl = parseInt(inp.received_loose_qty, 10) || 0;
+                    const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
+                    const recUnits = row._isGift ? rc + rl : rc * pack + rl;
+                    const sentUnits = parseInt(row.dispatched_qty, 10) || 0;
+                    const diff = recUnits - sentUnits;
+                    return (
+                      <tr key={row.id || idx} className="hover:bg-slate-50/50">
+                        <td className="py-2 px-3 text-center font-mono text-slate-400">{idx + 1}</td>
+                        <td className="py-2 px-3">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            <span className="font-bold text-slate-900">
+                              {row.product_name || row.custom_item_name || "Item"}
+                            </span>
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-bold border ${
+                                row._isGift
+                                  ? "bg-amber-50 text-amber-800 border-amber-200"
+                                  : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                              }`}
+                            >
+                              {row._isGift
+                                ? t("shipments.approveModal.itemTypeGift", "Gift Article")
+                                : `${pack}/ctn`}
+                            </span>
+                          </div>
+                        </td>
+                        <td className="py-2 px-3 text-center font-mono text-[11px] font-semibold text-slate-700">
+                          {row._isGift ? "—" : formatShortDate(row.expiry_date)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono text-slate-700">
+                          <div className="font-bold">{row.cartons_dispatched ?? 0} ctn • {row.sent_loose_qty ?? 0} loose</div>
+                          <div className="text-[10px] text-slate-400">({sentUnits.toLocaleString()} un)</div>
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="Ctn"
+                            value={inp.received_cartons}
+                            onChange={(e) =>
+                              setVerifyItemInputs((prev) => ({
+                                ...prev,
+                                [row.id]: { ...inp, received_cartons: e.target.value }
+                              }))
+                            }
+                            className="w-20 px-2 py-1 border border-indigo-200 rounded-lg text-center font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                          />
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          <input
+                            type="number"
+                            min="0"
+                            placeholder="Loose"
+                            value={inp.received_loose_qty}
+                            onChange={(e) =>
+                              setVerifyItemInputs((prev) => ({
+                                ...prev,
+                                [row.id]: { ...inp, received_loose_qty: e.target.value }
+                              }))
+                            }
+                            className="w-20 px-2 py-1 border border-indigo-200 rounded-lg text-center font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
+                          />
+                        </td>
+                        <td className="py-2 px-3 text-center">
+                          {!hasInputs ? (
+                            <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-bold">
+                              {t("shipments.approveModal.pendingCheckPill", "Enter Count")}
+                            </span>
+                          ) : diff === 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black">
+                              {t("shipments.approveModal.matchedPill", "Verified Match")}
+                            </span>
+                          ) : diff < 0 ? (
+                            <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-black">
+                              {t("shipments.approveModal.shortagePill", "Shortage")} ({diff})
+                            </span>
+                          ) : (
+                            <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black">
+                              {t("shipments.approveModal.surplusPill", "Surplus")} (+{diff})
+                            </span>
+                          )}
+                        </td>
+                      </tr>
+                    );
+                  })}
                 </tbody>
               </table>
+            </div>
+
+            {/* Approver Comments */}
+            <div>
+              <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                {t("shipments.approveModal.approverComments", "Approver Verification Comments")}
+                {Object.keys(verifyItemInputs).some((idKey) => {
+                  const allRows = [...(reviewTransferModal.items || []), ...(reviewTransferModal.gift_items || [])];
+                  const row = allRows.find((r) => String(r.id) === String(idKey));
+                  const inp = verifyItemInputs[idKey];
+                  if (!row || !inp || inp.received_cartons === "" || inp.received_loose_qty === "") return false;
+                  const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
+                  const isGift = (row.item_category || "").toUpperCase() === "GIFT_ARTICLE";
+                  const recU = isGift
+                    ? (parseInt(inp.received_cartons, 10) || 0) + (parseInt(inp.received_loose_qty, 10) || 0)
+                    : (parseInt(inp.received_cartons, 10) || 0) * pack + (parseInt(inp.received_loose_qty, 10) || 0);
+                  return recU !== (parseInt(row.dispatched_qty, 10) || 0);
+                }) && <span className="text-rose-500 ml-1">*</span>}
+              </label>
+              <textarea
+                rows={2}
+                value={verifyNotes}
+                onChange={(e) => setVerifyNotes(e.target.value)}
+                placeholder={t(
+                  "shipments.approveModal.commentsPlaceholder",
+                  "Record physical inspection remarks, damaged/missing cartons, or batch confirmation..."
+                )}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
             </div>
 
             {/* Totals + Notice */}
             <div className="p-3 rounded-xl bg-emerald-50/70 border border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
               <span className="text-emerald-900 font-semibold">
-                {t("shipments.approveModal.verifyNotice", "Approving confirms receipt of all items above and credits them to your warehouse stock.")}
+                {t("shipments.approveModal.verifyNotice", "Approving confirms receipt of verified quantities above and credits them to your warehouse stock.")}
               </span>
               <span className="font-mono font-black text-emerald-800 shrink-0">
-                {(reviewTransferModal.total_cartons || 0).toLocaleString()} {isPt ? "cxs" : "ctns"} •{" "}
+                Sent: {(reviewTransferModal.total_cartons || 0).toLocaleString()} {isPt ? "cxs" : "ctns"} •{" "}
                 {(reviewTransferModal.total_units || 0).toLocaleString()} {t("common.units", "units")}
               </span>
             </div>
@@ -3677,8 +3930,8 @@ export default function ShipmentsTransfersPage() {
                 <Check className="w-3.5 h-3.5" />
                 <span>
                   {approvingTransfer
-                    ? t("shipments.approveModal.approvingBtn", "Approving...")
-                    : t("shipments.approveModal.confirmBtn", "Confirm & Approve Receipt")}
+                    ? t("shipments.approveModal.approvingBtn", "Verifying & Approving...")
+                    : t("shipments.approveModal.confirmBtn", "Verify & Approve Receipt")}
                 </span>
               </button>
             </div>
