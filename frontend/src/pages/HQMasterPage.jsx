@@ -265,7 +265,7 @@ export default function HQMasterPage() {
                     <th className="py-3 px-4">{t("hq.cols.sku", "SKU")}</th>
                     <th className="py-3 px-4 min-w-48">{t("hq.cols.description", "Description")}</th>
                     <th className="py-3 px-4">{t("hq.cols.category", "Category")}</th>
-                    <th className="py-3 px-4 min-w-[165px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
+                    <th className="py-3 px-4 min-w-[165px]">{t("common.expiryFefo", "Expiry (FEFO)")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.mulembaStock", "Mulemba Stock")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.palancaStock", "Palanca Stock")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.lobitoStock", "Lobito Stock")}</th>

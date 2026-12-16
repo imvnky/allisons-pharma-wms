@@ -136,7 +136,7 @@ export default function AlertsPage() {
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-3 px-4">{t("alerts.colsDifferences.sku", "SKU")}</th>
                   <th className="py-3 px-4">{t("alerts.colsDifferences.nameCategory", "Product Name & Category")}</th>
-                  <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
+                  <th className="py-3 px-4 min-w-[160px]">{t("common.expiryFefo", "Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-right">{t("alerts.colsDifferences.requiredStock", "Required Stock")}</th>
                   <th className="py-3 px-4 text-right">{t("alerts.colsDifferences.physicalCount", "Physical Count")}</th>
                   <th className="py-3 px-4 text-center">{t("alerts.colsDifferences.varianceQty", "Variance Qty")}</th>

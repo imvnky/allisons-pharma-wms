@@ -430,7 +430,7 @@ export default function StockCountingPage() {
                   <th className="py-3 px-4">SKU Code</th>
                   <th className="py-3 px-4">Product Name</th>
                   <th className="py-3 px-4">Category</th>
-                  <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
+                  <th className="py-3 px-4 min-w-[160px]">{t("counting.systemExpiryFefo", "System Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-center">Units / Carton</th>
                   <th className="py-3 px-4 w-52">
                     {countMode === "CARTON"
@@ -655,7 +655,7 @@ export default function StockCountingPage() {
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                   <th className="py-3 px-4">Ticket Number</th>
                   <th className="py-3 px-4">Product</th>
-                  <th className="py-3 px-4 min-w-[160px]">{t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}</th>
+                  <th className="py-3 px-4 min-w-[160px]">{t("common.expiryFefo", "Expiry (FEFO)")}</th>
                   <th className="py-3 px-4 text-center">Mode</th>
                   <th className="py-3 px-4 text-right">Quantity</th>
                   <th className="py-3 px-4">Justification</th>
