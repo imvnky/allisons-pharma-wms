@@ -18,8 +18,7 @@ import {
   ListChecks,
   Plus,
   Trash2,
-  Lock,
-  List
+  Lock
 } from "lucide-react";
 
 export default function StockCountingPage() {
@@ -64,11 +63,12 @@ export default function StockCountingPage() {
       return prefills.map((pf) => ({
         expiry_date: pf.expiry_date || "",
         quantity: "",
-        mode: "select",
+        locked: true,
+        remaining_cartons: pf.remaining_cartons || 0,
+        remaining_units: pf.remaining_units || 0,
       }));
     }
-    const hasOptions = (product?.expiry_options || []).length > 0;
-    return [{ expiry_date: "", quantity: "", mode: hasOptions ? "select" : "custom" }];
+    return [{ expiry_date: "", quantity: "", locked: false }];
   }
 
   function loadProducts() {
@@ -114,17 +114,16 @@ export default function StockCountingPage() {
     if (rowCountEntries[productId]) return rowCountEntries[productId];
     return typeof product === "object"
       ? buildDefaultEntriesForProduct(product)
-      : [{ expiry_date: "", quantity: "", mode: "custom" }];
+      : [{ expiry_date: "", quantity: "", locked: false }];
   }
 
   function addCountEntryBox(product) {
     const productId = typeof product === "object" ? product.id : product;
-    const hasOptions = typeof product === "object" && (product.expiry_options || []).length > 0;
     setRowCountEntries((prev) => {
       const cur = prev[productId] || buildDefaultEntriesForProduct(typeof product === "object" ? product : null);
       return {
         ...prev,
-        [productId]: [...cur, { expiry_date: "", quantity: "", mode: hasOptions ? "select" : "custom" }],
+        [productId]: [...cur, { expiry_date: "", quantity: "", locked: false }],
       };
     });
   }
@@ -142,8 +141,8 @@ export default function StockCountingPage() {
   function removeCountEntryBox(product, idx) {
     const productId = typeof product === "object" ? product.id : product;
     setRowCountEntries((prev) => {
-      const cur = prev[productId] || [{ expiry_date: "", quantity: "", mode: "custom" }];
-      if (cur.length <= 1) return prev;
+      const cur = prev[productId] || [{ expiry_date: "", quantity: "", locked: false }];
+      if (cur.length <= 1 || cur[idx]?.locked) return prev;
       return { ...prev, [productId]: cur.filter((_, i) => i !== idx) };
     });
   }
@@ -625,92 +624,55 @@ export default function StockCountingPage() {
                             </td>
                             <td className="py-2.5 px-4">
                               <div className="space-y-1.5">
-                                {entries.map((en, idx) => {
-                                  const expOptions = p.expiry_options || [];
-                                  const hasOptions = expOptions.length > 0;
-                                  const isOptionKnown = expOptions.some((o) => o.expiry_date === en.expiry_date);
-                                  const showCustomInput = en.mode === "custom" || !hasOptions || (!!en.expiry_date && !isOptionKnown);
-                                  return (
-                                    <div key={idx} className="flex items-center gap-1">
-                                      {!showCustomInput ? (
-                                        <select
-                                          disabled={isLocked || isBusy}
-                                          value={en.expiry_date || ""}
-                                          onChange={(e) => {
-                                            if (e.target.value === "__OTHER__") {
-                                              updateCountEntryBox(p, idx, { expiry_date: "", mode: "custom" });
-                                            } else {
-                                              updateCountEntryBox(p, idx, { expiry_date: e.target.value, mode: "select" });
-                                            }
-                                          }}
-                                          className={`min-w-[175px] px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
-                                            isMedicine && !en.expiry_date
-                                              ? "border-amber-300 focus:border-indigo-500"
-                                              : "border-indigo-200 bg-indigo-50/40 text-indigo-900 font-semibold"
-                                          }`}
-                                        >
-                                          <option value="">
-                                            {t("counting.selectExpiryPlaceholder", "-- Select Expiry --")}
-                                          </option>
-                                          {expOptions.map((opt) => (
-                                            <option key={opt.expiry_date} value={opt.expiry_date}>
-                                              {formatShortDate(opt.expiry_date)}
-                                              {countMode === "CARTON" && opt.remaining_cartons > 0
-                                                ? ` (${opt.remaining_cartons} ${isPt ? "cx" : "ctns"})`
-                                                : countMode === "LOOSE" && opt.remaining_units > 0
-                                                ? ` (${opt.remaining_units} ${isPt ? "unid." : "pcs"})`
-                                                : ""}
-                                            </option>
-                                          ))}
-                                          <option value="__OTHER__">
-                                            {t("counting.otherExpiryOption", "+ Other / New Expiry Date...")}
-                                          </option>
-                                        </select>
-                                      ) : (
-                                        <div className="flex items-center gap-1">
-                                          <input
-                                            type="date"
-                                            disabled={isLocked || isBusy}
-                                            value={en.expiry_date}
-                                            onChange={(e) =>
-                                              updateCountEntryBox(p, idx, { expiry_date: e.target.value, mode: "custom" })
-                                            }
-                                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
-                                              isMedicine && !en.expiry_date
-                                                ? "border-amber-300 focus:border-indigo-500"
-                                                : "border-slate-200"
-                                            }`}
-                                          />
-                                          {hasOptions && !isLocked && (
-                                            <button
-                                              type="button"
-                                              onClick={() =>
-                                                updateCountEntryBox(p, idx, {
-                                                  expiry_date: isOptionKnown ? en.expiry_date : "",
-                                                  mode: "select",
-                                                })
-                                              }
-                                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded border border-indigo-200 cursor-pointer"
-                                              title={t("counting.selectFromDropdownTip", "Choose from known expiries")}
-                                            >
-                                              <List className="w-3.5 h-3.5" />
-                                            </button>
-                                          )}
-                                        </div>
-                                      )}
-                                      {entries.length > 1 && !isLocked && (
-                                        <button
-                                          type="button"
-                                          onClick={() => removeCountEntryBox(p, idx)}
-                                          className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
-                                          title={t("common.remove", "Remove")}
-                                        >
-                                          <Trash2 className="w-3.5 h-3.5" />
-                                        </button>
-                                      )}
-                                    </div>
-                                  );
-                                })}
+                                {entries.map((en, idx) => (
+                                  <div key={idx} className="flex items-center gap-1">
+                                    {en.locked && en.expiry_date ? (
+                                      <div
+                                        title={t(
+                                          "counting.lockedExpiryTip",
+                                          "Locked from prior count until remaining stock reaches 0"
+                                        )}
+                                        className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-[11px] font-mono font-bold text-amber-900 inline-flex items-center gap-1.5 select-none whitespace-nowrap"
+                                      >
+                                        <Lock className="w-3 h-3 text-amber-600 shrink-0" />
+                                        <span>{formatShortDate(en.expiry_date)}</span>
+                                        {countMode === "CARTON" && en.remaining_cartons > 0 ? (
+                                          <span className="text-[10px] font-semibold text-amber-700">
+                                            ({en.remaining_cartons} {isPt ? "cx" : "ctns"})
+                                          </span>
+                                        ) : countMode === "LOOSE" && en.remaining_units > 0 ? (
+                                          <span className="text-[10px] font-semibold text-amber-700">
+                                            ({en.remaining_units} {isPt ? "unid." : "pcs"})
+                                          </span>
+                                        ) : null}
+                                      </div>
+                                    ) : (
+                                      <input
+                                        type="date"
+                                        disabled={isLocked || isBusy}
+                                        value={en.expiry_date}
+                                        onChange={(e) =>
+                                          updateCountEntryBox(p, idx, { expiry_date: e.target.value, locked: false })
+                                        }
+                                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
+                                          isMedicine && !en.expiry_date
+                                            ? "border-amber-300 focus:border-indigo-500"
+                                            : "border-slate-200"
+                                        }`}
+                                      />
+                                    )}
+                                    {entries.length > 1 && !en.locked && !isLocked && (
+                                      <button
+                                        type="button"
+                                        onClick={() => removeCountEntryBox(p, idx)}
+                                        className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                                        title={t("common.remove", "Remove")}
+                                      >
+                                        <Trash2 className="w-3.5 h-3.5" />
+                                      </button>
+                                    )}
+                                  </div>
+                                ))}
                               </div>
                             </td>
                           </>

@@ -19,7 +19,7 @@ import {
 
 export default function AlertsPage() {
   const { user, activeWarehouse } = useAuth();
-  const { language, t } = useLanguage();
+  const { language, t, formatCurrency } = useLanguage();
   const isPt = language === "pt";
   const [tab, setTab] = useState("diff"); // 'diff' | 'expiry'
   const [differences, setDifferences] = useState([]);
@@ -93,7 +93,7 @@ export default function AlertsPage() {
         <div className="bento-card p-4">
           <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t("alerts.kpiImpact", "Estimated Value Impact")}</div>
           <div className="text-2xl font-black text-slate-900 mt-1">
-            AOA {Math.abs(totalFinancialImpact).toLocaleString()}
+            {formatCurrency(Math.abs(totalFinancialImpact))}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">{t("alerts.kpiWholesale", "At current wholesale pricing")}</div>
         </div>
@@ -181,7 +181,7 @@ export default function AlertsPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                        {d.financial_impact_aoa < 0 ? "-" : "+"} AOA {Math.abs(d.financial_impact_aoa).toLocaleString()}
+                        {d.financial_impact_aoa < 0 ? "-" : "+"} {formatCurrency(Math.abs(d.financial_impact_aoa || 0))}
                       </td>
                       <td className="py-3 px-4 text-slate-600 italic">
                         {d.remarks ? `"${d.remarks}"` : <span className="text-slate-400">{t("alerts.colsDifferences.noRemarks", "No remark logged")}</span>}
