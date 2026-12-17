@@ -9,6 +9,9 @@ from app.models.entities import (
     WarehouseOpeningStockLot,
     Transfer,
     TransferItem,
+    InventorySession,
+    DailyReconciliationRecord,
+    PhysicalCount,
 )
 from app.services.fefo_service import calculate_warehouse_fefo_state
 from tests.conftest import make_auth_headers
@@ -257,6 +260,20 @@ def test_floor_counting_multi_expiry_and_monthly_rectify_rbac(client, db_session
         headers=headers_pal,
     ).status_code == 403
 
+    # Supervisor of Mulemba cannot rectify cartons on medicine without expiry date -> 400
+    bad_rect_no_exp = client.post(
+        f"/api/v1/inventory-cycles/{cycle_id}/items/{item_id}/rectify",
+        json={
+            "carton_count": 100,
+            "loose_count": 0,
+            "display_count": 0,
+            "carton_lots": [{"expiry_date": None, "cartons": 100}],
+            "reason": "Missing expiry test",
+        },
+        headers=headers_mul,
+    )
+    assert bad_rect_no_exp.status_code == 400
+
     # Supervisor of Mulemba CAN rectify while ACTIVE
     res_rect_sup = client.post(
         f"/api/v1/inventory-cycles/{cycle_id}/items/{item_id}/rectify",
@@ -380,3 +397,166 @@ def test_transfer_verify_and_approve_discrepancy_audit(client, db_session):
     assert approved_trf["items"][0]["received_loose_qty"] == 20
     assert approved_trf["items"][0]["received_qty"] == 49 * pkg + 20
     assert approved_trf["items"][0]["variance_units"] == (49 * pkg + 20) - (50 * pkg)
+
+
+def test_counting_carryover_expiries_and_zero_depletion(client, db_session):
+    """
+    Verifies Next-Day Expiry Carryover Auto-Fill for Floor Counting:
+    1) Yesterday: 10 cartons counted with Expiry A, plus 2 cartons sold (sales_qty = 2 * pkg)
+    2) Today GET /counts/products?count_type=CARTON prefills Expiry A with 8 remaining cartons
+    3) After remaining 8 cartons are sold (stock hits 0), prefill_expiries becomes empty
+    """
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    cnt_carton = db_session.query(User).filter_by(username="counter.carton").first()
+    product = db_session.query(Product).first()
+    pkg = max(1, int(product.units_per_carton or 100))
+
+    headers_cnt = make_auth_headers(cnt_carton.username, cnt_carton.role.code, cnt_carton.id, mulemba.id)
+
+    today = date.today()
+    yesterday = today - timedelta(days=1)
+    exp_a = today + timedelta(days=180)
+
+    sess_y = InventorySession(warehouse_id=mulemba.id, audit_date=yesterday, status="UNDER_PROCESS")
+    db_session.add(sess_y)
+    db_session.flush()
+
+    db_session.add(
+        PhysicalCount(
+            session_id=sess_y.id,
+            product_id=product.id,
+            submitted_by=cnt_carton.id,
+            count_type="CARTON",
+            quantity=10,
+            expiry_date=exp_a,
+        )
+    )
+    db_session.add(
+        DailyReconciliationRecord(
+            session_id=sess_y.id,
+            product_id=product.id,
+            opening_stock=10 * pkg,
+            sales_qty=2 * pkg,
+        )
+    )
+    db_session.commit()
+
+    res1 = client.get("/api/v1/counts/products?count_type=CARTON", headers=headers_cnt)
+    assert res1.status_code == 200
+    row1 = next(r for r in res1.json() if r["id"] == product.id)
+    assert len(row1["prefill_expiries"]) == 1
+    assert row1["prefill_expiries"][0]["expiry_date"] == str(exp_a)
+    assert row1["prefill_expiries"][0]["remaining_cartons"] == 8
+    assert str(exp_a) in [o["expiry_date"] for o in row1["expiry_options"]]
+
+    # Deplete remaining 8 cartons today -> total outflow = 10 cartons (remaining = 0)
+    sess_t = (
+        db_session.query(InventorySession)
+        .filter_by(warehouse_id=mulemba.id, audit_date=today)
+        .first()
+    )
+    if not sess_t:
+        sess_t = InventorySession(warehouse_id=mulemba.id, audit_date=today, status="UNDER_PROCESS")
+        db_session.add(sess_t)
+        db_session.flush()
+    db_session.add(
+        DailyReconciliationRecord(
+            session_id=sess_t.id,
+            product_id=product.id,
+            opening_stock=8 * pkg,
+            sales_qty=8 * pkg,
+        )
+    )
+    db_session.commit()
+
+    res2 = client.get("/api/v1/counts/products?count_type=CARTON", headers=headers_cnt)
+    assert res2.status_code == 200
+    row2 = next(r for r in res2.json() if r["id"] == product.id)
+    assert row2["prefill_expiries"] == []
+
+
+def test_monthly_closing_rollover_safeguards(client, db_session):
+    """
+    Verifies Monthly Closing -> Next Month & Next-Day Daily Approx Safeguards:
+    1) Late finalization anchors reset to min(today, period_end_date), keeping today editable
+    2) Pre-created future Daily Approx sessions cascade updated opening_stock automatically
+    3) GET /reconciliation/sheet exposes monthly_reset_cycle & CARRIED_OPENING metadata
+    4) Next monthly cycle inherits physical_stock from chronologically latest completed cycle
+    """
+    palanca = db_session.query(Warehouse).filter_by(code="PALANCA").first()
+    sa = db_session.query(User).filter_by(username="superadmin").first()
+    cnt_carton = db_session.query(User).filter_by(username="counter.carton").first()
+    product = db_session.query(Product).first()
+    pkg = max(1, int(product.units_per_carton or 100))
+
+    headers_sa = make_auth_headers(sa.username, sa.role.code, sa.id, palanca.id)
+    headers_cnt = make_auth_headers(cnt_carton.username, cnt_carton.role.code, cnt_carton.id, palanca.id)
+
+    today = date.today()
+    yesterday = today - timedelta(days=1)
+    p_start = yesterday - timedelta(days=10)
+    prev_month = yesterday.strftime("%Y-%m")
+    next_month = (today.replace(day=28) + timedelta(days=4)).strftime("%Y-%m")
+
+    # Pre-create today's Daily Approx session BEFORE monthly cycle is stopped
+    pre_sheet = client.get(f"/api/v1/reconciliation/sheet?target_date={today}&warehouse_id={palanca.id}", headers=headers_sa)
+    assert pre_sheet.status_code == 200
+    assert pre_sheet.json()["session"]["status"] == "UNDER_PROCESS"
+
+    # Start & count a cycle ending yesterday
+    res_start = client.post(
+        "/api/v1/inventory-cycles/start",
+        json={
+            "warehouse_id": palanca.id,
+            "cycle_month": prev_month,
+            "period_start_date": str(p_start),
+            "period_end_date": str(yesterday),
+        },
+        headers=headers_sa,
+    )
+    assert res_start.status_code == 200
+    cycle_code = res_start.json()["started_cycles"][0]
+
+    status_res = client.get("/api/v1/inventory-cycles/status", headers=headers_sa).json()
+    pal_state = next(w for w in status_res["warehouses"] if w["warehouse_id"] == palanca.id)
+    cycle_id = pal_state["active_cycle"]["id"]
+
+    exp1 = str(today + timedelta(days=150))
+    ok_cnt = client.post(
+        "/api/v1/counts/submit",
+        json={"product_id": product.id, "count_type": "CARTON", "entries": [{"quantity": 12, "expiry_date": exp1}]},
+        headers=headers_cnt,
+    )
+    assert ok_cnt.status_code == 200
+
+    res_stop = client.post("/api/v1/inventory-cycles/stop", json={"cycle_id": cycle_id}, headers=headers_sa)
+    assert res_stop.status_code == 200
+
+    # Today remains UNDER_PROCESS and carries 12 * pkg as opening_stock with reset badge metadata
+    post_sheet = client.get(f"/api/v1/reconciliation/sheet?target_date={today}&warehouse_id={palanca.id}", headers=headers_sa)
+    assert post_sheet.status_code == 200
+    post_json = post_sheet.json()
+    assert post_json["session"]["status"] == "UNDER_PROCESS"
+    assert post_json["session"]["monthly_reset_cycle"] == cycle_code
+    assert post_json["session"]["monthly_reset_mode"] == "CARRIED_OPENING"
+    today_row = next(r for r in post_json["records"] if r["product_id"] == product.id)
+    assert today_row["opening_stock"] == 12 * pkg
+
+    # Yesterday was anchored & finalized as INVENTORY_DONE
+    y_sheet = client.get(f"/api/v1/reconciliation/sheet?target_date={yesterday}&warehouse_id={palanca.id}", headers=headers_sa).json()
+    assert y_sheet["session"]["status"] == "INVENTORY_DONE"
+    assert y_sheet["session"]["monthly_reset_cycle"] == cycle_code
+    assert y_sheet["session"]["monthly_reset_mode"] == "RESET_DAY"
+
+    # Next month cycle inherits 12 * pkg as opening_stock
+    res_next = client.post(
+        "/api/v1/inventory-cycles/start",
+        json={"warehouse_id": palanca.id, "cycle_month": next_month},
+        headers=headers_sa,
+    )
+    assert res_next.status_code == 200
+    st2 = client.get("/api/v1/inventory-cycles/status", headers=headers_sa).json()
+    next_cycle_id = next(w for w in st2["warehouses"] if w["warehouse_id"] == palanca.id)["active_cycle"]["id"]
+    next_sheet = client.get(f"/api/v1/inventory-cycles/{next_cycle_id}/sheet", headers=headers_sa).json()
+    next_row = next(r for r in next_sheet["items"] if r["product_id"] == product.id)
+    assert next_row["opening_stock"] == 12 * pkg

@@ -32,15 +32,16 @@ export default function Sidebar({ currentView, setCurrentView }) {
   const isCarton = user?.role?.code === "CARTON_STAFF" || isSupervisor;
   const isLoose = user?.role?.code === "LOOSE_STAFF" || isSupervisor;
   const isDisplay = user?.role?.code === "DISPLAY_STAFF" || isSupervisor;
+  const isCountingStaffOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
 
   const menuSections = [
     {
       title: t("nav.dashboardsSection", "DASHBOARDS"),
       items: [
-        { id: "dashboard", label: t("nav.overview", "Dashboard"), icon: LayoutDashboard, visible: true },
+        { id: "dashboard", label: t("nav.overview", "Dashboard"), icon: LayoutDashboard, visible: !isCountingStaffOnly },
         { id: "counting", label: t("nav.floorCounting", "Floor Counting"), icon: Boxes, visible: isCarton || isLoose || isDisplay },
-        { id: "reconciliation", label: "Daily Approx Summary", icon: FileSpreadsheet, visible: isSupervisor || isHQ },
-        { id: "monthly_inventory", label: "Monthly Inventory", icon: ClipboardCheck, visible: isSupervisor || isHQ },
+        { id: "reconciliation", label: t("nav.dailyApprox", "Daily Approx Summary"), icon: FileSpreadsheet, visible: isSupervisor || isHQ },
+        { id: "monthly_inventory", label: t("nav.monthlyInventory", "Monthly Inventory"), icon: ClipboardCheck, visible: isSupervisor || isHQ },
         { id: "reports", label: t("nav.reports", "Reports"), icon: FileBarChart2, visible: isSupervisor || isHQ },
       ],
     },

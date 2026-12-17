@@ -1,4 +1,4 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
 import { LanguageProvider } from "./context/LanguageContext";
 import Navbar from "./components/Navbar";
@@ -23,6 +23,13 @@ import ReportsPage from "./pages/ReportsPage";
 function MainApp() {
   const [currentView, setCurrentView] = useState("dashboard");
   const { user, loading } = useAuth();
+  const isCountingStaffOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
+
+  useEffect(() => {
+    if (isCountingStaffOnly && currentView === "dashboard") {
+      setCurrentView("counting");
+    }
+  }, [isCountingStaffOnly, currentView]);
 
   if (loading) {
     return (
@@ -48,7 +55,7 @@ function MainApp() {
   function renderView() {
     switch (currentView) {
       case "dashboard":
-        return <DashboardPage setCurrentView={setCurrentView} />;
+        return isCountingStaffOnly ? <StockCountingPage /> : <DashboardPage setCurrentView={setCurrentView} />;
       case "counting":
         return <StockCountingPage />;
       case "reconciliation":
@@ -74,7 +81,7 @@ function MainApp() {
       case "logs":
         return <ApiLogsPage />;
       default:
-        return <DashboardPage setCurrentView={setCurrentView} />;
+        return isCountingStaffOnly ? <StockCountingPage /> : <DashboardPage setCurrentView={setCurrentView} />;
     }
   }
 

@@ -47,19 +47,19 @@ export default function Navbar({ currentView, setCurrentView }) {
   ];
 
   const viewTitles = {
-    dashboard: "Dashboard Overview",
-    counting: "Floor Counting Terminal",
-    reconciliation: "Daily Approx Stock Summary",
-    monthly_inventory: "Monthly Physical Inventory",
-    reports: "Warehouse Inventory Reports",
-    shipments: "Shipments & Transfers Hub",
-    alerts: "Differences & Expiry Alerts",
-    hq: "HQ Master Angola Stock",
-    products: "Product Catalog Master",
-    roles: "Roles & Authorization",
-    lookups: "Master Dropdowns",
-    logs: "API & System Observability",
-    opening_stock: "Initial Opening Stock Setup",
+    dashboard: t("nav.viewTitles.dashboard", "Dashboard Overview"),
+    counting: t("nav.viewTitles.counting", "Floor Counting Terminal"),
+    reconciliation: t("nav.viewTitles.reconciliation", "Daily Approx Stock Summary"),
+    monthly_inventory: t("nav.viewTitles.monthly_inventory", "Monthly Physical Inventory"),
+    reports: t("nav.viewTitles.reports", "Warehouse Inventory Reports"),
+    shipments: t("nav.viewTitles.shipments", "Shipments & Transfers Hub"),
+    alerts: t("nav.viewTitles.alerts", "Differences & Expiry Alerts"),
+    hq: t("nav.viewTitles.hq", "HQ Master Angola Stock"),
+    products: t("nav.viewTitles.products", "Product Catalog Master"),
+    roles: t("nav.viewTitles.roles", "Roles & Authorization"),
+    lookups: t("nav.viewTitles.lookups", "Master Dropdowns"),
+    logs: t("nav.viewTitles.logs", "API & System Observability"),
+    opening_stock: t("nav.viewTitles.opening_stock", "Initial Opening Stock Setup"),
   };
 
   const notifications = [
@@ -112,8 +112,9 @@ export default function Navbar({ currentView, setCurrentView }) {
   }
 
   function handleNavigate(targetView) {
+    const isCountingOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
     if (targetView && setCurrentView) {
-      setCurrentView(targetView);
+      setCurrentView(isCountingOnly && targetView === "dashboard" ? "counting" : targetView);
     }
     setShowTrackerModal(false);
     setTrackerQuery("");
@@ -141,7 +142,11 @@ export default function Navbar({ currentView, setCurrentView }) {
       {/* Left: Brand + Universal Searchbar pulled to left */}
       <div className="flex items-center gap-6 lg:gap-8 flex-1 max-w-2xl">
         <div
-          onClick={() => setCurrentView && setCurrentView("dashboard")}
+          onClick={() => {
+            if (!setCurrentView) return;
+            const isCountingOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
+            setCurrentView(isCountingOnly ? "counting" : "dashboard");
+          }}
           className="flex items-center gap-3 cursor-pointer group shrink-0"
           title="Amaldina Comércio Geral • Alisons WMS"
         >

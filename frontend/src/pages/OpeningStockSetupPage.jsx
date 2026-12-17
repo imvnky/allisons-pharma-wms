@@ -17,9 +17,7 @@ import {
   AlertTriangle,
   Calendar,
   History,
-  X,
-  Plus,
-  Trash2
+  X
 } from "lucide-react";
 
 function getLocalTodayIso() {
@@ -110,10 +108,6 @@ export default function OpeningStockSetupPage() {
       prev.map((row) => {
         if (row.product_id !== productId) return row;
         const next = { ...row };
-        if (field === "remarks" || field === "expiry_date" || field === "batch_number") {
-          next[field] = rawVal;
-          return next;
-        }
         const numVal = Math.max(0, parseInt(rawVal, 10) || 0);
         next.carton_qty = 0;
         next.loose_qty = 0;
@@ -124,111 +118,15 @@ export default function OpeningStockSetupPage() {
     );
   }
 
-  function addSplitLot(productId) {
-    if (whMeta?.opening_stock_locked) return;
-    setItems((prev) =>
-      prev.map((row) => {
-        if (row.product_id !== productId) return row;
-        const existingLots = Array.isArray(row.lots) && row.lots.length > 0
-          ? [...row.lots]
-          : [
-              {
-                batch_number: row.batch_number || "",
-                expiry_date: row.expiry_date || "",
-                total_units: row.total_units || 0
-              }
-            ];
-        existingLots.push({ batch_number: "", expiry_date: "", total_units: 0 });
-        return { ...row, lots: existingLots };
-      })
-    );
-  }
-
-  function updateSplitLot(productId, lotIdx, field, rawVal) {
-    if (whMeta?.opening_stock_locked) return;
-    setItems((prev) =>
-      prev.map((row) => {
-        if (row.product_id !== productId) return row;
-        const nextLots = (row.lots || []).map((lt, idx) => {
-          if (idx !== lotIdx) return lt;
-          if (field === "total_units") {
-            return { ...lt, total_units: Math.max(0, parseInt(rawVal, 10) || 0) };
-          }
-          return { ...lt, [field]: rawVal };
-        });
-        const total = nextLots.reduce((acc, lt) => acc + (parseInt(lt.total_units, 10) || 0), 0);
-        const dates = nextLots.map((lt) => lt.expiry_date).filter(Boolean).sort();
-        return {
-          ...row,
-          lots: nextLots,
-          total_units: total,
-          expiry_date: dates[0] || "",
-          batch_number: nextLots[0]?.batch_number || ""
-        };
-      })
-    );
-  }
-
-  function removeSplitLot(productId, lotIdx) {
-    if (whMeta?.opening_stock_locked) return;
-    setItems((prev) =>
-      prev.map((row) => {
-        if (row.product_id !== productId) return row;
-        const remaining = (row.lots || []).filter((_, idx) => idx !== lotIdx);
-        if (remaining.length <= 1) {
-          const single = remaining[0] || { batch_number: "", expiry_date: "", total_units: 0 };
-          return {
-            ...row,
-            lots: [],
-            batch_number: single.batch_number || "",
-            expiry_date: single.expiry_date || "",
-            total_units: parseInt(single.total_units, 10) || 0
-          };
-        }
-        const total = remaining.reduce((acc, lt) => acc + (parseInt(lt.total_units, 10) || 0), 0);
-        const dates = remaining.map((lt) => lt.expiry_date).filter(Boolean).sort();
-        return {
-          ...row,
-          lots: remaining,
-          total_units: total,
-          expiry_date: dates[0] || ""
-        };
-      })
-    );
-  }
-
   function handleDownloadTemplate() {
     if (!whMeta) return;
     const filename = isPt
       ? `Modelo_Estoque_Inicial_${whMeta.warehouse_code}.xlsx`
       : `Opening_Stock_Template_${whMeta.warehouse_code}.xlsx`;
     const headers = isPt
-      ? ["SKU", "Nome do Produto", "Total Unidades Abertura", "Data de Validade", "Lote / Batch", "Observações"]
-      : ["SKU", "Product Name", "Total Opening Units", "Expiry Date", "Batch #", "Remarks"];
-    const rows = [];
-    items.forEach((it) => {
-      if (Array.isArray(it.lots) && it.lots.length > 0) {
-        it.lots.forEach((lt) => {
-          rows.push([
-            it.sku,
-            it.product_name,
-            lt.total_units || 0,
-            lt.expiry_date || "",
-            lt.batch_number || "",
-            it.remarks || ""
-          ]);
-        });
-      } else {
-        rows.push([
-          it.sku,
-          it.product_name,
-          it.total_units || 0,
-          it.expiry_date || "",
-          it.batch_number || "",
-          it.remarks || ""
-        ]);
-      }
-    });
+      ? ["SKU", "Nome do Produto", "Total Unidades Abertura"]
+      : ["SKU", "Product Name", "Total Opening Units"];
+    const rows = items.map((it) => [it.sku, it.product_name, it.total_units || 0]);
     exportToXlsx(filename, headers, rows, whMeta.warehouse_code);
   }
 
@@ -256,33 +154,19 @@ export default function OpeningStockSetupPage() {
       const byProd = new Map();
       (data.rows || []).forEach((r) => {
         if (!r.matched_product_id) return;
-        const entryList = byProd.get(r.matched_product_id) || [];
-        entryList.push({
-          total_units: r.total_units || 0,
-          batch_number: r.batch_number || "",
-          expiry_date: r.expiry_date || "",
-          remarks: r.remarks || ""
-        });
-        byProd.set(r.matched_product_id, entryList);
+        const prevTot = byProd.get(r.matched_product_id) || 0;
+        byProd.set(r.matched_product_id, prevTot + (r.total_units || 0));
       });
 
       setItems((prev) =>
         prev.map((row) => {
-          const matchedEntries = byProd.get(row.product_id);
-          if (!matchedEntries || matchedEntries.length === 0) return row;
-          const tot = matchedEntries.reduce((acc, m) => acc + (m.total_units || 0), 0);
-          const dates = matchedEntries.map((m) => m.expiry_date).filter(Boolean).sort();
-          const joinedRemarks = matchedEntries.map((m) => m.remarks).filter(Boolean).join("; ");
+          if (!byProd.has(row.product_id)) return row;
           return {
             ...row,
             carton_qty: 0,
             loose_qty: 0,
             display_qty: 0,
-            total_units: tot,
-            batch_number: matchedEntries[0]?.batch_number || "",
-            expiry_date: dates[0] || "",
-            lots: matchedEntries.length > 1 ? matchedEntries : [],
-            remarks: joinedRemarks || row.remarks
+            total_units: byProd.get(row.product_id) || 0
           };
         })
       );
@@ -325,14 +209,10 @@ export default function OpeningStockSetupPage() {
           loose_qty: 0,
           display_qty: 0,
           total_units: it.total_units || 0,
-          batch_number: it.batch_number || null,
-          expiry_date: it.expiry_date || null,
-          lots: (it.lots || []).map((lt) => ({
-            batch_number: lt.batch_number || null,
-            expiry_date: lt.expiry_date || null,
-            total_units: lt.total_units || 0
-          })),
-          remarks: it.remarks || ""
+          batch_number: null,
+          expiry_date: null,
+          lots: [],
+          remarks: ""
         }))
       };
       const res = await apiRequest(`/opening-stock/${selectedWhId}/save`, "POST", payload);
@@ -688,129 +568,29 @@ export default function OpeningStockSetupPage() {
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-2.5 px-4">{t("products.cols.productCode", "SKU")}</th>
-                  <th className="py-2.5 px-4 min-w-[220px]">{t("products.cols.productName", "Product Name")}</th>
-                  <th className="py-2.5 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black w-40">
+                  <th className="py-2.5 px-4 min-w-[260px]">{t("products.cols.productName", "Product Name")}</th>
+                  <th className="py-2.5 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black w-52">
                     {t("openingStock.totalOpeningUnits", "Total Opening Units")}
                   </th>
-                  <th className="py-2.5 px-4 min-w-[290px]">
-                    {t("openingStock.expiryCol", "Expiry Date & Batch (FEFO)")}
-                  </th>
-                  <th className="py-2.5 px-4 min-w-[180px]">{t("common.remarks", "Remarks")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
-                {filteredItems.map((row) => {
-                  const hasSplitLots = Array.isArray(row.lots) && row.lots.length > 0;
-                  return (
-                  <tr key={row.product_id} className="hover:bg-slate-50/60 align-top">
+                {filteredItems.map((row) => (
+                  <tr key={row.product_id} className="hover:bg-slate-50/60">
                     <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{row.sku}</td>
                     <td className="py-2.5 px-4 font-bold text-slate-900">{row.product_name}</td>
                     <td className="py-2 px-4 text-right bg-indigo-50/30">
                       <input
                         type="number"
                         min="0"
-                        disabled={isLocked || hasSplitLots}
+                        disabled={isLocked}
                         value={row.total_units}
                         onChange={(e) => updateRowField(row.product_id, "total_units", e.target.value)}
-                        title={hasSplitLots ? (isPt ? "Calculado automaticamente pelos lotes abaixo" : "Auto-summed from split expiry lots") : undefined}
-                        className="w-32 px-3 py-1.5 border border-indigo-200 rounded-lg text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                      />
-                    </td>
-                    <td className="py-2 px-4">
-                      {!hasSplitLots ? (
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="date"
-                            disabled={isLocked}
-                            value={row.expiry_date || ""}
-                            onChange={(e) => updateRowField(row.product_id, "expiry_date", e.target.value)}
-                            className="px-2 py-1 border border-slate-200 rounded-lg text-[11px] font-mono bg-white disabled:bg-slate-100"
-                          />
-                          <input
-                            type="text"
-                            disabled={isLocked}
-                            placeholder={isPt ? "Lote" : "Batch"}
-                            value={row.batch_number || ""}
-                            onChange={(e) => updateRowField(row.product_id, "batch_number", e.target.value)}
-                            className="w-24 px-2 py-1 border border-slate-200 rounded-lg text-[11px] font-mono bg-white disabled:bg-slate-100"
-                          />
-                          {!isLocked && (
-                            <button
-                              type="button"
-                              onClick={() => addSplitLot(row.product_id)}
-                              title={t("openingStock.splitExpiryBtn", "Split across multiple expiry dates")}
-                              className="px-2 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-bold flex items-center gap-0.5 shrink-0 cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
-                              <span>{t("openingStock.splitShort", "Split")}</span>
-                            </button>
-                          )}
-                        </div>
-                      ) : (
-                        <div className="space-y-1.5">
-                          {row.lots.map((lt, idx) => (
-                            <div key={idx} className="flex items-center gap-1.5">
-                              <input
-                                type="date"
-                                disabled={isLocked}
-                                value={lt.expiry_date || ""}
-                                onChange={(e) => updateSplitLot(row.product_id, idx, "expiry_date", e.target.value)}
-                                className="px-2 py-1 border border-slate-200 rounded-lg text-[11px] font-mono bg-white disabled:bg-slate-100"
-                              />
-                              <input
-                                type="text"
-                                disabled={isLocked}
-                                placeholder={isPt ? "Lote" : "Batch"}
-                                value={lt.batch_number || ""}
-                                onChange={(e) => updateSplitLot(row.product_id, idx, "batch_number", e.target.value)}
-                                className="w-20 px-2 py-1 border border-slate-200 rounded-lg text-[11px] font-mono bg-white disabled:bg-slate-100"
-                              />
-                              <input
-                                type="number"
-                                min="0"
-                                disabled={isLocked}
-                                placeholder="Units"
-                                value={lt.total_units}
-                                onChange={(e) => updateSplitLot(row.product_id, idx, "total_units", e.target.value)}
-                                className="w-20 px-2 py-1 border border-indigo-200 rounded-lg text-[11px] font-mono font-bold text-right bg-white disabled:bg-slate-100"
-                              />
-                              {!isLocked && (
-                                <button
-                                  type="button"
-                                  onClick={() => removeSplitLot(row.product_id, idx)}
-                                  className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
-                                >
-                                  <Trash2 className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                            </div>
-                          ))}
-                          {!isLocked && (
-                            <button
-                              type="button"
-                              onClick={() => addSplitLot(row.product_id)}
-                              className="text-[10px] font-bold text-indigo-700 hover:underline flex items-center gap-1 cursor-pointer"
-                            >
-                              <Plus className="w-3 h-3" />
-                              <span>{t("openingStock.addAnotherExpiry", "Add another expiry lot")}</span>
-                            </button>
-                          )}
-                        </div>
-                      )}
-                    </td>
-                    <td className="py-2 px-4">
-                      <input
-                        type="text"
-                        disabled={isLocked}
-                        placeholder={isLocked ? "—" : t("common.remarks", "Remarks")}
-                        value={row.remarks}
-                        onChange={(e) => updateRowField(row.product_id, "remarks", e.target.value)}
-                        className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-36 px-3 py-1.5 border border-indigo-200 rounded-lg text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                       />
                     </td>
                   </tr>
-                );
-                })}
+                ))}
               </tbody>
             </table>
           </div>

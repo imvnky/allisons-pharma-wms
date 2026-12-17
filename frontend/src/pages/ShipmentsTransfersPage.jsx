@@ -15,6 +15,7 @@ import {
   Truck,
   Calendar,
   Check,
+  CheckCircle2,
   AlertCircle,
   AlertTriangle,
   X,

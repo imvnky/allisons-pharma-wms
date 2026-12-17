@@ -18,7 +18,8 @@ import {
   ListChecks,
   Plus,
   Trash2,
-  Lock
+  Lock,
+  List
 } from "lucide-react";
 
 export default function StockCountingPage() {
@@ -57,10 +58,35 @@ export default function StockCountingPage() {
     { key: "AUDIT_CORRECTION", label: "Previous Day Miscount Correction" },
   ]);
 
-  useEffect(() => {
-    apiRequest("/counts/products")
-      .then((data) => setProducts(data || []))
+  function buildDefaultEntriesForProduct(product) {
+    const prefills = product?.prefill_expiries || [];
+    if (prefills.length > 0) {
+      return prefills.map((pf) => ({
+        expiry_date: pf.expiry_date || "",
+        quantity: "",
+        mode: "select",
+      }));
+    }
+    const hasOptions = (product?.expiry_options || []).length > 0;
+    return [{ expiry_date: "", quantity: "", mode: hasOptions ? "select" : "custom" }];
+  }
+
+  function loadProducts() {
+    apiRequest(`/counts/products?count_type=${countMode}`)
+      .then((data) => {
+        const list = data || [];
+        setProducts(list);
+        const initialEntries = {};
+        for (const p of list) {
+          initialEntries[p.id] = buildDefaultEntriesForProduct(p);
+        }
+        setRowCountEntries(initialEntries);
+      })
       .catch(console.log);
+  }
+
+  useEffect(() => {
+    loadProducts();
 
     apiRequest("/admin/lookups?active_only=true")
       .then((data) => {
@@ -75,7 +101,7 @@ export default function StockCountingPage() {
     apiRequest("/counts/cycle-status")
       .then((cs) => setCycleStatus(cs))
       .catch(() => {});
-  }, [countMode]);
+  }, [countMode, activeWarehouse?.id]);
 
   function loadSubmissions() {
     apiRequest(`/counts/my-submissions?count_type=${countMode}`)
@@ -83,28 +109,40 @@ export default function StockCountingPage() {
       .catch(console.log);
   }
 
-  function getCountEntries(productId) {
-    return rowCountEntries[productId] || [{ expiry_date: "", quantity: "" }];
+  function getCountEntries(product) {
+    const productId = typeof product === "object" ? product.id : product;
+    if (rowCountEntries[productId]) return rowCountEntries[productId];
+    return typeof product === "object"
+      ? buildDefaultEntriesForProduct(product)
+      : [{ expiry_date: "", quantity: "", mode: "custom" }];
   }
 
-  function addCountEntryBox(productId) {
+  function addCountEntryBox(product) {
+    const productId = typeof product === "object" ? product.id : product;
+    const hasOptions = typeof product === "object" && (product.expiry_options || []).length > 0;
     setRowCountEntries((prev) => {
-      const cur = prev[productId] || [{ expiry_date: "", quantity: "" }];
-      return { ...prev, [productId]: [...cur, { expiry_date: "", quantity: "" }] };
+      const cur = prev[productId] || buildDefaultEntriesForProduct(typeof product === "object" ? product : null);
+      return {
+        ...prev,
+        [productId]: [...cur, { expiry_date: "", quantity: "", mode: hasOptions ? "select" : "custom" }],
+      };
     });
   }
 
-  function updateCountEntryBox(productId, idx, field, value) {
+  function updateCountEntryBox(product, idx, fieldOrPatch, value) {
+    const productId = typeof product === "object" ? product.id : product;
+    const patch = typeof fieldOrPatch === "object" ? fieldOrPatch : { [fieldOrPatch]: value };
     setRowCountEntries((prev) => {
-      const cur = prev[productId] || [{ expiry_date: "", quantity: "" }];
-      const next = cur.map((en, i) => (i === idx ? { ...en, [field]: value } : en));
+      const cur = prev[productId] || buildDefaultEntriesForProduct(typeof product === "object" ? product : null);
+      const next = cur.map((en, i) => (i === idx ? { ...en, ...patch } : en));
       return { ...prev, [productId]: next };
     });
   }
 
-  function removeCountEntryBox(productId, idx) {
+  function removeCountEntryBox(product, idx) {
+    const productId = typeof product === "object" ? product.id : product;
     setRowCountEntries((prev) => {
-      const cur = prev[productId] || [{ expiry_date: "", quantity: "" }];
+      const cur = prev[productId] || [{ expiry_date: "", quantity: "", mode: "custom" }];
       if (cur.length <= 1) return prev;
       return { ...prev, [productId]: cur.filter((_, i) => i !== idx) };
     });
@@ -151,7 +189,7 @@ export default function StockCountingPage() {
     }
 
     // CARTON or LOOSE multi-location entries with Expiry-first gate
-    const entries = getCountEntries(product.id);
+    const entries = getCountEntries(product);
     const isMedicine = (product.product_type || "Medicines") !== "Promotional Articles";
     const validEntries = entries.filter((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)));
     if (validEntries.length === 0) {
@@ -194,7 +232,10 @@ export default function StockCountingPage() {
       });
 
       setTimeout(() => setSuccessData(null), 6000);
-      setRowCountEntries((prev) => ({ ...prev, [product.id]: [{ expiry_date: "", quantity: "" }] }));
+      setRowCountEntries((prev) => ({
+        ...prev,
+        [product.id]: buildDefaultEntriesForProduct(product),
+      }));
       loadSubmissions();
     } catch (err) {
       alert("Submission error: " + err.message);
@@ -237,47 +278,58 @@ export default function StockCountingPage() {
           </p>
         </div>
 
-        {/* Mode Selector Pills */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-2xs">
-            <button
-              onClick={() => setCountMode("CARTON")}
-              disabled={user?.role?.code === "LOOSE_STAFF" || user?.role?.code === "DISPLAY_STAFF"}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                countMode === "CARTON"
-                  ? "bg-white text-indigo-700 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-              }`}
-            >
-              <Boxes className="w-3.5 h-3.5" />
-              <span>{t("counting.cartonFloor", "Carton Floor")}</span>
-            </button>
-            <button
-              onClick={() => setCountMode("LOOSE")}
-              disabled={user?.role?.code === "CARTON_STAFF" || user?.role?.code === "DISPLAY_STAFF"}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                countMode === "LOOSE"
-                  ? "bg-white text-blue-700 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-              }`}
-            >
-              <Box className="w-3.5 h-3.5" />
-              <span>{t("counting.looseUnits", "Loose Units")}</span>
-            </button>
-            <button
-              onClick={() => setCountMode("DISPLAY")}
-              disabled={user?.role?.code === "CARTON_STAFF" || user?.role?.code === "LOOSE_STAFF"}
-              className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
-                countMode === "DISPLAY"
-                  ? "bg-white text-purple-700 shadow-2xs font-bold"
-                  : "text-slate-600 hover:text-slate-900 disabled:opacity-40"
-              }`}
-            >
-              <Store className="w-3.5 h-3.5" />
-              <span>{t("counting.displayFloor", "Display Floor")}</span>
-            </button>
-          </div>
-        </div>
+        {/* Mode Selector Pills — only show tabs accessible to current role */}
+        {(() => {
+          const roleCode = user?.role?.code;
+          const canCarton = !["LOOSE_STAFF", "DISPLAY_STAFF"].includes(roleCode);
+          const canLoose = !["CARTON_STAFF", "DISPLAY_STAFF"].includes(roleCode);
+          const canDisplay = !["CARTON_STAFF", "LOOSE_STAFF"].includes(roleCode);
+          return (
+            <div className="flex flex-wrap items-center gap-2">
+              <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-2xs">
+                {canCarton && (
+                  <button
+                    onClick={() => setCountMode("CARTON")}
+                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                      countMode === "CARTON"
+                        ? "bg-white text-indigo-700 shadow-2xs font-bold"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Boxes className="w-3.5 h-3.5" />
+                    <span>{t("counting.cartonFloor", "Carton Floor")}</span>
+                  </button>
+                )}
+                {canLoose && (
+                  <button
+                    onClick={() => setCountMode("LOOSE")}
+                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                      countMode === "LOOSE"
+                        ? "bg-white text-blue-700 shadow-2xs font-bold"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Box className="w-3.5 h-3.5" />
+                    <span>{t("counting.looseUnits", "Loose Units")}</span>
+                  </button>
+                )}
+                {canDisplay && (
+                  <button
+                    onClick={() => setCountMode("DISPLAY")}
+                    className={`flex items-center gap-1.5 px-3.5 py-1.5 rounded-lg transition-all cursor-pointer ${
+                      countMode === "DISPLAY"
+                        ? "bg-white text-purple-700 shadow-2xs font-bold"
+                        : "text-slate-600 hover:text-slate-900"
+                    }`}
+                  >
+                    <Store className="w-3.5 h-3.5" />
+                    <span>{t("counting.displayFloor", "Display Floor")}</span>
+                  </button>
+                )}
+              </div>
+            </div>
+          );
+        })()}
       </div>
 
       {/* Monthly Physical Inventory Gate Banner */}
@@ -427,11 +479,11 @@ export default function StockCountingPage() {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                  <th className="py-3 px-4">SKU Code</th>
-                  <th className="py-3 px-4">Product Name</th>
-                  <th className="py-3 px-4">Category</th>
+                  <th className="py-3 px-4">{t("counting.skuCol", "SKU Code")}</th>
+                  <th className="py-3 px-4">{t("counting.productNameCol", "Product Name")}</th>
+                  <th className="py-3 px-4">{t("counting.categoryCol", "Category")}</th>
                   <th className="py-3 px-4 min-w-[160px]">{t("counting.systemExpiryFefo", "System Expiry (FEFO)")}</th>
-                  <th className="py-3 px-4 text-center">Units / Carton</th>
+                  <th className="py-3 px-4 text-center">{t("counting.unitsCtnCol", "Units / Carton")}</th>
                   <th className="py-3 px-4 w-52">
                     {countMode === "CARTON"
                       ? t("counting.cartonsCountedCol", "Cartons Counted")
@@ -440,20 +492,20 @@ export default function StockCountingPage() {
                       : t("counting.displayCountedCol", "Display Units Counted")}
                   </th>
                   {countMode !== "DISPLAY" && (
-                    <th className="py-3 px-4 min-w-[180px]">
+                    <th className="py-3 px-4 min-w-[210px]">
                       {t("counting.expiryMandatoryCol", "Expiry")} <span className="text-rose-500">*</span>
                     </th>
                   )}
-                  <th className="py-3 px-4 text-right">Total Pieces</th>
-                  {countMode === "DISPLAY" && <th className="py-3 px-4 w-56">Justification Reason</th>}
-                  <th className="py-3 px-4 text-right w-32">Action</th>
+                  <th className="py-3 px-4 text-right">{t("counting.totalPieces", "Total Pieces")}</th>
+                  {countMode === "DISPLAY" && <th className="py-3 px-4 w-56">{t("counting.justificationCol", "Justification Reason")}</th>}
+                  <th className="py-3 px-4 text-right w-32">{t("counting.actionCol", "Action")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredProducts.length === 0 ? (
                   <tr>
                     <td colSpan={9} className="py-10 text-center text-slate-400">
-                      No active products found matching your search.
+                      {t("counting.noProductsMatch", "No active products found matching your search.")}
                     </td>
                   </tr>
                 ) : (
@@ -467,7 +519,7 @@ export default function StockCountingPage() {
                     const parsedVal = parseInt(rawVal, 10);
 
                     // CARTON & LOOSE multi-location entries
-                    const entries = getCountEntries(p.id);
+                    const entries = getCountEntries(p);
                     const sumQty = entries.reduce((acc, en) => {
                       const q = parseInt(en.quantity, 10);
                       return acc + (!isNaN(q) && q >= 0 ? q : 0);
@@ -550,7 +602,7 @@ export default function StockCountingPage() {
                                             : undefined
                                         }
                                         value={en.quantity}
-                                        onChange={(e) => updateCountEntryBox(p.id, idx, "quantity", e.target.value)}
+                                        onChange={(e) => updateCountEntryBox(p, idx, "quantity", e.target.value)}
                                         className="w-28 px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white font-mono font-bold text-xs text-slate-900 focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 disabled:bg-slate-100 disabled:cursor-not-allowed"
                                       />
                                       {!qtyUnlocked && (
@@ -559,7 +611,7 @@ export default function StockCountingPage() {
                                       {idx === entries.length - 1 && !isLocked && (
                                         <button
                                           type="button"
-                                          onClick={() => addCountEntryBox(p.id)}
+                                          onClick={() => addCountEntryBox(p)}
                                           title={t("counting.addLocationBox", "Add another location count + expiry box")}
                                           className="p-1.5 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 cursor-pointer shrink-0"
                                         >
@@ -573,37 +625,98 @@ export default function StockCountingPage() {
                             </td>
                             <td className="py-2.5 px-4">
                               <div className="space-y-1.5">
-                                {entries.map((en, idx) => (
-                                  <div key={idx} className="flex items-center gap-1">
-                                    <input
-                                      type="date"
-                                      disabled={isLocked || isBusy}
-                                      value={en.expiry_date}
-                                      onChange={(e) => updateCountEntryBox(p.id, idx, "expiry_date", e.target.value)}
-                                      className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
-                                        isMedicine && !en.expiry_date
-                                          ? "border-amber-300 focus:border-indigo-500"
-                                          : "border-slate-200"
-                                      }`}
-                                    />
-                                    {entries.length > 1 && !isLocked && (
-                                      <button
-                                        type="button"
-                                        onClick={() => removeCountEntryBox(p.id, idx)}
-                                        className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
-                                        title={t("common.remove", "Remove")}
-                                      >
-                                        <Trash2 className="w-3.5 h-3.5" />
-                                      </button>
-                                    )}
-                                  </div>
-                                ))}
+                                {entries.map((en, idx) => {
+                                  const expOptions = p.expiry_options || [];
+                                  const hasOptions = expOptions.length > 0;
+                                  const isOptionKnown = expOptions.some((o) => o.expiry_date === en.expiry_date);
+                                  const showCustomInput = en.mode === "custom" || !hasOptions || (!!en.expiry_date && !isOptionKnown);
+                                  return (
+                                    <div key={idx} className="flex items-center gap-1">
+                                      {!showCustomInput ? (
+                                        <select
+                                          disabled={isLocked || isBusy}
+                                          value={en.expiry_date || ""}
+                                          onChange={(e) => {
+                                            if (e.target.value === "__OTHER__") {
+                                              updateCountEntryBox(p, idx, { expiry_date: "", mode: "custom" });
+                                            } else {
+                                              updateCountEntryBox(p, idx, { expiry_date: e.target.value, mode: "select" });
+                                            }
+                                          }}
+                                          className={`min-w-[175px] px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
+                                            isMedicine && !en.expiry_date
+                                              ? "border-amber-300 focus:border-indigo-500"
+                                              : "border-indigo-200 bg-indigo-50/40 text-indigo-900 font-semibold"
+                                          }`}
+                                        >
+                                          <option value="">
+                                            {t("counting.selectExpiryPlaceholder", "-- Select Expiry --")}
+                                          </option>
+                                          {expOptions.map((opt) => (
+                                            <option key={opt.expiry_date} value={opt.expiry_date}>
+                                              {formatShortDate(opt.expiry_date)}
+                                              {countMode === "CARTON" && opt.remaining_cartons > 0
+                                                ? ` (${opt.remaining_cartons} ${isPt ? "cx" : "ctns"})`
+                                                : countMode === "LOOSE" && opt.remaining_units > 0
+                                                ? ` (${opt.remaining_units} ${isPt ? "unid." : "pcs"})`
+                                                : ""}
+                                            </option>
+                                          ))}
+                                          <option value="__OTHER__">
+                                            {t("counting.otherExpiryOption", "+ Other / New Expiry Date...")}
+                                          </option>
+                                        </select>
+                                      ) : (
+                                        <div className="flex items-center gap-1">
+                                          <input
+                                            type="date"
+                                            disabled={isLocked || isBusy}
+                                            value={en.expiry_date}
+                                            onChange={(e) =>
+                                              updateCountEntryBox(p, idx, { expiry_date: e.target.value, mode: "custom" })
+                                            }
+                                            className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
+                                              isMedicine && !en.expiry_date
+                                                ? "border-amber-300 focus:border-indigo-500"
+                                                : "border-slate-200"
+                                            }`}
+                                          />
+                                          {hasOptions && !isLocked && (
+                                            <button
+                                              type="button"
+                                              onClick={() =>
+                                                updateCountEntryBox(p, idx, {
+                                                  expiry_date: isOptionKnown ? en.expiry_date : "",
+                                                  mode: "select",
+                                                })
+                                              }
+                                              className="p-1.5 text-indigo-600 hover:bg-indigo-50 rounded border border-indigo-200 cursor-pointer"
+                                              title={t("counting.selectFromDropdownTip", "Choose from known expiries")}
+                                            >
+                                              <List className="w-3.5 h-3.5" />
+                                            </button>
+                                          )}
+                                        </div>
+                                      )}
+                                      {entries.length > 1 && !isLocked && (
+                                        <button
+                                          type="button"
+                                          onClick={() => removeCountEntryBox(p, idx)}
+                                          className="p-1 text-rose-500 hover:bg-rose-50 rounded cursor-pointer"
+                                          title={t("common.remove", "Remove")}
+                                        >
+                                          <Trash2 className="w-3.5 h-3.5" />
+                                        </button>
+                                      )}
+                                    </div>
+                                  );
+                                })}
                               </div>
                             </td>
                           </>
                         )}
                         <td className="py-2.5 px-4 text-right font-mono font-black text-indigo-700 whitespace-nowrap">
-                          {totalPieces.toLocaleString()} pcs
+                          {totalPieces.toLocaleString()} {isPt ? "unid." : "pcs"}
                         </td>
                         {countMode === "DISPLAY" && (
                           <td className="py-2.5 px-4">
@@ -615,7 +728,7 @@ export default function StockCountingPage() {
                               }
                               className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700"
                             >
-                              <option value="">-- Select reason --</option>
+                              <option value="">{t("counting.selectReasonShort", "-- Select reason --")}</option>
                               {displayReasons.map((dr) => (
                                 <option key={dr.key} value={dr.key}>
                                   {dr.label}
@@ -636,7 +749,7 @@ export default function StockCountingPage() {
                             className="px-3 py-1.5 rounded-lg bg-indigo-600 hover:bg-indigo-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors"
                           >
                             <Save className="w-3 h-3" />
-                            <span>{isBusy ? "Saving..." : "Submit"}</span>
+                            <span>{isBusy ? t("common.saving", "Saving...") : t("counting.submitBtn", "Submit")}</span>
                           </button>
                         </td>
                       </tr>
@@ -653,13 +766,13 @@ export default function StockCountingPage() {
             <table className="w-full text-left text-xs border-collapse">
               <thead>
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
-                  <th className="py-3 px-4">Ticket Number</th>
-                  <th className="py-3 px-4">Product</th>
+                  <th className="py-3 px-4">{t("counting.ticketCol", "Ticket Number")}</th>
+                  <th className="py-3 px-4">{t("counting.product", "Product")}</th>
                   <th className="py-3 px-4 min-w-[160px]">{t("common.expiryFefo", "Expiry (FEFO)")}</th>
-                  <th className="py-3 px-4 text-center">Mode</th>
-                  <th className="py-3 px-4 text-right">Quantity</th>
-                  <th className="py-3 px-4">Justification</th>
-                  <th className="py-3 px-4 text-right">Submitted At</th>
+                  <th className="py-3 px-4 text-center">{t("counting.modeCol", "Mode")}</th>
+                  <th className="py-3 px-4 text-right">{t("counting.qty", "Quantity")}</th>
+                  <th className="py-3 px-4">{t("counting.justificationShortCol", "Justification")}</th>
+                  <th className="py-3 px-4 text-right">{t("counting.submittedAtCol", "Submitted At")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
@@ -667,7 +780,9 @@ export default function StockCountingPage() {
                   <tr>
                     <td colSpan="7" className="py-10 text-center text-slate-400">
                       <Clock className="w-6 h-6 mx-auto mb-2 opacity-30" />
-                      No counts logged yet for this shift in {countMode.toLowerCase()} mode.
+                      {t("counting.noModeSubmissions", "No counts logged yet for this shift in {mode} mode.", {
+                        mode: countMode.toLowerCase(),
+                      })}
                     </td>
                   </tr>
                 ) : (
@@ -695,7 +810,7 @@ export default function StockCountingPage() {
                         </span>
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono font-black text-slate-900">
-                        {s.quantity.toLocaleString()} {countMode === "CARTON" ? "ctns" : "pcs"}
+                        {s.quantity.toLocaleString()} {countMode === "CARTON" ? (isPt ? "cxs" : "ctns") : (isPt ? "unid." : "pcs")}
                       </td>
                       <td className="py-2.5 px-4 text-slate-600">{s.change_reason_key || "—"}</td>
                       <td className="py-2.5 px-4 text-right font-mono text-slate-500">{s.submitted_at || s.created_at || "—"}</td>

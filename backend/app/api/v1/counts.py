@@ -7,7 +7,7 @@ from app.core.deps import get_current_user
 from app.models.entities import User, PhysicalCount, Product, InventorySession, MonthlyInventoryCycle
 from app.schemas.dto import CountSubmission
 from app.api.v1.reconciliation import get_or_create_session
-from app.services.fefo_service import calculate_warehouse_fefo_state
+from app.services.fefo_service import calculate_warehouse_fefo_state, get_counting_carryover_expiries
 
 router = APIRouter(prefix="/counts", tags=["Stock Counting"])
 
@@ -252,6 +252,7 @@ def get_counting_cycle_status(
 @router.get("/products")
 def get_counting_products(
     category: str = None,
+    count_type: str = "CARTON",
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -259,9 +260,15 @@ def get_counting_products(
     if category and category != "All":
         query = query.filter(Product.category == category)
     products = query.order_by(Product.name).all()
+    wh_id = current_user.warehouse_id
     fefo_map = (
-        calculate_warehouse_fefo_state(db, current_user.warehouse_id, include_depleted=False, include_undated=False)
-        if current_user.warehouse_id
+        calculate_warehouse_fefo_state(db, wh_id, include_depleted=False, include_undated=False)
+        if wh_id
+        else {}
+    )
+    carryover_map = (
+        get_counting_carryover_expiries(db, wh_id, count_type=count_type)
+        if wh_id
         else {}
     )
 
@@ -275,6 +282,8 @@ def get_counting_products(
             "units_per_carton": p.units_per_carton,
             "unit_of_measure": p.unit_of_measure,
             "expiry_lots": fefo_map.get(p.id, []),
+            "prefill_expiries": (carryover_map.get(p.id) or {}).get("prefill_expiries", []),
+            "expiry_options": (carryover_map.get(p.id) or {}).get("expiry_options", fefo_map.get(p.id, [])),
         }
         for p in products
     ]

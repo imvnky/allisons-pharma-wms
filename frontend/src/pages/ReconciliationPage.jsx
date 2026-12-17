@@ -88,6 +88,22 @@ export default function ReconciliationPage() {
                 ? t("dashboard.inventoryReconciled", "Inventory Reconciled")
                 : t("dashboard.auditInProgress", "Audit In Progress")}
             </span>
+            {sheetData?.session?.monthly_reset_cycle && (
+              <span
+                title={
+                  sheetData.session.monthly_reset_date
+                    ? `${sheetData.session.monthly_reset_cycle} (${sheetData.session.monthly_reset_date})`
+                    : sheetData.session.monthly_reset_cycle
+                }
+                className="text-[10px] font-bold px-2.5 py-0.5 rounded-full border bg-amber-50 text-amber-800 border-amber-300 inline-flex items-center gap-1"
+              >
+                <CheckCircle2 className="w-3 h-3 text-amber-600" />
+                <span>
+                  {t("reconciliation.resetFromMonthlyBadge", "Reset from Monthly Closing")}:{" "}
+                  {sheetData.session.monthly_reset_cycle}
+                </span>
+              </span>
+            )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
             {activeWarehouse?.name || "Mulemba"} • {t("reconciliation.approxSubtitle", "7 Core Ledger Columns • Daily Approx Stock Formula & Sales Excel Sync")}

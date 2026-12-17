@@ -7,6 +7,7 @@ from app.models.entities import (
     Product,
     DailyReconciliationRecord,
     InventorySession,
+    PhysicalCount,
     ShipmentArrival,
     ShipmentArrivalItem,
     Transfer,
@@ -414,3 +415,191 @@ def get_national_fefo_lots_by_product(
         lst.sort(key=lambda b: (b["expiry_date"] or "9999-12-31", b["batch_number"] or ""))
         out[pid] = lst
     return out
+
+
+def get_counting_carryover_expiries(
+    db: Session,
+    warehouse_id: int,
+    count_type: str = "CARTON",
+    target_date: Optional[date] = None,
+) -> Dict[int, Dict[str, List[Dict[str, Any]]]]:
+    """
+    For Floor Counting (CARTON / LOOSE):
+      1. Finds each product's latest prior PhysicalCount day (< today) that recorded expiry dates.
+      2. Merges verified arrivals / approved inward transfers on/after that day up to today.
+      3. Depletes by cumulative sales + outward transfers on/after that day in strict FEFO order.
+      4. Returns ONLY active expiry lots whose remaining stock > 0 as `prefill_expiries`,
+         plus combined unique options (`expiry_options`) for UI dropdowns.
+    """
+    today = target_date or date.today()
+    c_type = (count_type or "CARTON").upper()
+    fefo_map = calculate_warehouse_fefo_state(
+        db, warehouse_id, as_of_date=today, include_depleted=False, include_undated=False
+    )
+
+    if c_type not in ("CARTON", "LOOSE"):
+        return {
+            pid: {"prefill_expiries": [], "expiry_options": lots}
+            for pid, lots in fefo_map.items()
+        }
+
+    products = db.query(Product).filter(Product.is_active == True).all()
+    prod_map = {p.id: p for p in products}
+
+    # Fetch all prior PhysicalCounts for this warehouse + count_type with an expiry_date
+    prior_rows = (
+        db.query(PhysicalCount, InventorySession.audit_date)
+        .join(InventorySession, PhysicalCount.session_id == InventorySession.id)
+        .filter(
+            InventorySession.warehouse_id == warehouse_id,
+            InventorySession.audit_date < today,
+            PhysicalCount.count_type == c_type,
+            PhysicalCount.expiry_date.isnot(None),
+        )
+        .order_by(InventorySession.audit_date.desc(), PhysicalCount.id.asc())
+        .all()
+    )
+
+    latest_date_by_prod: Dict[int, date] = {}
+    counted_lots_by_prod: Dict[int, Dict[date, int]] = {}
+    for pc, audit_d in prior_rows:
+        pid = pc.product_id
+        if pid not in latest_date_by_prod:
+            latest_date_by_prod[pid] = audit_d
+        if audit_d == latest_date_by_prod[pid]:
+            bucket = counted_lots_by_prod.setdefault(pid, {})
+            bucket[pc.expiry_date] = bucket.get(pc.expiry_date, 0) + int(pc.quantity or 0)
+
+    # Check if CARTON counts exist when evaluating LOOSE carryover (so whole-carton sales don't wipe loose shelf bottles)
+    carton_total_by_prod_date: Dict[int, int] = {}
+    if c_type == "LOOSE" and latest_date_by_prod:
+        for pid, l_date in latest_date_by_prod.items():
+            c_units = (
+                db.query(func.coalesce(func.sum(PhysicalCount.quantity), 0))
+                .join(InventorySession, PhysicalCount.session_id == InventorySession.id)
+                .filter(
+                    InventorySession.warehouse_id == warehouse_id,
+                    InventorySession.audit_date == l_date,
+                    PhysicalCount.product_id == pid,
+                    PhysicalCount.count_type == "CARTON",
+                )
+                .scalar()
+                or 0
+            )
+            pack = max(1, int((prod_map.get(pid).units_per_carton if prod_map.get(pid) else 1) or 1))
+            carton_total_by_prod_date[pid] = int(c_units) * pack
+
+    result: Dict[int, Dict[str, List[Dict[str, Any]]]] = {}
+
+    for prod in products:
+        pid = prod.id
+        pack = max(1, int(prod.units_per_carton or 1))
+        fefo_lots = fefo_map.get(pid, [])
+        prefill_list: List[Dict[str, Any]] = []
+
+        if pid in latest_date_by_prod:
+            l_date = latest_date_by_prod[pid]
+            lot_map = counted_lots_by_prod.get(pid, {})
+
+            # Convert counted qty to units
+            pools: Dict[date, int] = {}
+            for exp_d, qty in lot_map.items():
+                pools[exp_d] = (qty * pack) if c_type == "CARTON" else qty
+
+            # Include verified arrivals & approved inward transfers strictly after l_date up to today
+            extra_arrs = (
+                db.query(ShipmentArrivalItem.expiry_date, func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0))
+                .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
+                .filter(
+                    ShipmentArrival.warehouse_id == warehouse_id,
+                    ShipmentArrival.status == "VERIFIED",
+                    ShipmentArrival.is_deleted == False,
+                    ShipmentArrival.received_date > l_date,
+                    ShipmentArrival.received_date <= today,
+                    ShipmentArrivalItem.product_id == pid,
+                    ShipmentArrivalItem.expiry_date.isnot(None),
+                    ShipmentArrivalItem.units_received > 0,
+                )
+                .group_by(ShipmentArrivalItem.expiry_date)
+                .all()
+            )
+            for exp_d, units in extra_arrs:
+                if exp_d:
+                    add_u = (int(units) // pack) * pack if c_type == "CARTON" else (int(units) % pack)
+                    if add_u > 0:
+                        pools[exp_d] = pools.get(exp_d, 0) + add_u
+
+            # Outflows from l_date onward (inclusive: end-of-day sales on l_date + later days up to today)
+            sales_since = (
+                db.query(func.coalesce(func.sum(DailyReconciliationRecord.sales_qty), 0))
+                .join(InventorySession, DailyReconciliationRecord.session_id == InventorySession.id)
+                .filter(
+                    InventorySession.warehouse_id == warehouse_id,
+                    InventorySession.audit_date >= l_date,
+                    InventorySession.audit_date <= today,
+                    DailyReconciliationRecord.product_id == pid,
+                )
+                .scalar()
+                or 0
+            )
+            out_trf_since = (
+                db.query(func.coalesce(func.sum(TransferItem.dispatched_qty), 0))
+                .join(Transfer, TransferItem.transfer_id == Transfer.id)
+                .filter(
+                    Transfer.from_warehouse_id == warehouse_id,
+                    TransferItem.product_id == pid,
+                    func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) >= l_date,
+                    func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) <= today,
+                )
+                .scalar()
+                or 0
+            )
+            total_outflow = int(sales_since) + int(out_trf_since)
+
+            if c_type == "LOOSE" and carton_total_by_prod_date.get(pid, 0) > 0 and pack > 1:
+                # Only remainder units beyond full cartons deplete loose stock unless overall cartons ran out
+                c_pool_units = carton_total_by_prod_date[pid]
+                if total_outflow <= c_pool_units:
+                    total_outflow = total_outflow % pack
+                else:
+                    total_outflow = total_outflow - c_pool_units
+
+            # Deplete in strict FEFO order
+            rem_out = total_outflow
+            for exp_d in sorted(pools.keys()):
+                avail = pools[exp_d]
+                if rem_out >= avail:
+                    rem_out -= avail
+                    rem = 0
+                else:
+                    rem = avail - rem_out
+                    rem_out = 0
+                if rem > 0 and (c_type != "CARTON" or (rem // pack) > 0):
+                    days_left = (exp_d - today).days
+                    prefill_list.append({
+                        "expiry_date": str(exp_d),
+                        "days_remaining": days_left,
+                        "urgency": _compute_urgency(exp_d, rem, today),
+                        "remaining_units": rem,
+                        "remaining_cartons": rem // pack if c_type == "CARTON" else 0,
+                        "loose_units": rem if c_type == "LOOSE" else (rem % pack),
+                        "source": "PREVIOUS_COUNT",
+                    })
+
+        # Merge prefill_list + fefo_lots for dropdown options (deduped by expiry_date)
+        by_exp: Dict[str, Dict[str, Any]] = {}
+        for opt in prefill_list + fefo_lots:
+            e_str = opt.get("expiry_date")
+            if not e_str:
+                continue
+            if e_str not in by_exp:
+                by_exp[e_str] = opt
+
+        options_sorted = sorted(by_exp.values(), key=lambda x: x.get("expiry_date") or "9999-12-31")
+        if prefill_list or options_sorted:
+            result[pid] = {
+                "prefill_expiries": prefill_list,
+                "expiry_options": options_sorted,
+            }
+
+    return result

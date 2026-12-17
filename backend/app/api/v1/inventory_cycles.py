@@ -72,6 +72,45 @@ def _recalc_monthly_item(item: MonthlyInventoryItem, product: Product):
     item.variance = item.physical_stock - item.book_stock
 
 
+def _cascade_daily_openings(
+    db: Session,
+    warehouse_id: int,
+    after_date: date,
+    physical_by_product: Dict[int, int],
+) -> None:
+    """Propagates physical closing stock into opening_stock of subsequent open daily sessions until the next INVENTORY_DONE."""
+    if not physical_by_product:
+        return
+    from app.api.v1.reconciliation import recalculate_record
+
+    next_sessions = (
+        db.query(InventorySession)
+        .filter(
+            InventorySession.warehouse_id == warehouse_id,
+            InventorySession.audit_date > after_date,
+        )
+        .order_by(InventorySession.audit_date.asc(), InventorySession.id.asc())
+        .all()
+    )
+    if not next_sessions:
+        return
+
+    carry_map = {pid: int(qty) for pid, qty in physical_by_product.items()}
+    for ns in next_sessions:
+        if ns.status == "INVENTORY_DONE":
+            break
+        nrecs = (
+            db.query(DailyReconciliationRecord)
+            .filter(DailyReconciliationRecord.session_id == ns.id)
+            .all()
+        )
+        for nrec in nrecs:
+            if nrec.product_id in carry_map:
+                nrec.opening_stock = carry_map[nrec.product_id]
+                recalculate_record(nrec, nrec.product)
+                carry_map[nrec.product_id] = int(nrec.required_stock or 0)
+
+
 def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
     if cycle.status == "COMPLETED":
         return
@@ -279,11 +318,22 @@ def start_monthly_inventory(
         db.add(cycle)
         db.flush()
 
-        # Previous completed cycle for opening & display continuity
-        prev_cycle = db.query(MonthlyInventoryCycle).filter(
-            MonthlyInventoryCycle.warehouse_id == w.id,
-            MonthlyInventoryCycle.status == "COMPLETED"
-        ).order_by(MonthlyInventoryCycle.stopped_at.desc()).first()
+        # Chronologically latest completed cycle up to target_month for opening & display continuity
+        prev_cycle = (
+            db.query(MonthlyInventoryCycle)
+            .filter(
+                MonthlyInventoryCycle.warehouse_id == w.id,
+                MonthlyInventoryCycle.status == "COMPLETED",
+                MonthlyInventoryCycle.cycle_month <= target_month,
+            )
+            .order_by(
+                func.coalesce(MonthlyInventoryCycle.period_end_date, first_day).desc(),
+                MonthlyInventoryCycle.cycle_month.desc(),
+                MonthlyInventoryCycle.stopped_at.desc(),
+                MonthlyInventoryCycle.id.desc(),
+            )
+            .first()
+        )
 
         # Or locked Go-Live opening stock if no prior completed cycle exists
         locked_opening_map = {}
@@ -395,17 +445,20 @@ def stop_monthly_inventory(
         if payload.notes:
             cycle.notes = payload.notes
 
-        # True-up today's Daily Approx Stock Summary with the verified Physical Stock
-        daily_session = get_or_create_session(db, cycle.warehouse_id, today)
+        # Anchor physical true-up to min(today, cycle.period_end_date) so late stop preserves newer days
+        _, p_end = _cycle_date_bounds(cycle)
+        reset_date = min(today, p_end) if p_end else today
+        daily_session = get_or_create_session(db, cycle.warehouse_id, reset_date)
         monthly_items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
         monthly_map = {it.product_id: it for it in monthly_items}
 
         daily_records = db.query(DailyReconciliationRecord).filter(
             DailyReconciliationRecord.session_id == daily_session.id
         ).all()
-        for rec in daily_records:
-            m_item = monthly_map.get(rec.product_id)
-            if m_item:
+        rec_by_prod = {rec.product_id: rec for rec in daily_records}
+        for pid, m_item in monthly_map.items():
+            rec = rec_by_prod.get(pid)
+            if rec:
                 rec.carton_count = m_item.carton_count
                 rec.loose_count = m_item.loose_count
                 rec.display_count = m_item.display_count
@@ -413,11 +466,39 @@ def stop_monthly_inventory(
                 rec.required_stock = m_item.book_stock
                 rec.difference = m_item.variance
                 rec.is_physical_reset = True
+            else:
+                db.add(
+                    DailyReconciliationRecord(
+                        session_id=daily_session.id,
+                        product_id=pid,
+                        opening_stock=m_item.opening_stock,
+                        arrivals_qty=m_item.arrivals_qty,
+                        transfers_qty=m_item.transfers_qty,
+                        sales_qty=m_item.sales_qty,
+                        carton_count=m_item.carton_count,
+                        loose_count=m_item.loose_count,
+                        display_count=m_item.display_count,
+                        required_stock=m_item.book_stock,
+                        physical_stock=m_item.physical_stock,
+                        difference=m_item.variance,
+                        is_physical_reset=True,
+                        remarks="",
+                    )
+                )
 
         daily_session.status = "INVENTORY_DONE"
         daily_session.finalized_by = current_user.id
         daily_session.finalized_at = datetime.now()
         daily_session.audit_cycle_number = cycle.cycle_code
+        db.flush()
+
+        # Cascade physical closing baseline into any already-opened subsequent daily sessions
+        _cascade_daily_openings(
+            db,
+            cycle.warehouse_id,
+            reset_date,
+            {pid: int(mi.physical_stock or 0) for pid, mi in monthly_map.items()},
+        )
 
         stopped_codes.append(cycle.cycle_code)
 
@@ -808,6 +889,48 @@ def rectify_monthly_inventory_item(
     elif l_lots_clean is not None and len(l_lots_clean) > 0:
         item.loose_count = sum(lt["loose"] for lt in l_lots_clean)
 
+    is_medicine = (item.product.product_type or "Medicines") != "Promotional Articles"
+    if is_medicine:
+        if c_lots_clean is not None:
+            if any(lt["cartons"] > 0 and not lt["expiry_date"] for lt in c_lots_clean):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Expiry date is mandatory for all carton lots on medicines.",
+                )
+            if item.carton_count > 0 and sum(lt["cartons"] for lt in c_lots_clean if lt["expiry_date"]) <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Expiry date is mandatory when rectifying cartons for medicines.",
+                )
+        elif item.carton_count > 0 and not getattr(item, "rectified_carton_lots", None):
+            has_pc_carton_exp = (
+                db.query(PhysicalCount)
+                .filter(
+                    PhysicalCount.monthly_cycle_id == cycle.id,
+                    PhysicalCount.product_id == item.product_id,
+                    PhysicalCount.count_type == "CARTON",
+                    PhysicalCount.expiry_date.isnot(None),
+                )
+                .first()
+            )
+            if not has_pc_carton_exp:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Expiry date is mandatory when rectifying cartons for medicines.",
+                )
+
+        if l_lots_clean is not None:
+            if any(lt["loose"] > 0 and not lt["expiry_date"] for lt in l_lots_clean):
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Expiry date is mandatory for all loose lots on medicines.",
+                )
+            if item.loose_count > 0 and sum(lt["loose"] for lt in l_lots_clean if lt["expiry_date"]) <= 0:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail="Expiry date is mandatory when rectifying loose units for medicines.",
+                )
+
     if payload.display_count is not None:
         item.display_count = max(0, int(payload.display_count))
 
@@ -846,7 +969,6 @@ def rectify_monthly_inventory_item(
 
     # If cycle was COMPLETED and finalized a Daily session, keep that reset record and open subsequent days aligned
     if cycle.status == "COMPLETED":
-        from app.api.v1.reconciliation import recalculate_record
         reset_sessions = db.query(InventorySession).filter(
             InventorySession.warehouse_id == cycle.warehouse_id,
             InventorySession.audit_cycle_number == cycle.cycle_code,
@@ -863,28 +985,12 @@ def rectify_monthly_inventory_item(
                 rec.physical_stock = item.physical_stock
                 rec.difference = item.physical_stock - rec.required_stock
 
-            # Cascade opening_stock forward through open subsequent daily sessions until next INVENTORY_DONE
-            next_sessions = (
-                db.query(InventorySession)
-                .filter(
-                    InventorySession.warehouse_id == cycle.warehouse_id,
-                    InventorySession.audit_date > rs.audit_date,
-                )
-                .order_by(InventorySession.audit_date.asc())
-                .all()
+            _cascade_daily_openings(
+                db,
+                cycle.warehouse_id,
+                rs.audit_date,
+                {item.product_id: int(item.physical_stock or 0)},
             )
-            carry_opening = item.physical_stock
-            for ns in next_sessions:
-                if ns.status == "INVENTORY_DONE":
-                    break
-                nrec = db.query(DailyReconciliationRecord).filter(
-                    DailyReconciliationRecord.session_id == ns.id,
-                    DailyReconciliationRecord.product_id == item.product_id,
-                ).first()
-                if nrec:
-                    nrec.opening_stock = carry_opening
-                    recalculate_record(nrec, item.product)
-                    carry_opening = nrec.required_stock
 
     db.commit()
     db.refresh(item)

@@ -229,6 +229,39 @@ def get_daily_sheet(
             "expiry_lots": fefo_map.get(r.product.id, []),
         })
 
+    # Detect whether this session or its immediately preceding session carries a Monthly Closing reset baseline
+    is_direct_reset = bool(session.audit_cycle_number) and any(
+        getattr(r, "is_physical_reset", False) for r in records
+    )
+    monthly_reset_cycle = session.audit_cycle_number if is_direct_reset else None
+    monthly_reset_date = str(session.audit_date) if is_direct_reset else None
+    monthly_reset_mode = "RESET_DAY" if is_direct_reset else None
+
+    if not monthly_reset_cycle:
+        prev_sess = (
+            db.query(InventorySession)
+            .filter(
+                InventorySession.warehouse_id == wh_id,
+                InventorySession.audit_date < target_date,
+            )
+            .order_by(InventorySession.audit_date.desc(), InventorySession.id.desc())
+            .first()
+        )
+        if prev_sess and prev_sess.audit_cycle_number:
+            prev_has_reset = (
+                db.query(DailyReconciliationRecord.id)
+                .filter(
+                    DailyReconciliationRecord.session_id == prev_sess.id,
+                    DailyReconciliationRecord.is_physical_reset == True,
+                )
+                .first()
+                is not None
+            )
+            if prev_has_reset:
+                monthly_reset_cycle = prev_sess.audit_cycle_number
+                monthly_reset_date = str(prev_sess.audit_date)
+                monthly_reset_mode = "CARRIED_OPENING"
+
     return {
         "session": {
             "id": session.id,
@@ -236,7 +269,10 @@ def get_daily_sheet(
             "warehouse_name": session.warehouse.name,
             "audit_date": str(session.audit_date),
             "status": session.status,
-            "finalized_at": session.finalized_at
+            "finalized_at": session.finalized_at,
+            "monthly_reset_cycle": monthly_reset_cycle,
+            "monthly_reset_date": monthly_reset_date,
+            "monthly_reset_mode": monthly_reset_mode,
         },
         "records": result
     }

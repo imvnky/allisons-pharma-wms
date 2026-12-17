@@ -23,14 +23,14 @@ import {
   X
 } from "lucide-react";
 
-function renderLotExpiryPills(lots = [], unitSuffix = "ctns") {
+function renderLotExpiryPills(lots = [], unitSuffix = "ctns", mode = "cartons") {
   if (!lots || lots.length === 0) {
     return <span className="text-slate-400 font-mono text-[11px]">—</span>;
   }
   return (
     <div className="flex flex-col gap-1">
       {lots.map((lt, idx) => {
-        const qty = unitSuffix === "ctns" ? (lt.cartons ?? 0) : (lt.loose ?? 0);
+        const qty = mode === "cartons" ? (lt.cartons ?? 0) : (lt.loose ?? 0);
         const isRect = lt.source === "RECTIFIED";
         return (
           <div
@@ -131,21 +131,73 @@ export default function MonthlyInventoryPage() {
       alert(isPt ? "Introduza o motivo da retificação (mín. 3 caracteres)." : "Please provide a clear Rectification Reason (min 3 characters).");
       return;
     }
+
+    const isMedicine = (rectifyItem.product_type || "Medicines") !== "Promotional Articles";
+    const cCount = Math.max(0, parseInt(rectCartons, 10) || 0);
+    const lCount = Math.max(0, parseInt(rectLoose, 10) || 0);
+    const nonZeroCartonLots = rectCartonLots.filter((l) => (parseInt(l.cartons, 10) || 0) > 0);
+    const nonZeroLooseLots = rectLooseLots.filter((l) => (parseInt(l.loose, 10) || 0) > 0);
+
+    if (isMedicine && cCount > 0) {
+      if (nonZeroCartonLots.length === 0 || nonZeroCartonLots.some((l) => !l.expiry_date)) {
+        alert(
+          isPt
+            ? "A data de validade é obrigatória ao retificar caixas para medicamentos."
+            : "Expiry date is mandatory for all non-zero carton lots on medicines."
+        );
+        return;
+      }
+      const cLotSum = nonZeroCartonLots.reduce((s, l) => s + (parseInt(l.cartons, 10) || 0), 0);
+      if (cLotSum !== cCount) {
+        alert(
+          isPt
+            ? `A soma dos lotes de validade (${cLotSum} cx) deve corresponder ao total de caixas (${cCount} cx).`
+            : `Sum of carton expiry lots (${cLotSum} ctns) must equal total Cartons (${cCount} ctns).`
+        );
+        return;
+      }
+    }
+    if (isMedicine && lCount > 0) {
+      if (nonZeroLooseLots.length === 0 || nonZeroLooseLots.some((l) => !l.expiry_date)) {
+        alert(
+          isPt
+            ? "A data de validade é obrigatória ao retificar unidades soltas para medicamentos."
+            : "Expiry date is mandatory for all non-zero loose lots on medicines."
+        );
+        return;
+      }
+      const lLotSum = nonZeroLooseLots.reduce((s, l) => s + (parseInt(l.loose, 10) || 0), 0);
+      if (lLotSum !== lCount) {
+        alert(
+          isPt
+            ? `A soma dos lotes de unidades soltas (${lLotSum}) deve corresponder ao total solto (${lCount}).`
+            : `Sum of loose expiry lots (${lLotSum} pcs) must equal total Loose Units (${lCount} pcs).`
+        );
+        return;
+      }
+    }
+
     setRectifying(true);
     try {
       await apiRequest(
         `/inventory-cycles/${sheetData.cycle.id}/items/${rectifyItem.item_id}/rectify`,
         "POST",
         {
-          carton_count: parseInt(rectCartons, 10) || 0,
-          loose_count: parseInt(rectLoose, 10) || 0,
-          display_count: parseInt(rectDisplay, 10) || 0,
-          carton_lots: rectCartonLots
-            .filter((l) => l.expiry_date || (parseInt(l.cartons, 10) || 0) > 0)
-            .map((l) => ({ expiry_date: l.expiry_date || null, cartons: parseInt(l.cartons, 10) || 0 })),
-          loose_lots: rectLooseLots
-            .filter((l) => l.expiry_date || (parseInt(l.loose, 10) || 0) > 0)
-            .map((l) => ({ expiry_date: l.expiry_date || null, loose: parseInt(l.loose, 10) || 0 })),
+          carton_count: cCount,
+          loose_count: lCount,
+          display_count: Math.max(0, parseInt(rectDisplay, 10) || 0),
+          carton_lots:
+            cCount === 0
+              ? []
+              : rectCartonLots
+                  .filter((l) => (parseInt(l.cartons, 10) || 0) > 0 || (!isMedicine && l.expiry_date))
+                  .map((l) => ({ expiry_date: l.expiry_date || null, cartons: parseInt(l.cartons, 10) || 0 })),
+          loose_lots:
+            lCount === 0
+              ? []
+              : rectLooseLots
+                  .filter((l) => (parseInt(l.loose, 10) || 0) > 0 || (!isMedicine && l.expiry_date))
+                  .map((l) => ({ expiry_date: l.expiry_date || null, loose: parseInt(l.loose, 10) || 0 })),
           reason: rectReason.trim(),
         }
       );
@@ -332,7 +384,7 @@ export default function MonthlyInventoryPage() {
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
             >
               <Play className="w-3.5 h-3.5" />
-              <span>Start All Warehouses</span>
+              <span>{t("monthlyInventory.startAllWarehouses", "Start All Warehouses")}</span>
             </button>
             {cycleStatus?.any_active && (
               <button
@@ -341,7 +393,7 @@ export default function MonthlyInventoryPage() {
                 className="px-3.5 py-2 rounded-xl bg-rose-600 hover:bg-rose-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer"
               >
                 <Square className="w-3.5 h-3.5" />
-                <span>Stop All Warehouses</span>
+                <span>{t("monthlyInventory.stopAllWarehouses", "Stop All Warehouses")}</span>
               </button>
             )}
           </div>
@@ -353,7 +405,7 @@ export default function MonthlyInventoryPage() {
         {loading ? (
           <div className="col-span-3 bento-card p-6 text-center text-xs text-slate-400">
             <RefreshCw className="w-5 h-5 animate-spin mx-auto mb-2 text-indigo-600" />
-            Loading warehouse inventory cycles...
+            {t("monthlyInventory.loadingCycles", "Loading warehouse inventory cycles...")}
           </div>
         ) : (
           cycleStatus?.warehouses?.map((wh) => (
@@ -370,7 +422,11 @@ export default function MonthlyInventoryPage() {
                     <span>{wh.warehouse_name}</span>
                   </div>
                   <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
-                    {wh.is_active ? wh.active_cycle?.cycle_code : wh.last_completed ? `Last: ${wh.last_completed.cycle_code}` : "No cycles yet"}
+                    {wh.is_active
+                      ? wh.active_cycle?.cycle_code
+                      : wh.last_completed
+                      ? `${isPt ? "Último" : "Last"}: ${wh.last_completed.cycle_code}`
+                      : t("monthlyInventory.noCyclesYet", "No cycles yet")}
                   </div>
                   {(wh.active_cycle?.period_start_date || wh.last_completed?.period_start_date) && (
                     <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
@@ -385,7 +441,7 @@ export default function MonthlyInventoryPage() {
                       : "bg-slate-100 text-slate-600 border-slate-200"
                   }`}
                 >
-                  {wh.is_active ? "OPEN" : "CLOSED"}
+                  {wh.is_active ? (isPt ? "ABERTO" : "OPEN") : (isPt ? "FECHADO" : "CLOSED")}
                 </span>
               </div>
 
@@ -396,7 +452,7 @@ export default function MonthlyInventoryPage() {
                       onClick={() => setSelectedCycleId(wh.active_cycle.id)}
                       className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
                     >
-                      View Active Sheet →
+                      {t("monthlyInventory.viewActiveSheet", "View Active Sheet")} →
                     </button>
                     {canManageCycles && (
                       <button
@@ -405,7 +461,7 @@ export default function MonthlyInventoryPage() {
                         className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         <Square className="w-3 h-3" />
-                        <span>Stop Inventory</span>
+                        <span>{t("monthlyInventory.stopInventory", "Stop Inventory")}</span>
                       </button>
                     )}
                   </>
@@ -413,7 +469,7 @@ export default function MonthlyInventoryPage() {
                   <>
                     <span className="text-[11px] text-slate-400 flex items-center gap-1">
                       <Lock className="w-3 h-3" />
-                      Floor counting locked
+                      {t("monthlyInventory.floorCountingLocked", "Floor counting locked")}
                     </span>
                     {canManageCycles && (
                       <button
@@ -422,7 +478,7 @@ export default function MonthlyInventoryPage() {
                         className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                       >
                         <Play className="w-3 h-3" />
-                        <span>Start Inventory</span>
+                        <span>{t("monthlyInventory.startInventory", "Start Inventory")}</span>
                       </button>
                     )}
                   </>
@@ -474,7 +530,7 @@ export default function MonthlyInventoryPage() {
             <div className="flex items-center gap-2.5 w-full sm:w-auto">
               <input
                 type="text"
-                placeholder="Search SKU or product..."
+                placeholder={t("monthlyInventory.searchPlaceholder", "Search SKU or product...")}
                 value={search}
                 onChange={(e) => setSearch(e.target.value)}
                 className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white w-full sm:w-56"
@@ -485,7 +541,7 @@ export default function MonthlyInventoryPage() {
                   className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs cursor-pointer shrink-0"
                 >
                   <FileSpreadsheet className="w-3.5 h-3.5" />
-                  <span>Upload Monthly Sales Excel</span>
+                  <span>{t("monthlyInventory.uploadSalesExcel", "Upload Monthly Sales Excel")}</span>
                 </button>
               )}
             </div>
@@ -496,19 +552,19 @@ export default function MonthlyInventoryPage() {
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                    <th className="py-3 px-3">Product</th>
-                    <th className="py-3 px-3 text-right">Opening</th>
-                    <th className="py-3 px-3 text-right">Month In</th>
-                    <th className="py-3 px-3 text-right">Month Out</th>
-                    <th className="py-3 px-3 text-right">Monthly Sales</th>
-                    <th className="py-3 px-3 text-right">Book Stock</th>
-                    <th className="py-3 px-3 text-center">Cartons</th>
+                    <th className="py-3 px-3">{isPt ? "Produto" : "Product"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Inicial" : "Opening"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Entradas" : "Month In"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Saídas" : "Month Out"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Vendas Mês" : "Monthly Sales"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Livro (Book)" : "Book Stock"}</th>
+                    <th className="py-3 px-3 text-center">{isPt ? "Caixas" : "Cartons"}</th>
                     <th className="py-3 px-3 min-w-[140px]">{isPt ? "Validade" : "Expiry"}</th>
-                    <th className="py-3 px-3 text-center">Loose</th>
+                    <th className="py-3 px-3 text-center">{isPt ? "Soltos" : "Loose"}</th>
                     <th className="py-3 px-3 min-w-[140px]">{isPt ? "Validade" : "Expiry"}</th>
-                    <th className="py-3 px-3 text-center">Display</th>
-                    <th className="py-3 px-3 text-right">Physical</th>
-                    <th className="py-3 px-3 text-right">Variance</th>
+                    <th className="py-3 px-3 text-center">{isPt ? "Vitrine" : "Display"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Físico" : "Physical"}</th>
+                    <th className="py-3 px-3 text-right">{isPt ? "Diferença" : "Variance"}</th>
                     {canRectifyCycle(sheetData.cycle) && (
                       <th className="py-3 px-3 text-right">{t("common.actions", "Actions")}</th>
                     )}
@@ -540,11 +596,11 @@ export default function MonthlyInventoryPage() {
                       <td className="py-2.5 px-3 text-right font-mono font-bold">{it.book_stock.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-center font-mono font-bold">{it.carton_count}</td>
                       <td className="py-2.5 px-3">
-                        {renderLotExpiryPills(it.carton_expiry_lots, isPt ? "cxs" : "ctns")}
+                        {renderLotExpiryPills(it.carton_expiry_lots, isPt ? "cxs" : "ctns", "cartons")}
                       </td>
                       <td className="py-2.5 px-3 text-center font-mono font-bold">{it.loose_count}</td>
                       <td className="py-2.5 px-3">
-                        {renderLotExpiryPills(it.loose_expiry_lots, isPt ? "un" : "pcs")}
+                        {renderLotExpiryPills(it.loose_expiry_lots, isPt ? "un" : "pcs", "loose")}
                       </td>
                       <td className="py-2.5 px-3 text-center font-mono">{it.display_count}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-black text-slate-900">{it.physical_stock.toLocaleString()}</td>
@@ -717,7 +773,11 @@ export default function MonthlyInventoryPage() {
                     setRectCartons(val);
                     const num = Math.max(0, parseInt(val, 10) || 0);
                     setRectCartonLots((prev) =>
-                      prev.length === 1 ? [{ ...prev[0], cartons: num }] : prev
+                      prev.length === 0 && num > 0
+                        ? [{ expiry_date: "", cartons: num }]
+                        : prev.length === 1
+                        ? [{ ...prev[0], cartons: num }]
+                        : prev
                     );
                   }}
                   className="w-full px-3 py-1.5 border border-slate-200 rounded-xl font-mono font-bold"
@@ -736,7 +796,11 @@ export default function MonthlyInventoryPage() {
                     setRectLoose(val);
                     const num = Math.max(0, parseInt(val, 10) || 0);
                     setRectLooseLots((prev) =>
-                      prev.length === 1 ? [{ ...prev[0], loose: num }] : prev
+                      prev.length === 0 && num > 0
+                        ? [{ expiry_date: "", loose: num }]
+                        : prev.length === 1
+                        ? [{ ...prev[0], loose: num }]
+                        : prev
                     );
                   }}
                   className="w-full px-3 py-1.5 border border-slate-200 rounded-xl font-mono font-bold"
@@ -759,7 +823,12 @@ export default function MonthlyInventoryPage() {
             {/* Carton Expiry Lots */}
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-800">{t("monthly.cartonExpiryLots", "Carton Expiry Lots")}</span>
+                <span className="font-bold text-slate-800">
+                  {t("monthly.cartonExpiryLots", "Carton Expiry Lots")}
+                  {(rectifyItem.product_type || "Medicines") !== "Promotional Articles" && (parseInt(rectCartons, 10) || 0) > 0 && (
+                    <span className="text-rose-500 ml-1">*</span>
+                  )}
+                </span>
                 <button
                   type="button"
                   onClick={() => setRectCartonLots((prev) => [...prev, { expiry_date: "", cartons: 0 }])}
@@ -773,13 +842,20 @@ export default function MonthlyInventoryPage() {
                 <div key={idx} className="flex items-center gap-2">
                   <input
                     type="date"
+                    required={(rectifyItem.product_type || "Medicines") !== "Promotional Articles" && (parseInt(lt.cartons, 10) || 0) > 0}
                     value={lt.expiry_date || ""}
                     onChange={(e) =>
                       setRectCartonLots((prev) =>
                         prev.map((r, i) => (i === idx ? { ...r, expiry_date: e.target.value } : r))
                       )
                     }
-                    className="px-2.5 py-1 border border-slate-200 rounded-lg bg-white font-mono"
+                    className={`px-2.5 py-1 border rounded-lg bg-white font-mono ${
+                      (rectifyItem.product_type || "Medicines") !== "Promotional Articles" &&
+                      (parseInt(lt.cartons, 10) || 0) > 0 &&
+                      !lt.expiry_date
+                        ? "border-amber-400"
+                        : "border-slate-200"
+                    }`}
                   />
                   <input
                     type="number"
@@ -798,7 +874,13 @@ export default function MonthlyInventoryPage() {
                   />
                   <button
                     type="button"
-                    onClick={() => setRectCartonLots((prev) => prev.filter((_, i) => i !== idx))}
+                    onClick={() =>
+                      setRectCartonLots((prev) => {
+                        const next = prev.filter((_, i) => i !== idx);
+                        setRectCartons(next.reduce((s, r) => s + (parseInt(r.cartons, 10) || 0), 0));
+                        return next;
+                      })
+                    }
                     className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
@@ -810,7 +892,12 @@ export default function MonthlyInventoryPage() {
             {/* Loose Expiry Lots */}
             <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2">
               <div className="flex items-center justify-between">
-                <span className="font-bold text-slate-800">{t("monthly.looseExpiryLots", "Loose Expiry Lots")}</span>
+                <span className="font-bold text-slate-800">
+                  {t("monthly.looseExpiryLots", "Loose Expiry Lots")}
+                  {(rectifyItem.product_type || "Medicines") !== "Promotional Articles" && (parseInt(rectLoose, 10) || 0) > 0 && (
+                    <span className="text-rose-500 ml-1">*</span>
+                  )}
+                </span>
                 <button
                   type="button"
                   onClick={() => setRectLooseLots((prev) => [...prev, { expiry_date: "", loose: 0 }])}
@@ -827,13 +914,20 @@ export default function MonthlyInventoryPage() {
                   <div key={idx} className="flex items-center gap-2">
                     <input
                       type="date"
+                      required={(rectifyItem.product_type || "Medicines") !== "Promotional Articles" && (parseInt(lt.loose, 10) || 0) > 0}
                       value={lt.expiry_date || ""}
                       onChange={(e) =>
                         setRectLooseLots((prev) =>
                           prev.map((r, i) => (i === idx ? { ...r, expiry_date: e.target.value } : r))
                         )
                       }
-                      className="px-2.5 py-1 border border-slate-200 rounded-lg bg-white font-mono"
+                      className={`px-2.5 py-1 border rounded-lg bg-white font-mono ${
+                        (rectifyItem.product_type || "Medicines") !== "Promotional Articles" &&
+                        (parseInt(lt.loose, 10) || 0) > 0 &&
+                        !lt.expiry_date
+                          ? "border-amber-400"
+                          : "border-slate-200"
+                      }`}
                     />
                     <input
                       type="number"
@@ -852,7 +946,13 @@ export default function MonthlyInventoryPage() {
                     />
                     <button
                       type="button"
-                      onClick={() => setRectLooseLots((prev) => prev.filter((_, i) => i !== idx))}
+                      onClick={() =>
+                        setRectLooseLots((prev) => {
+                          const next = prev.filter((_, i) => i !== idx);
+                          setRectLoose(next.reduce((s, r) => s + (parseInt(r.loose, 10) || 0), 0));
+                          return next;
+                        })
+                      }
                       className="p-1 text-rose-600 hover:bg-rose-50 rounded cursor-pointer"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
