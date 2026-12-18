@@ -121,9 +121,9 @@ export default function RolesManagerPage() {
   }
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -148,7 +148,7 @@ export default function RolesManagerPage() {
       </div>
 
       {/* Tabs as PaceUI Pills */}
-      <div className="flex items-center justify-between">
+      <div className="shrink-0 flex items-center justify-between">
         <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold shadow-2xs">
           <button
             onClick={() => setTab("tiles")}
@@ -177,6 +177,7 @@ export default function RolesManagerPage() {
 
       {/* TAB 1: Tiles & Sub-Permission Matrix */}
       {tab === "tiles" && (
+        <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pr-0.5">
         <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-5">
           {tilesData.map((tile) => (
             <div
@@ -225,12 +226,13 @@ export default function RolesManagerPage() {
             </div>
           ))}
         </div>
+        </div>
       )}
 
       {/* TAB 2: User Management Directory */}
       {tab === "users" && (
-        <div className="bento-card overflow-hidden">
-          <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+        <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+          <div className="shrink-0 p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
             <div>
               <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
                 Staff & Supervisor Identity Directory
@@ -242,9 +244,9 @@ export default function RolesManagerPage() {
             </span>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="flex-1 min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                   <th className="py-3 px-4">{t("roles.colUser", "User")}</th>
                   <th className="py-3 px-4">{t("roles.colEmail", "Email")}</th>

@@ -154,9 +154,13 @@ def calculate_warehouse_fefo_state(
         )
     )
     if baseline_start:
-        in_trf_q = in_trf_q.filter(func.date(Transfer.approved_at) >= baseline_start)
+        in_trf_q = in_trf_q.filter(
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) >= baseline_start
+        )
     if as_of_date:
-        in_trf_q = in_trf_q.filter(func.date(Transfer.approved_at) <= as_of_date)
+        in_trf_q = in_trf_q.filter(
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) <= as_of_date
+        )
     in_trf_by_prod: Dict[int, List[Any]] = {}
     for trf_item, app_at, trf_d in in_trf_q.all():
         in_trf_by_prod.setdefault(trf_item.product_id, []).append((trf_item, app_at, trf_d))

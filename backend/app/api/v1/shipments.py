@@ -286,7 +286,7 @@ def _assess_arrival_impact(db: Session, arrival: ShipmentArrival) -> Dict[str, A
 
 
 def _resync_arrival_reconciliation(db: Session, warehouse_id: int, target_dates: List[date]):
-    """Recalculates arrivals_qty, required_stock, and difference on open OR overridden sessions."""
+    """Recalculates arrivals_qty, transfers_qty, required_stock, and difference on open OR overridden sessions."""
     seen = set()
     for target_date in target_dates:
         if not target_date or target_date in seen:
@@ -318,12 +318,20 @@ def _resync_arrival_reconciliation(db: Session, warehouse_id: int, target_dates:
 
                 inward_trf = db.query(func.coalesce(func.sum(TransferItem.received_qty), 0)).join(Transfer).filter(
                     Transfer.to_warehouse_id == warehouse_id,
-                    func.date(Transfer.approved_at) == target_date,
+                    func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) == target_date,
                     TransferItem.product_id == r.product_id,
                     Transfer.status == "APPROVED",
                 ).scalar() or 0
 
                 r.arrivals_qty = arr_sum + inward_trf
+
+                outward_trf = db.query(func.coalesce(func.sum(TransferItem.dispatched_qty), 0)).join(Transfer).filter(
+                    Transfer.from_warehouse_id == warehouse_id,
+                    func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) == target_date,
+                    TransferItem.product_id == r.product_id,
+                ).scalar() or 0
+                r.transfers_qty = outward_trf
+
                 recalculate_record(r, r.product)
 
 
@@ -408,6 +416,8 @@ def create_arrival(
 
     db.flush()
     _resync_arrival_reconciliation(db, wh_id, [payload.received_date])
+    db.flush()
+    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     return {"status": "success", "arrival_id": arrival.id, "shipment_number": shipment_num, "message": "Shipment arrival logged into stock!"}
 
@@ -520,6 +530,8 @@ def update_arrival(
         previous_snapshot=previous_snapshot,
         new_snapshot=new_snapshot,
     ))
+    db.flush()
+    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(arrival)
     return {"status": "success", "arrival": _serialize_arrival(arrival), "message": f"Arrival {arrival.shipment_number} updated with forensic audit trail."}
@@ -581,6 +593,8 @@ def soft_delete_arrival(
         previous_snapshot=previous_snapshot,
         new_snapshot=new_snapshot,
     ))
+    db.flush()
+    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(arrival)
     return {
@@ -751,6 +765,7 @@ def create_transfer(
         to_warehouse_id=payload.to_warehouse_id,
         dispatched_by=current_user.id,
         transfer_date=trf_date,
+        dispatched_at=datetime.now(),
         lot_size=(payload.lot_size or "").strip() or None,
         driver_name=payload.driver_name,
         vehicle_plate=payload.vehicle_plate,
@@ -835,6 +850,8 @@ def create_transfer(
                 received_qty=None,
             ))
 
+    db.flush()
+    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(transfer)
     return {
@@ -907,14 +924,24 @@ def approve_transfer(
             detail="Approver comments are required when verified received quantities do not match dispatched quantities."
         )
 
+    now_local = datetime.now()
     transfer.status = "APPROVED"
     transfer.approved_by = current_user.id
-    transfer.approved_at = func.now()
+    transfer.approved_at = now_local
     transfer.verified_by = current_user.id
-    transfer.verified_at = func.now()
+    transfer.verified_at = now_local
     transfer.verification_status = "DISCREPANCY" if any_mismatch else "MATCHED"
     transfer.verification_notes = clean_notes or None
+    db.flush()
 
+    _resync_arrival_reconciliation(
+        db,
+        transfer.to_warehouse_id,
+        [transfer.transfer_date, now_local.date()],
+    )
+
+    db.flush()
+    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(transfer)
     return {

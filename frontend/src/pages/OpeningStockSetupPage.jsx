@@ -285,9 +285,9 @@ export default function OpeningStockSetupPage() {
   const isLocked = Boolean(whMeta?.opening_stock_locked);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -311,12 +311,12 @@ export default function OpeningStockSetupPage() {
 
       {/* Per-Warehouse Cards */}
       {loading ? (
-        <div className="bento-card p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+        <div className="shrink-0 bento-card p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
           <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
           <span>{t("common.loading", "Loading...")}</span>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="shrink-0 grid grid-cols-1 md:grid-cols-3 gap-4">
           {(statusData?.warehouses || []).map((w) => {
             const selected = w.warehouse_id === selectedWhId;
             return (
@@ -390,8 +390,8 @@ export default function OpeningStockSetupPage() {
 
       {/* Selected Warehouse Opening Stock Grid */}
       {whMeta && (
-        <div className="bento-card overflow-hidden">
-          <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 text-xs">
+        <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+          <div className="shrink-0 px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-black tracking-wide">
               <Building2 className="w-4 h-4 text-indigo-300" />
               <span>{whMeta.warehouse_name}</span>
@@ -407,7 +407,7 @@ export default function OpeningStockSetupPage() {
             )}
           </div>
           {isLocked ? (
-            <div className="p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900">
+            <div className="shrink-0 p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900">
               <div className="flex items-center gap-2 font-bold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
@@ -441,7 +441,7 @@ export default function OpeningStockSetupPage() {
               </div>
             </div>
           ) : whMeta?.last_unlock_reason ? (
-            <div className="p-4 bg-amber-50/90 border-b border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="shrink-0 p-4 bg-amber-50/90 border-b border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
               <div className="flex items-center gap-2 font-bold">
                 <Unlock className="w-4 h-4 text-amber-700 shrink-0" />
                 <span>
@@ -456,7 +456,7 @@ export default function OpeningStockSetupPage() {
               </span>
             </div>
           ) : (
-            <div className="p-4 bg-amber-50/60 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-900 font-semibold">
+            <div className="shrink-0 p-4 bg-amber-50/60 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-900 font-semibold">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
                 {t(
@@ -468,7 +468,7 @@ export default function OpeningStockSetupPage() {
           )}
 
           {/* Controls Bar */}
-          <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="shrink-0 p-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               <div
                 onClick={() => {
@@ -551,7 +551,7 @@ export default function OpeningStockSetupPage() {
           </div>
 
           {excelSummary && (
-            <div className="px-4 py-2.5 bg-indigo-50 border-b border-indigo-100 text-xs text-indigo-900 flex items-center justify-between">
+            <div className="shrink-0 px-4 py-2.5 bg-indigo-50 border-b border-indigo-100 text-xs text-indigo-900 flex items-center justify-between">
               <span>
                 <strong>{excelSummary.filename}:</strong> {excelSummary.matched} {t("openingStock.matchedRows", "matched")},{" "}
                 {excelSummary.unmatched} {t("openingStock.unmatchedRows", "unmatched")}
@@ -563,9 +563,9 @@ export default function OpeningStockSetupPage() {
           )}
 
           {/* Table */}
-          <div className="overflow-x-auto">
+          <div className="lg:flex-1 lg:min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-2.5 px-4">{t("products.cols.productCode", "SKU")}</th>
                   <th className="py-2.5 px-4 min-w-[260px]">{t("products.cols.productName", "Product Name")}</th>

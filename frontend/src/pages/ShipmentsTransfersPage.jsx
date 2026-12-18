@@ -920,17 +920,18 @@ export default function ShipmentsTransfersPage() {
 
     for (const row of allLines) {
       const inp = verifyItemInputs[row.id] || { received_cartons: "", received_loose_qty: "" };
-      if (inp.received_cartons === "" || inp.received_loose_qty === "") {
+      const hasAny = inp.received_cartons !== "" || inp.received_loose_qty !== "";
+      if (!hasAny) {
         alert(
           t(
             "shipments.approveModal.fillAllVerified",
-            "Please enter both Verified Cartons and Verified Loose units (enter 0 if none) for every line item."
+            "Please enter the verified quantity (Cartons and/or Loose; enter 0 if none) for every line item."
           )
         );
         return;
       }
-      const rc = Math.max(0, parseInt(inp.received_cartons, 10) || 0);
-      const rl = Math.max(0, parseInt(inp.received_loose_qty, 10) || 0);
+      const rc = inp.received_cartons === "" ? 0 : Math.max(0, parseInt(inp.received_cartons, 10) || 0);
+      const rl = inp.received_loose_qty === "" ? 0 : Math.max(0, parseInt(inp.received_loose_qty, 10) || 0);
       const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
       const isGift = (row.item_category || "").toUpperCase() === "GIFT_ARTICLE";
       const recUnits = isGift ? rc + rl : rc * pack + rl;
@@ -1346,11 +1347,11 @@ export default function ShipmentsTransfersPage() {
   }
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {viewMode === "hub" && (
-      <div className={viewTransferModal || viewArrivalModal || deleteArrivalModal ? "space-y-6 no-print" : "space-y-6"}>
+      <div className={viewTransferModal || viewArrivalModal || deleteArrivalModal ? "flex flex-col gap-5 lg:flex-1 lg:min-h-0 no-print" : "flex flex-col gap-5 lg:flex-1 lg:min-h-0"}>
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -1384,6 +1385,7 @@ export default function ShipmentsTransfersPage() {
         </div>
       </div>
 
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
       {/* 4 PaceUI KPI Stat Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         <div className="bento-card p-4 flex items-center justify-between">
@@ -1520,9 +1522,9 @@ export default function ShipmentsTransfersPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[58vh]">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-3 px-4">{t("shipments.colsArrivals.shipmentNo", "Shipment #")}</th>
                   <th className="py-3 px-4">{t("shipments.colsArrivals.arrivalDate", "Arrival Date")}</th>
@@ -1724,9 +1726,9 @@ export default function ShipmentsTransfersPage() {
             </div>
           </div>
 
-          <div className="overflow-x-auto">
+          <div className="overflow-auto max-h-[58vh]">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-3 px-4">{t("shipments.colsTransfers.trn", "Transfer Note #")}</th>
                   <th className="py-3 px-4">{t("shipments.colsTransfers.date", "Initiation Date")}</th>
@@ -1855,13 +1857,14 @@ export default function ShipmentsTransfersPage() {
         </div>
       )}
       </div>
+      </div>
       )}
 
       {/* ================= FULL PAGE VIEW: ADD / EDIT SHIPMENT ARRIVAL ================= */}
       {(viewMode === "add-arrival" || viewMode === "edit-arrival") && (
-        <div className="space-y-6 animate-fadeIn">
+        <div className="flex flex-col gap-5 lg:flex-1 lg:min-h-0 animate-fadeIn">
           {/* Top Full-Page Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
             <div className="space-y-1">
               <button
                 type="button"
@@ -1900,7 +1903,7 @@ export default function ShipmentsTransfersPage() {
             </div>
           </div>
 
-          <form onSubmit={handleSubmitArrival} className="space-y-5 text-xs">
+          <form onSubmit={handleSubmitArrival} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pr-0.5 space-y-5 text-xs">
             {/* Super Admin Forensic Edit Reason + Finalized Override Banner */}
             {viewMode === "edit-arrival" && editingArrival && (
               <div className="bento-card p-5 border-amber-300 bg-amber-50/60 space-y-3">
@@ -2505,9 +2508,9 @@ export default function ShipmentsTransfersPage() {
 
       {/* ================= FULL PAGE VIEW: CREATE TRANSFER ================= */}
       {viewMode === "create-transfer" && (
-        <div className="space-y-6 animate-fadeIn">
+        <div className="flex flex-col gap-5 lg:flex-1 lg:min-h-0 animate-fadeIn">
           {/* Top Full-Page Header */}
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+          <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
             <div className="space-y-1">
               <button
                 type="button"
@@ -2537,7 +2540,7 @@ export default function ShipmentsTransfersPage() {
             </div>
           </div>
 
-          <form onSubmit={handleCreateTransfer} className="space-y-5 text-xs">
+          <form onSubmit={handleCreateTransfer} className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pr-0.5 space-y-5 text-xs">
             {/* Header Grid: All Mandatory Fields Marked with Red * */}
             <div className="bento-card p-5 space-y-4">
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -3039,17 +3042,27 @@ export default function ShipmentsTransfersPage() {
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bento-card max-w-3xl w-full p-6 sm:p-8 space-y-5 my-auto print-portrait-card bg-white shadow-2xl"
+              className="bento-card relative max-w-3xl w-full p-6 sm:p-8 space-y-5 my-auto print-portrait-card bg-white shadow-2xl"
             >
               {/* Action Bar (Hidden on print) */}
-              <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-4 no-print">
-                <div className="flex items-center gap-2">
-                  <Printer className="w-5 h-5 text-indigo-600" />
-                  <span className="text-sm font-bold text-slate-900">
-                    {isPt
-                      ? "Nota de Transferência Oficial (Formato A4 Vertical)"
-                      : "Official Transfer Note Paper (Portrait Format)"}
-                  </span>
+              <div className="space-y-3 border-b border-slate-100 pb-4 no-print">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="flex items-center gap-2">
+                    <Printer className="w-5 h-5 text-indigo-600 shrink-0" />
+                    <span className="text-sm font-bold text-slate-900">
+                      {isPt
+                        ? "Nota de Transferência Oficial (Formato A4 Vertical)"
+                        : "Official Transfer Note Paper (Portrait Format)"}
+                    </span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setViewTransferModal(null)}
+                    aria-label="Close"
+                    className="p-1.5 -mt-1 -mr-1 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 transition-colors"
+                  >
+                    <X className="w-5 h-5" />
+                  </button>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
                   <button
@@ -3075,13 +3088,6 @@ export default function ShipmentsTransfersPage() {
                   >
                     <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
                     <span>{isPt ? "Exportar Excel (.xlsx)" : "Export Excel (.xlsx)"}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewTransferModal(null)}
-                    className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 cursor-pointer"
-                  >
-                    <X className="w-4 h-4" />
                   </button>
                 </div>
               </div>
@@ -3782,9 +3788,9 @@ export default function ShipmentsTransfersPage() {
                     ...(reviewTransferModal.gift_items || []).map((g) => ({ ...g, _isGift: true })),
                   ].map((row, idx) => {
                     const inp = verifyItemInputs[row.id] || { received_cartons: "", received_loose_qty: "" };
-                    const hasInputs = inp.received_cartons !== "" && inp.received_loose_qty !== "";
-                    const rc = parseInt(inp.received_cartons, 10) || 0;
-                    const rl = parseInt(inp.received_loose_qty, 10) || 0;
+                    const hasInputs = inp.received_cartons !== "" || inp.received_loose_qty !== "";
+                    const rc = inp.received_cartons === "" ? 0 : (parseInt(inp.received_cartons, 10) || 0);
+                    const rl = inp.received_loose_qty === "" ? 0 : (parseInt(inp.received_loose_qty, 10) || 0);
                     const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
                     const recUnits = row._isGift ? rc + rl : rc * pack + rl;
                     const sentUnits = parseInt(row.dispatched_qty, 10) || 0;
@@ -3826,7 +3832,10 @@ export default function ShipmentsTransfersPage() {
                             onChange={(e) =>
                               setVerifyItemInputs((prev) => ({
                                 ...prev,
-                                [row.id]: { ...inp, received_cartons: e.target.value }
+                                [row.id]: {
+                                  ...(prev[row.id] || { received_cartons: "", received_loose_qty: "" }),
+                                  received_cartons: e.target.value,
+                                },
                               }))
                             }
                             className="w-20 px-2 py-1 border border-indigo-200 rounded-lg text-center font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
@@ -3841,7 +3850,10 @@ export default function ShipmentsTransfersPage() {
                             onChange={(e) =>
                               setVerifyItemInputs((prev) => ({
                                 ...prev,
-                                [row.id]: { ...inp, received_loose_qty: e.target.value }
+                                [row.id]: {
+                                  ...(prev[row.id] || { received_cartons: "", received_loose_qty: "" }),
+                                  received_loose_qty: e.target.value,
+                                },
                               }))
                             }
                             className="w-20 px-2 py-1 border border-indigo-200 rounded-lg text-center font-mono font-bold bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
@@ -3881,12 +3893,12 @@ export default function ShipmentsTransfersPage() {
                   const allRows = [...(reviewTransferModal.items || []), ...(reviewTransferModal.gift_items || [])];
                   const row = allRows.find((r) => String(r.id) === String(idKey));
                   const inp = verifyItemInputs[idKey];
-                  if (!row || !inp || inp.received_cartons === "" || inp.received_loose_qty === "") return false;
+                  if (!row || !inp || (inp.received_cartons === "" && inp.received_loose_qty === "")) return false;
                   const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
                   const isGift = (row.item_category || "").toUpperCase() === "GIFT_ARTICLE";
-                  const recU = isGift
-                    ? (parseInt(inp.received_cartons, 10) || 0) + (parseInt(inp.received_loose_qty, 10) || 0)
-                    : (parseInt(inp.received_cartons, 10) || 0) * pack + (parseInt(inp.received_loose_qty, 10) || 0);
+                  const rcVal = inp.received_cartons === "" ? 0 : (parseInt(inp.received_cartons, 10) || 0);
+                  const rlVal = inp.received_loose_qty === "" ? 0 : (parseInt(inp.received_loose_qty, 10) || 0);
+                  const recU = isGift ? rcVal + rlVal : rcVal * pack + rlVal;
                   return recU !== (parseInt(row.dispatched_qty, 10) || 0);
                 }) && <span className="text-rose-500 ml-1">*</span>}
               </label>

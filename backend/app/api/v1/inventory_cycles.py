@@ -117,7 +117,13 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
 
     first_day, last_day = _cycle_date_bounds(cycle)
     wh_id = cycle.warehouse_id
-    items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+    items = (
+        db.query(MonthlyInventoryItem)
+        .join(Product, MonthlyInventoryItem.product_id == Product.id)
+        .filter(MonthlyInventoryItem.cycle_id == cycle.id)
+        .order_by(func.lower(Product.name).asc(), Product.sku.asc())
+        .all()
+    )
 
     for it in items:
         # 1. Period-to-date verified arrivals
@@ -132,8 +138,8 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
 
         inward_trf = db.query(func.sum(TransferItem.received_qty)).join(Transfer).filter(
             Transfer.to_warehouse_id == wh_id,
-            func.date(Transfer.approved_at) >= first_day,
-            func.date(Transfer.approved_at) <= last_day,
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) >= first_day,
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) <= last_day,
             TransferItem.product_id == it.product_id,
             Transfer.status == "APPROVED"
         ).scalar() or 0
@@ -284,7 +290,12 @@ def start_monthly_inventory(
         raise HTTPException(status_code=404, detail="No active warehouse found.")
 
     started_cycles = []
-    products = db.query(Product).filter(Product.is_active == True).all()
+    products = (
+        db.query(Product)
+        .filter(Product.is_active == True)
+        .order_by(func.lower(Product.name).asc(), Product.sku.asc())
+        .all()
+    )
     default_first_day, default_last_day = _month_date_bounds(target_month)
     first_day = payload.period_start_date or default_first_day
     last_day = payload.period_end_date or default_last_day
@@ -567,7 +578,13 @@ def get_monthly_cycle_sheet(
             "new_values": lg.new_values,
         })
 
-    items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+    items = (
+        db.query(MonthlyInventoryItem)
+        .join(Product, MonthlyInventoryItem.product_id == Product.id)
+        .filter(MonthlyInventoryItem.cycle_id == cycle.id)
+        .order_by(func.lower(Product.name).asc(), Product.sku.asc())
+        .all()
+    )
     rows = []
     for it in items:
         pid = it.product.id
@@ -768,7 +785,13 @@ def commit_monthly_sales_excel(
         else:
             unmatched += 1
 
-    items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == cycle.id).all()
+    items = (
+        db.query(MonthlyInventoryItem)
+        .join(Product, MonthlyInventoryItem.product_id == Product.id)
+        .filter(MonthlyInventoryItem.cycle_id == cycle.id)
+        .order_by(func.lower(Product.name).asc(), Product.sku.asc())
+        .all()
+    )
     for it in items:
         if it.product_id in sales_by_product:
             it.sales_qty = sales_by_product[it.product_id]

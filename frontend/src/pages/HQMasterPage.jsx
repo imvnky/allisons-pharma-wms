@@ -68,9 +68,9 @@ export default function HQMasterPage() {
   const nationalDiff = masterInventory.reduce((acc, i) => acc + (i.net_difference || 0), 0);
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -111,6 +111,7 @@ export default function HQMasterPage() {
         </div>
       </div>
 
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
       {/* National KPI Strip (PaceUI Bento Stat Row) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bento-card p-4">
@@ -258,9 +259,9 @@ export default function HQMasterPage() {
           </div>
 
           <div className="bento-card overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[60vh]">
               <table className="w-full text-left text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     <th className="py-3 px-4">{t("hq.cols.sku", "SKU")}</th>
                     <th className="py-3 px-4 min-w-48">{t("hq.cols.description", "Description")}</th>
@@ -320,6 +321,7 @@ export default function HQMasterPage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }

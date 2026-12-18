@@ -88,9 +88,9 @@ function MainApp() {
   return (
     <div className="h-screen flex flex-col bg-[#F8FAFC] text-slate-900 font-sans antialiased overflow-hidden">
       <Navbar currentView={currentView} setCurrentView={setCurrentView} />
-      <div className="flex flex-1 overflow-hidden">
+      <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar currentView={currentView} setCurrentView={setCurrentView} />
-        <main className="flex-1 overflow-y-auto h-full">
+        <main className="flex-1 flex flex-col min-h-0 overflow-y-auto lg:overflow-hidden">
           {renderView()}
         </main>
       </div>

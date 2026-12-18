@@ -100,9 +100,9 @@ export default function ProductsPage() {
   });
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -135,7 +135,7 @@ export default function ProductsPage() {
       </div>
 
       {/* Filter and Search Bar */}
-      <div className="bento-card p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
+      <div className="shrink-0 bento-card p-4 flex flex-col sm:flex-row items-center justify-between gap-3">
         <div className="relative w-full sm:w-96">
           <Search className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
           <input
@@ -179,10 +179,10 @@ export default function ProductsPage() {
       </div>
 
       {/* Main Products Table */}
-      <div className="bento-card overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                 <th className="py-3 px-4">{t("products.cols.typeCategory", "Category")}</th>
                 <th className="py-3 px-4">{t("products.cols.productCode", "Product Code")}</th>

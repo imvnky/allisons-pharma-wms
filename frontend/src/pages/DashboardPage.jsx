@@ -90,9 +90,9 @@ export default function DashboardPage({ setCurrentView }) {
   }
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Banner & Quick Controls */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight">
@@ -132,6 +132,7 @@ export default function DashboardPage({ setCurrentView }) {
         </div>
       </div>
 
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
       {/* 4 Core KPI Summary Cards (PaceUI Bento Stat Cards) */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* KPI 1: Physical Stock Counted */}
@@ -566,6 +567,7 @@ export default function DashboardPage({ setCurrentView }) {
             </button>
           </div>
         </div>
+      </div>
       </div>
     </div>
   );

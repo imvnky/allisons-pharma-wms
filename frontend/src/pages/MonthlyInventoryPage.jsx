@@ -316,20 +316,25 @@ export default function MonthlyInventoryPage() {
     }
   }
 
-  const filteredItems = (sheetData?.items || []).filter((it) => {
-    if (!search) return true;
-    const t = search.toLowerCase();
-    return (
-      (it.product_name || "").toLowerCase().includes(t) ||
-      (it.sku || "").toLowerCase().includes(t) ||
-      (it.category || "").toLowerCase().includes(t)
+  const filteredItems = (sheetData?.items || [])
+    .filter((it) => {
+      if (!search) return true;
+      const t = search.toLowerCase();
+      return (
+        (it.product_name || "").toLowerCase().includes(t) ||
+        (it.sku || "").toLowerCase().includes(t) ||
+        (it.category || "").toLowerCase().includes(t)
+      );
+    })
+    .sort((a, b) =>
+      (a.product_name || "").localeCompare(b.product_name || "", undefined, { sensitivity: "base" }) ||
+      (a.sku || "").localeCompare(b.sku || "")
     );
-  });
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -400,6 +405,8 @@ export default function MonthlyInventoryPage() {
         )}
       </div>
 
+      {/* Scrollable Body below fixed header */}
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
       {/* Per-Warehouse Toggle Status Cards */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {loading ? (
@@ -548,9 +555,9 @@ export default function MonthlyInventoryPage() {
           </div>
 
           <div className="bento-card overflow-hidden">
-            <div className="overflow-x-auto">
+            <div className="overflow-auto max-h-[62vh]">
               <table className="w-full text-left text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                     <th className="py-3 px-3">{isPt ? "Produto" : "Product"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Inicial" : "Opening"}</th>
@@ -710,6 +717,9 @@ export default function MonthlyInventoryPage() {
           )}
         </div>
       )}
+
+      {/* Close Scrollable Body Wrapper */}
+      </div>
 
       {/* Monthly Sales Excel Upload Modal */}
       {sheetData && (

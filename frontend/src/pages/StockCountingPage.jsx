@@ -259,9 +259,9 @@ export default function StockCountingPage() {
   const isLocked = cycleStatus && !cycleStatus.is_open;
 
   return (
-    <div className="p-6 lg:p-8 space-y-5 max-w-[1600px] mx-auto w-full">
+    <div className="p-6 lg:p-8 flex flex-col gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -333,7 +333,7 @@ export default function StockCountingPage() {
 
       {/* Monthly Physical Inventory Gate Banner */}
       {isLocked ? (
-        <div className="p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
+        <div className="shrink-0 p-4 rounded-2xl bg-rose-50 border border-rose-200 flex items-center justify-between gap-3 text-xs text-rose-800">
           <div className="flex items-center gap-2.5">
             <AlertTriangle className="w-5 h-5 text-rose-600 shrink-0" />
             <div>
@@ -348,7 +348,7 @@ export default function StockCountingPage() {
           </span>
         </div>
       ) : cycleStatus?.is_open ? (
-        <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs text-emerald-800">
+        <div className="shrink-0 p-3 rounded-xl bg-emerald-50 border border-emerald-200 flex items-center justify-between gap-3 text-xs text-emerald-800">
           <div className="flex items-center gap-2 font-semibold">
             <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
             <span>
@@ -364,7 +364,7 @@ export default function StockCountingPage() {
 
       {/* Success Toast */}
       {successData && (
-        <div className="p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn">
+        <div className="shrink-0 p-4 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-900 text-xs font-semibold flex flex-col sm:flex-row sm:items-center justify-between gap-3 animate-fadeIn">
           <div className="flex items-center gap-2.5">
             <CheckCircle2 className="w-5 h-5 text-emerald-600 shrink-0" />
             <div>
@@ -418,7 +418,7 @@ export default function StockCountingPage() {
       )}
 
       {/* Full-Page Toolbar: Tabs, Search & Category Filter */}
-      <div className="bento-card p-4 flex flex-col lg:flex-row items-center justify-between gap-3">
+      <div className="shrink-0 bento-card p-4 flex flex-col lg:flex-row items-center justify-between gap-3">
         <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold w-full lg:w-auto">
           <button
             onClick={() => setActiveTab("terminal")}
@@ -473,10 +473,10 @@ export default function StockCountingPage() {
 
       {/* Full-Page View Content */}
       {activeTab === "terminal" ? (
-        <div className="bento-card overflow-hidden">
-          <div className="overflow-x-auto">
+        <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                   <th className="py-3 px-4">{t("counting.skuCol", "SKU Code")}</th>
                   <th className="py-3 px-4">{t("counting.productNameCol", "Product Name")}</th>
@@ -723,10 +723,10 @@ export default function StockCountingPage() {
           </div>
         </div>
       ) : (
-        <div className="bento-card overflow-hidden">
-          <div className="overflow-x-auto">
+        <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+          <div className="flex-1 min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-[11px] font-bold text-slate-600 uppercase tracking-wider">
                   <th className="py-3 px-4">{t("counting.ticketCol", "Ticket Number")}</th>
                   <th className="py-3 px-4">{t("counting.product", "Product")}</th>

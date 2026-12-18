@@ -327,9 +327,9 @@ export default function ReportsPage() {
   const selectedWh = warehouses.find((w) => w.warehouse_id === selectedWhId);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
             <FileBarChart2 className="w-5 h-5 text-indigo-600" />
@@ -341,6 +341,8 @@ export default function ReportsPage() {
         </div>
       </div>
 
+      {/* Scrollable Body */}
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
       {/* Per-Warehouse Cards */}
       {loadingWarehouses ? (
         <div className="bento-card p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
@@ -456,9 +458,9 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <div className="overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                       <th className="py-3 px-4">{t("reports.colMonth", "Month")}</th>
                       <th className="py-3 px-4">{t("reports.colCycleCode", "Cycle Code")}</th>
@@ -613,9 +615,9 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <div className="overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead>
+                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                       <th className="py-3 px-4">{t("products.cols.productCode", "SKU")}</th>
                       <th className="py-3 px-4 min-w-[240px]">{t("products.cols.productName", "Product")}</th>
@@ -675,6 +677,7 @@ export default function ReportsPage() {
           )}
         </div>
       )}
+      </div>
 
       {/* ================= VIEW PHYSICAL INVENTORY SHEET MODAL ================= */}
       {viewSheetModal && createPortal(

@@ -157,16 +157,16 @@ def sync_session_calculations(db: Session, session: InventorySession):
         # Inward inter-warehouse transfers approved
         inward_trf = db.query(func.sum(TransferItem.received_qty)).join(Transfer).filter(
             Transfer.to_warehouse_id == wh_id,
-            func.date(Transfer.approved_at) == target_date,
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) == target_date,
             TransferItem.product_id == r.product_id,
             Transfer.status == "APPROVED"
         ).scalar() or 0
         r.arrivals_qty = arr_sum + inward_trf
 
-        # 5. Outward transfers dispatched today
+        # 5. Outward transfers dispatched
         outward_trf = db.query(func.sum(TransferItem.dispatched_qty)).join(Transfer).filter(
             Transfer.from_warehouse_id == wh_id,
-            func.date(Transfer.dispatched_at) == target_date,
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) == target_date,
             TransferItem.product_id == r.product_id
         ).scalar() or 0
         r.transfers_qty = outward_trf

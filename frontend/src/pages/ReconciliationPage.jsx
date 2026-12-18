@@ -68,9 +68,9 @@ export default function ReconciliationPage() {
   const totalApprox = records.reduce((acc, r) => acc + (r.required_stock || 0), 0);
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-6 lg:p-8 flex flex-col gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header & Historical Date Picker */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2.5">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -153,7 +153,7 @@ export default function ReconciliationPage() {
       </div>
 
       {/* Formula Guide Callout Pill */}
-      <div className="p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-100 text-xs text-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
+      <div className="shrink-0 p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-100 text-xs text-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
         <div className="flex items-center gap-2 text-indigo-900 font-bold">
           <Info className="w-4 h-4 text-indigo-600 shrink-0" />
           <span>{t("reconciliation.formulaTitle", "Core Mathematical Formula:")}</span>
@@ -164,7 +164,7 @@ export default function ReconciliationPage() {
       </div>
 
       {/* Summary KPI Cards (PaceUI Bento Stat Row) */}
-      <div className="grid grid-cols-2 md:grid-cols-5 gap-3.5">
+      <div className="shrink-0 grid grid-cols-2 md:grid-cols-5 gap-3.5">
         <div className="bento-card p-4">
           <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
             {t("reconciliation.totalSkusCard", "Tracked SKUs")}
@@ -227,7 +227,7 @@ export default function ReconciliationPage() {
       </div>
 
       {/* Table Toolbar */}
-      <div className="bento-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="shrink-0 bento-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -244,12 +244,12 @@ export default function ReconciliationPage() {
       </div>
 
       {/* 7 Core Columns Daily Approx Summary Table */}
-      <div className="bento-card overflow-hidden">
-        <div className="overflow-x-auto">
+      <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+        <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left text-xs border-collapse">
-            <thead>
+            <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/90 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="p-3 sticky left-0 bg-slate-50 z-10 w-32">{t("reconciliation.colSku", "1. SKU")}</th>
+                <th className="p-3 sticky left-0 bg-slate-50 z-20 w-32">{t("reconciliation.colSku", "1. SKU")}</th>
                 <th className="p-3 min-w-52">{t("reconciliation.colDescription", "2. Description & Pack")}</th>
                 <th className="p-3 text-right">{t("reconciliation.colOpening", "3. Opening")}</th>
                 <th className="p-3 text-right text-emerald-700 bg-emerald-50/50">{t("reconciliation.colArrivals", "4. Arrivals")}</th>

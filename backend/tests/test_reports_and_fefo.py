@@ -605,3 +605,98 @@ def test_parse_sales_excel_portuguese_and_english_headers(db_session):
     assert res_en["matched_rows"] == 1
     assert res_en["total_units_sold"] == 120
     assert res_en["rows"][0]["sales_amount"] == 4800.0
+
+
+def test_inward_outward_transfer_symmetry_and_monthly_sort(client, db_session):
+    """
+    Verifies:
+    1) Monthly sheet returns items strictly sorted alphabetically by product_name
+    2) Verified & Approved inter-warehouse transfer calculates symmetrically on BOTH
+       source warehouse (Outward transfers_qty) and destination warehouse (Inward arrivals_qty)
+       across Monthly Inventory and Daily Approx, even when transfer_date is backdated.
+    """
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    palanca = db_session.query(Warehouse).filter_by(code="PALANCA").first()
+    sa = db_session.query(User).filter_by(username="superadmin").first()
+    sup_pal = db_session.query(User).filter_by(username="supervisor.palanca").first()
+    product = db_session.query(Product).order_by(Product.id.asc()).first()
+    pkg = max(1, int(product.units_per_carton or 24))
+
+    headers_sa = make_auth_headers(sa.username, sa.role.code, sa.id, mulemba.id)
+    headers_pal = make_auth_headers(sup_pal.username, sup_pal.role.code, sup_pal.id, palanca.id)
+
+    today = date.today()
+    trf_date = today - timedelta(days=5)
+    p_start = trf_date - timedelta(days=5)
+    p_end = trf_date + timedelta(days=2)  # strictly before today (approved_at)
+
+    # Start Monthly cycles for both warehouses covering trf_date
+    for wh_id in (mulemba.id, palanca.id):
+        res_s = client.post(
+            "/api/v1/inventory-cycles/start",
+            json={
+                "warehouse_id": wh_id,
+                "cycle_month": trf_date.strftime("%Y-%m"),
+                "period_start_date": str(p_start),
+                "period_end_date": str(p_end),
+            },
+            headers=headers_sa,
+        )
+        assert res_s.status_code == 200
+
+    # Create & approve transfer dated on trf_date
+    res_trf = client.post(
+        "/api/v1/shipments/transfers",
+        json={
+            "warehouse_id": mulemba.id,
+            "to_warehouse_id": palanca.id,
+            "transfer_date": str(trf_date),
+            "lot_size": "5 ctns",
+            "driver_name": "Sym Driver",
+            "vehicle_plate": "LD-11-BB",
+            "items": [
+                {
+                    "product_id": product.id,
+                    "item_category": "MEDICINE",
+                    "carton_packing": pkg,
+                    "cartons_dispatched": 5,
+                    "dispatched_qty": 5 * pkg,
+                }
+            ],
+        },
+        headers=headers_sa,
+    )
+    assert res_trf.status_code == 200
+    trf = res_trf.json()["transfer"]
+    trf_item_id = trf["items"][0]["id"]
+
+    res_app = client.post(
+        f"/api/v1/shipments/transfers/{trf['id']}/approve",
+        json={
+            "items": [{"item_id": trf_item_id, "received_cartons": 5, "received_loose_qty": 0}],
+            "verification_notes": "",
+        },
+        headers=headers_pal,
+    )
+    assert res_app.status_code == 200
+
+    # Verify Daily Approx for BOTH warehouses on trf_date
+    src_daily = client.get(f"/api/v1/reconciliation/sheet?target_date={trf_date}&warehouse_id={mulemba.id}", headers=headers_sa).json()
+    dst_daily = client.get(f"/api/v1/reconciliation/sheet?target_date={trf_date}&warehouse_id={palanca.id}", headers=headers_sa).json()
+    src_rec = next(r for r in src_daily["records"] if r["product_id"] == product.id)
+    dst_rec = next(r for r in dst_daily["records"] if r["product_id"] == product.id)
+    assert src_rec["transfers_qty"] >= 5 * pkg
+    assert dst_rec["arrivals_qty"] >= 5 * pkg
+
+    # Verify Monthly Inventory for BOTH warehouses & alphabetical ordering
+    st = client.get("/api/v1/inventory-cycles/status", headers=headers_sa).json()["warehouses"]
+    mul_cid = next(w for w in st if w["warehouse_id"] == mulemba.id)["active_cycle"]["id"]
+    pal_cid = next(w for w in st if w["warehouse_id"] == palanca.id)["active_cycle"]["id"]
+
+    mul_sheet = client.get(f"/api/v1/inventory-cycles/{mul_cid}/sheet", headers=headers_sa).json()["items"]
+    pal_sheet = client.get(f"/api/v1/inventory-cycles/{pal_cid}/sheet", headers=headers_sa).json()["items"]
+
+    names = [it["product_name"].lower() for it in mul_sheet]
+    assert names == sorted(names)
+    assert next(it for it in mul_sheet if it["product_id"] == product.id)["transfers_qty"] >= 5 * pkg
+    assert next(it for it in pal_sheet if it["product_id"] == product.id)["arrivals_qty"] >= 5 * pkg
