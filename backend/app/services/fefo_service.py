@@ -293,7 +293,7 @@ def calculate_warehouse_fefo_state(
                 "remaining_cartons": cartons,
                 "loose_units": loose,
                 "units": remaining,
-                "value_aoa": remaining * float(prod.unit_price or 0),
+                "value_usd": remaining * float(prod.unit_price or 0),
                 "source": b["source"],
             })
 

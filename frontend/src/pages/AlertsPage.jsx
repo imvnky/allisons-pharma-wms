@@ -32,7 +32,7 @@ export default function AlertsPage() {
   }, [activeWarehouse, expiryThreshold]);
 
   const totalFinancialImpact = differences.reduce(
-    (acc, d) => acc + (d.financial_impact_aoa || 0),
+    (acc, d) => acc + (d.financial_impact_usd || 0),
     0
   );
 
@@ -181,7 +181,7 @@ export default function AlertsPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                        {d.financial_impact_aoa < 0 ? "-" : "+"} {formatCurrency(Math.abs(d.financial_impact_aoa || 0))}
+                        {(d.financial_impact_usd || 0) < 0 ? "-" : "+"} {formatCurrency(Math.abs(d.financial_impact_usd || 0))}
                       </td>
                       <td className="py-3 px-4 text-slate-600 italic">
                         {d.remarks ? `"${d.remarks}"` : <span className="text-slate-400">{t("alerts.colsDifferences.noRemarks", "No remark logged")}</span>}

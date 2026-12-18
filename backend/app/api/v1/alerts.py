@@ -57,7 +57,7 @@ def calculate_warehouse_fefo_batches(
                     "cartons": b["remaining_cartons"],
                     "loose_units": b["loose_units"],
                     "units": b["remaining_units"],
-                    "value_aoa": b["value_aoa"],
+                    "value_usd": b["value_usd"],
                     "source": b["source"],
                 })
     result.sort(key=lambda x: (x["days_remaining"], x["sku"]))
@@ -99,7 +99,7 @@ def get_product_differences(
             "physical_stock": r.physical_stock,
             "difference": r.difference,
             "variance_pct": var_pct,
-            "financial_impact_aoa": impact,
+            "financial_impact_usd": impact,
             "remarks": r.remarks or "Remarks pending",
             "status": "Documented" if r.remarks else "Pending Review",
             "expiry_lots": fefo_map.get(r.product.id, []),

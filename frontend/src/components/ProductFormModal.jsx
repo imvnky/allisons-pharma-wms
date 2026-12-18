@@ -376,14 +376,14 @@ export default function ProductFormModal({
 
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">
-                    {t("products.modalAdd.priceLabel", "Standard Price (AOA)")}
+                    {t("products.modalAdd.priceLabel", "Standard Price (USD)")}
                   </label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     required
-                    placeholder="e.g. 1500"
+                    placeholder="e.g. 25.00"
                     value={formUnitPrice}
                     onChange={(e) => setFormUnitPrice(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono text-xs"

@@ -191,7 +191,7 @@ export default function ProductsPage() {
                 <th className="py-3 px-4">{t("products.cols.therapeuticClass", "Therapeutic Class")}</th>
                 <th className="py-3 px-4">{t("products.cols.uom", "Unit of Measure")}</th>
                 <th className="py-3 px-4 text-center">{t("products.cols.unitsCarton", "Units/Carton")}</th>
-                <th className="py-3 px-4 text-right">{t("products.cols.price", "Standard Price (AOA)")}</th>
+                <th className="py-3 px-4 text-right">{t("products.cols.price", "Standard Price (USD)")}</th>
                 <th className="py-3 px-4 text-center">{t("products.cols.status", "Status")}</th>
                 {canManageProducts && (
                   <th className="py-3 px-4 text-right">{t("products.cols.actions", "Actions")}</th>
