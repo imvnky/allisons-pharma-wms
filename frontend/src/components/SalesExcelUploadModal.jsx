@@ -73,7 +73,15 @@ export default function SalesExcelUploadModal({
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData,
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error(res.ok ? "Invalid server response." : `Server error (${res.status})`);
+        }
+      }
       if (!res.ok) {
         throw new Error(data.detail || "Failed to parse Excel file.");
       }
@@ -170,7 +178,7 @@ export default function SalesExcelUploadModal({
           <div className="text-xs text-slate-600">
             <div className="font-bold text-slate-800">Select Excel Sales Report (.xls or .xlsx only)</div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Supports POS/ERP exports with Item Code, Item Description, Quantity, and Sales columns.
+              Supports English & Portuguese POS/ERP exports (Item Code / Cód. Artigo, Description / Descrição, Quantity / Quantidade, Sales / Vendas).
             </div>
           </div>
           <label className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0">

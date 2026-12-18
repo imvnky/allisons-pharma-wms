@@ -560,3 +560,48 @@ def test_monthly_closing_rollover_safeguards(client, db_session):
     next_sheet = client.get(f"/api/v1/inventory-cycles/{next_cycle_id}/sheet", headers=headers_sa).json()
     next_row = next(r for r in next_sheet["items"] if r["product_id"] == product.id)
     assert next_row["opening_stock"] == 12 * pkg
+
+
+def test_parse_sales_excel_portuguese_and_english_headers(db_session):
+    """
+    Verifies bilingual EN/PT POS Sales Excel parsing:
+    1) PT headers ('Cód. Artigo', 'Descrição', 'Quantidade', 'Vendas', plus trailing 'Cód. Família'/'Descrição Família')
+    2) EN headers ('Item Code', 'Item Description', 'Quantity', 'Sales')
+    3) Blank/None trailing rows are skipped safely
+    """
+    import io
+    import openpyxl
+    from app.services.excel_sales_parser import parse_sales_excel
+
+    product = db_session.query(Product).first()
+
+    # Portuguese POS export layout
+    wb_pt = openpyxl.Workbook()
+    ws_pt = wb_pt.active
+    ws_pt.append(["Cód. Artigo", "Descrição", "Quantidade", "Vendas", "Total Bruto", "Cód. Família", "Descrição Família"])
+    ws_pt.append([product.sku, product.name, 304, 15200.5, 16000, 11, "Suspensao"])
+    ws_pt.append([None, None, None, None, None, None, None])
+    buf_pt = io.BytesIO()
+    wb_pt.save(buf_pt)
+
+    res_pt = parse_sales_excel(buf_pt.getvalue(), "vendas_pt.xlsx", db_session, warehouse_id=1)
+    assert res_pt["total_rows"] == 1
+    assert res_pt["matched_rows"] == 1
+    assert res_pt["total_units_sold"] == 304
+    assert res_pt["rows"][0]["external_code"] == product.sku
+    assert res_pt["rows"][0]["external_name"] == product.name
+    assert res_pt["rows"][0]["sales_amount"] == 15200.5
+
+    # English POS export layout
+    wb_en = openpyxl.Workbook()
+    ws_en = wb_en.active
+    ws_en.append(["Item Code", "Item Description", "Quantity", "Sales"])
+    ws_en.append([product.sku, product.name, 120, 4800.0])
+    buf_en = io.BytesIO()
+    wb_en.save(buf_en)
+
+    res_en = parse_sales_excel(buf_en.getvalue(), "sales_en.xlsx", db_session, warehouse_id=1)
+    assert res_en["total_rows"] == 1
+    assert res_en["matched_rows"] == 1
+    assert res_en["total_units_sold"] == 120
+    assert res_en["rows"][0]["sales_amount"] == 4800.0
