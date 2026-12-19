@@ -62,8 +62,6 @@ export default function Sidebar({ currentView, setCurrentView }) {
           label: t("nav.differencesExpiry", "Differences & Expiry"),
           icon: ShieldAlert,
           visible: isSupervisor || isHQ,
-          badge: "4",
-          badgeColor: "bg-rose-100 text-rose-700",
         },
       ],
     },

@@ -27,9 +27,12 @@ export default function AlertsPage() {
   const [expiryThreshold, setExpiryThreshold] = useState(90);
 
   useEffect(() => {
-    apiRequest("/alerts/differences").then((d) => setDifferences(d.items || [])).catch(console.log);
-    apiRequest(`/alerts/near-expiry?days_threshold=${expiryThreshold}`).then((d) => setNearExpiry(d.items || [])).catch(console.log);
-  }, [activeWarehouse, expiryThreshold]);
+    const whParam = activeWarehouse?.id ? `warehouse_id=${activeWarehouse.id}` : "";
+    const diffUrl = whParam ? `/alerts/differences?${whParam}` : "/alerts/differences";
+    const expUrl = `/alerts/near-expiry?days_threshold=${expiryThreshold}${whParam ? `&${whParam}` : ""}`;
+    apiRequest(diffUrl).then((d) => setDifferences(d.items || [])).catch(console.log);
+    apiRequest(expUrl).then((d) => setNearExpiry(d.items || [])).catch(console.log);
+  }, [activeWarehouse?.id, expiryThreshold]);
 
   const totalFinancialImpact = differences.reduce(
     (acc, d) => acc + (d.financial_impact_usd || 0),

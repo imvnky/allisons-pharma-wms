@@ -43,33 +43,59 @@ export default function Navbar({ currentView, setCurrentView }) {
   const [searching, setSearching] = useState(false);
   const [copiedId, setCopiedId] = useState(null);
 
-  const warehouses = [
+  const [warehouses, setWarehouses] = useState([
     { id: 1, code: "MULEMBA", name: "Mulemba (Luanda North)" },
     { id: 2, code: "PALANCA", name: "Palanca (Luanda South)" },
     { id: 3, code: "LOBITO", name: "Lobito (Benguela)" },
-  ];
+  ]);
+  const [notifications, setNotifications] = useState([]);
 
-  const viewTitles = {
-    dashboard: t("nav.viewTitles.dashboard", "Dashboard Overview"),
-    counting: t("nav.viewTitles.counting", "Floor Counting Terminal"),
-    reconciliation: t("nav.viewTitles.reconciliation", "Daily Approx Stock Summary"),
-    monthly_inventory: t("nav.viewTitles.monthly_inventory", "Monthly Physical Inventory"),
-    reports: t("nav.viewTitles.reports", "Warehouse Inventory Reports"),
-    shipments: t("nav.viewTitles.shipments", "Shipments & Transfers Hub"),
-    alerts: t("nav.viewTitles.alerts", "Differences & Expiry Alerts"),
-    hq: t("nav.viewTitles.hq", "HQ Master Angola Stock"),
-    products: t("nav.viewTitles.products", "Product Catalog Master"),
-    roles: t("nav.viewTitles.roles", "Roles & Authorization"),
-    lookups: t("nav.viewTitles.lookups", "Master Dropdowns"),
-    logs: t("nav.viewTitles.logs", "API & System Observability"),
-    opening_stock: t("nav.viewTitles.opening_stock", "Initial Opening Stock Setup"),
-  };
+  useEffect(() => {
+    apiRequest("/admin/warehouses")
+      .then((list) => {
+        if (Array.isArray(list) && list.length > 0) {
+          setWarehouses(list);
+        }
+      })
+      .catch(() => {});
+  }, [user?.id]);
 
-  const notifications = [
-    { id: 1, title: "Near Expiry Alert", desc: "ALAIZE Suspensão (Batch BAT-2026-X1) expiring in <90 days", time: "10m ago", type: "urgent" },
-    { id: 2, title: "Container Arrived at Port", desc: "MSC Cargo (Container MSKU-908124-7) verified in stock", time: "42m ago", type: "info" },
-    { id: 3, title: "Inter-Warehouse Transfer", desc: "Transfer Note TR-2026-101 to Lobito in transit", time: "1h ago", type: "warning" },
-  ];
+  useEffect(() => {
+    const roleCode = user?.role?.code || "";
+    const canAlerts = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(roleCode);
+    if (!canAlerts) {
+      setNotifications([]);
+      return;
+    }
+    const whId = activeWarehouse?.id || user?.warehouse?.id || 1;
+    Promise.all([
+      apiRequest(`/alerts/differences?warehouse_id=${whId}`).catch(() => null),
+      apiRequest(`/alerts/near-expiry?warehouse_id=${whId}&days_threshold=90`).catch(() => null),
+    ]).then(([diffRes, expRes]) => {
+      const items = [];
+      const nearItems = expRes?.items || [];
+      const diffItems = diffRes?.items || [];
+      for (const b of nearItems.slice(0, 3)) {
+        items.push({
+          id: `exp-${b.id}`,
+          title: `Near Expiry (${b.days_remaining}d)`,
+          desc: `${b.product_name} • ${b.units} units remaining`,
+          time: b.expiry_date || "",
+          type: b.days_remaining <= 30 ? "urgent" : "warning",
+        });
+      }
+      for (const d of diffItems.slice(0, 3)) {
+        items.push({
+          id: `diff-${d.record_id}`,
+          title: "Stock Discrepancy",
+          desc: `${d.product_name} (${d.difference > 0 ? `+${d.difference}` : d.difference} units)`,
+          time: diffRes?.warehouse_name || "",
+          type: "urgent",
+        });
+      }
+      setNotifications(items);
+    });
+  }, [user?.id, activeWarehouse?.id]);
 
   // Global Keyboard Shortcut (Cmd+K / Ctrl+K)
   useEffect(() => {
@@ -263,30 +289,38 @@ export default function Navbar({ currentView, setCurrentView }) {
             className="relative p-2 rounded-xl hover:bg-slate-100 text-slate-600 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
           >
             <Bell className="w-4 h-4" />
-            <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white"></span>
+            {notifications.length > 0 && (
+              <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white"></span>
+            )}
           </button>
 
           {showNotifications && (
             <div className="absolute top-full mt-1.5 right-0 w-80 bg-white rounded-2xl shadow-xl border border-slate-200 p-3 z-40 animate-slideDown">
               <div className="flex items-center justify-between pb-2 mb-2 border-b border-slate-100">
                 <span className="text-xs font-bold text-slate-900">{t("notifications", "Notifications")}</span>
-                <span className="text-[10px] bg-rose-100 text-rose-700 font-bold px-1.5 py-0.5 rounded-full">
-                  3 New
+                <span className="text-[10px] bg-slate-100 text-slate-700 font-bold px-1.5 py-0.5 rounded-full">
+                  {notifications.length}
                 </span>
               </div>
               <div className="space-y-2 max-h-64 overflow-y-auto">
-                {notifications.map((n) => (
-                  <div
-                    key={n.id}
-                    className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-colors border border-slate-100"
-                  >
-                    <div className="flex items-center justify-between text-xs font-bold text-slate-800">
-                      <span>{n.title}</span>
-                      <span className="text-[10px] font-normal text-slate-400">{n.time}</span>
-                    </div>
-                    <p className="text-[11px] text-slate-500 mt-0.5">{n.desc}</p>
+                {notifications.length === 0 ? (
+                  <div className="py-6 text-center text-[11px] text-slate-400">
+                    No active discrepancy or near-expiry alerts.
                   </div>
-                ))}
+                ) : (
+                  notifications.map((n) => (
+                    <div
+                      key={n.id}
+                      className="p-2.5 rounded-xl bg-slate-50 hover:bg-slate-100/80 transition-colors border border-slate-100"
+                    >
+                      <div className="flex items-center justify-between text-xs font-bold text-slate-800">
+                        <span>{n.title}</span>
+                        <span className="text-[10px] font-normal text-slate-400">{n.time}</span>
+                      </div>
+                      <p className="text-[11px] text-slate-500 mt-0.5">{n.desc}</p>
+                    </div>
+                  ))
+                )}
               </div>
             </div>
           )}

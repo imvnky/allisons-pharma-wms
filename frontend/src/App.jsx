@@ -27,10 +27,12 @@ function MainApp() {
   const isCountingStaffOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
 
   useEffect(() => {
-    if (isCountingStaffOnly && currentView === "dashboard") {
-      setCurrentView("counting");
+    if (!user) {
+      setCurrentView("dashboard");
+      return;
     }
-  }, [isCountingStaffOnly, currentView]);
+    setCurrentView(isCountingStaffOnly ? "counting" : "dashboard");
+  }, [user?.id, isCountingStaffOnly]);
 
   if (loading) {
     return (
@@ -96,7 +98,7 @@ function MainApp() {
   }
 
   return (
-    <div className="h-screen flex flex-col bg-[#F8FAFC] text-slate-900 font-sans antialiased overflow-hidden">
+    <div key={user.id} className="h-screen flex flex-col bg-[#F8FAFC] text-slate-900 font-sans antialiased overflow-hidden">
       <Navbar currentView={currentView} setCurrentView={setCurrentView} />
       <div className="flex flex-1 min-h-0 overflow-hidden">
         <Sidebar currentView={currentView} setCurrentView={setCurrentView} />

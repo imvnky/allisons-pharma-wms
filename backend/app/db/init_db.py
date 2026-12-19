@@ -145,7 +145,21 @@ def run_migrations():
                     );
                     INSERT INTO system_settings (key, bool_value) VALUES ('mandatory_expiry_carton', TRUE) ON CONFLICT (key) DO NOTHING;
                     INSERT INTO system_settings (key, bool_value) VALUES ('mandatory_expiry_loose', TRUE) ON CONFLICT (key) DO NOTHING;
+
+                    CREATE INDEX IF NOT EXISTS idx_inv_sessions_wh_date ON inventory_sessions (warehouse_id, audit_date);
+                    CREATE INDEX IF NOT EXISTS idx_daily_rec_sess_prod ON daily_reconciliation_records (session_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_phys_counts_sess_prod ON physical_counts (session_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_phys_counts_cycle_prod ON physical_counts (monthly_cycle_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_monthly_items_cycle_prod ON monthly_inventory_items (cycle_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_api_logs_created_at ON api_logs (created_at DESC);
                 """))
+                try:
+                    conn.execute(text("""
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_inventory_session_wh_date
+                        ON inventory_sessions (warehouse_id, audit_date);
+                    """))
+                except Exception as uq_err:
+                    print(f"[Unique Session Index Notice] {uq_err}")
                 conn.commit()
                 Base.metadata.create_all(bind=engine)
                 print("Database columns verified and migrated successfully.")

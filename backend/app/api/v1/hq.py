@@ -16,10 +16,11 @@ router = APIRouter(prefix="/hq", tags=["HQ Executive Oversight"])
 
 @router.get("/warehouse-status")
 def get_warehouse_status(
-    audit_date: date = date.today(),
+    audit_date: Optional[date] = None,
     current_user: User = Depends(require_permission("HQ_AUDIT_MONITOR", "VIEW")),
     db: Session = Depends(get_db)
 ):
+    audit_date = audit_date or date.today()
     warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).all()
     results = []
 
@@ -88,7 +89,7 @@ def get_warehouse_status(
 
 @router.get("/master-inventory")
 def get_master_inventory(
-    audit_date: date = date.today(),
+    audit_date: Optional[date] = None,
     warehouse_code: Optional[str] = None, # 'ALL', 'MULEMBA', 'PALANCA', 'LOBITO'
     product_category: Optional[str] = None,
     search_query: Optional[str] = None,
@@ -96,11 +97,20 @@ def get_master_inventory(
     current_user: User = Depends(require_permission("HQ_MASTER_STOCK", "VIEW")),
     db: Session = Depends(get_db)
 ):
-    # Ensure sessions exist for today for all 3 warehouses
+    audit_date = audit_date or date.today()
+    # Ensure sessions exist for today for all active warehouses
     warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).all()
     sessions = {}
     for w in warehouses:
         sessions[w.code] = get_or_create_session(db, w.id, audit_date)
+
+    session_ids = [s.id for s in sessions.values() if s]
+    rec_by_sess_prod = {}
+    if session_ids:
+        for rec in db.query(DailyReconciliationRecord).filter(
+            DailyReconciliationRecord.session_id.in_(session_ids)
+        ).all():
+            rec_by_sess_prod[(rec.session_id, rec.product_id)] = rec
 
     # Base products query
     prod_query = db.query(Product).filter(Product.is_active == True)
@@ -123,10 +133,7 @@ def get_master_inventory(
 
         for w in warehouses:
             sess = sessions.get(w.code)
-            rec = db.query(DailyReconciliationRecord).filter(
-                DailyReconciliationRecord.session_id == sess.id,
-                DailyReconciliationRecord.product_id == p.id
-            ).first() if sess else None
+            rec = rec_by_sess_prod.get((sess.id, p.id)) if sess else None
 
             use_phys = bool(rec and (rec.is_physical_reset or (sess and sess.status == "INVENTORY_DONE")))
             stock = (rec.physical_stock if use_phys else rec.required_stock) if rec else 0

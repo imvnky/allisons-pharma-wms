@@ -75,7 +75,8 @@ export default function StockCountingPage() {
   }
 
   function loadProducts(preserveOthers = false, submittedProductId = null) {
-    apiRequest(`/counts/products?count_type=${countMode}`)
+    const whQs = activeWarehouse?.id ? `&warehouse_id=${activeWarehouse.id}` : "";
+    apiRequest(`/counts/products?count_type=${countMode}${whQs}`)
       .then((data) => {
         const list = data || [];
         setProducts(list);
@@ -105,13 +106,15 @@ export default function StockCountingPage() {
       .catch(console.warn);
 
     loadSubmissions();
-    apiRequest("/counts/cycle-status")
+    const whQs = activeWarehouse?.id ? `?warehouse_id=${activeWarehouse.id}` : "";
+    apiRequest(`/counts/cycle-status${whQs}`)
       .then((cs) => setCycleStatus(cs))
       .catch(() => {});
   }, [countMode, activeWarehouse?.id]);
 
   function loadSubmissions() {
-    apiRequest(`/counts/my-submissions?count_type=${countMode}`)
+    const whQs = activeWarehouse?.id ? `&warehouse_id=${activeWarehouse.id}` : "";
+    apiRequest(`/counts/my-submissions?count_type=${countMode}${whQs}`)
       .then((data) => setMySubmissions(data || []))
       .catch(console.log);
   }
@@ -168,6 +171,7 @@ export default function StockCountingPage() {
         const res = await apiRequest("/counts/submit", "POST", {
           product_id: product.id,
           count_type: countMode,
+          warehouse_id: activeWarehouse?.id || null,
           quantity: qty,
           change_reason_key: reasonKey,
         });
@@ -226,6 +230,7 @@ export default function StockCountingPage() {
       const res = await apiRequest("/counts/submit", "POST", {
         product_id: product.id,
         count_type: countMode,
+        warehouse_id: activeWarehouse?.id || null,
         entries: validEntries.map((en) => ({
           quantity: parseInt(en.quantity, 10) || 0,
           expiry_date: en.expiry_date || null,
@@ -315,6 +320,7 @@ export default function StockCountingPage() {
     try {
       const res = await apiRequest("/counts/submit-bulk", "POST", {
         count_type: countMode,
+        warehouse_id: activeWarehouse?.id || null,
         items,
       });
       const ticketLabel =

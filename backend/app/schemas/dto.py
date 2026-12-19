@@ -101,6 +101,7 @@ class CountEntryInput(BaseModel):
 class CountSubmission(BaseModel):
     product_id: int
     count_type: str # 'CARTON', 'LOOSE', 'DISPLAY'
+    warehouse_id: Optional[int] = None
     quantity: Optional[int] = None
     expiry_date: ExpiryDateField = None
     entries: Optional[List[CountEntryInput]] = None
@@ -115,6 +116,7 @@ class BulkCountItem(BaseModel):
 
 class BulkCountSubmission(BaseModel):
     count_type: str # 'CARTON', 'LOOSE', 'DISPLAY'
+    warehouse_id: Optional[int] = None
     items: List[BulkCountItem]
 
 class SalesUpdateRequest(BaseModel):

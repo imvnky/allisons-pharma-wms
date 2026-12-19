@@ -150,10 +150,13 @@ class Product(Base):
 
 class InventorySession(Base):
     __tablename__ = "inventory_sessions"
+    __table_args__ = (
+        UniqueConstraint("warehouse_id", "audit_date", name="uq_inventory_session_wh_date"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False)
-    audit_date = Column(Date, nullable=False)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False, index=True)
+    audit_date = Column(Date, nullable=False, index=True)
     audit_cycle_number = Column(String(50), nullable=True) # e.g. "AUD-MUL-20261122"
     status = Column(String(30), default="UNDER_PROCESS") # 'NOT_STARTED', 'UNDER_PROCESS', 'INVENTORY_DONE'
     finalized_by = Column(Integer, ForeignKey("users.id"), nullable=True)
@@ -169,8 +172,8 @@ class DailyReconciliationRecord(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     docket_number = Column(String(50), nullable=True) # e.g. "VAR-2026-0001"
-    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     
     opening_stock = Column(Integer, default=0, nullable=False)
     arrivals_qty = Column(Integer, default=0, nullable=False)
@@ -198,9 +201,9 @@ class PhysicalCount(Base):
     id = Column(Integer, primary_key=True, index=True)
     ticket_number = Column(String(50), index=True, nullable=True) # e.g. "CNT-2026-0001"
     request_id = Column(String(50), nullable=True) # e.g. "REQ-20261122-A8C3F"
-    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False)
-    monthly_cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="SET NULL"), nullable=True)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    monthly_cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="SET NULL"), nullable=True, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     count_type = Column(String(20), nullable=False) # 'CARTON', 'LOOSE', 'DISPLAY'
     quantity = Column(Integer, nullable=False)

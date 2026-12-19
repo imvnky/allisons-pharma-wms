@@ -66,10 +66,15 @@ def calculate_warehouse_fefo_batches(
 
 @router.get("/differences")
 def get_product_differences(
+    warehouse_id: Optional[int] = None,
     current_user: User = Depends(require_permission("PRODUCT_DIFFERENCES", "VIEW")),
     db: Session = Depends(get_db)
 ):
-    wh_id = current_user.warehouse_id
+    wh_id = (
+        warehouse_id
+        if (current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id)
+        else current_user.warehouse_id
+    )
     if not wh_id:
         wh_id = 1 # default to Mulemba if HQ
 

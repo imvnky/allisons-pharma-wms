@@ -1,8 +1,9 @@
 from datetime import date
-from typing import Dict
+from typing import Dict, Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.requests import Request
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
@@ -41,6 +42,15 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
             InventorySession.audit_date < target_date
         ).order_by(InventorySession.audit_date.desc()).first()
 
+        prev_records_map: Dict[int, DailyReconciliationRecord] = {}
+        if prev_session:
+            prev_records_map = {
+                pr.product_id: pr
+                for pr in db.query(DailyReconciliationRecord).filter(
+                    DailyReconciliationRecord.session_id == prev_session.id
+                ).all()
+            }
+
         wh_obj = db.query(Warehouse).filter(Warehouse.id == warehouse_id).first()
         locked_opening_map = {}
         if wh_obj and getattr(wh_obj, "opening_stock_locked", False) and (
@@ -54,12 +64,7 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
             }
 
         for p in products:
-            prev_record = None
-            if prev_session:
-                prev_record = db.query(DailyReconciliationRecord).filter(
-                    DailyReconciliationRecord.session_id == prev_session.id,
-                    DailyReconciliationRecord.product_id == p.id
-                ).first()
+            prev_record = prev_records_map.get(p.id)
 
             if prev_record:
                 has_physical_counts = bool(
@@ -97,7 +102,17 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
                 remarks=""
             )
             db.add(record)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.query(InventorySession).filter(
+                InventorySession.warehouse_id == warehouse_id,
+                InventorySession.audit_date == target_date
+            ).first()
+            if existing:
+                return existing
+            raise
 
     return session
 
@@ -107,82 +122,123 @@ def recalculate_record(record: DailyReconciliationRecord, product: Product):
     record.difference = record.physical_stock - record.required_stock
 
 def sync_session_calculations(db: Session, session: InventorySession):
-    """Safely updates record columns from active counts, arrivals, and transfers."""
+    """Safely updates record columns from active counts, arrivals, and transfers in bulk queries."""
     if session.status == "INVENTORY_DONE":
         # Finalized records are immutable and must not be overwritten
         return
 
-    records = db.query(DailyReconciliationRecord).filter(
-        DailyReconciliationRecord.session_id == session.id
-    ).all()
+    records = (
+        db.query(DailyReconciliationRecord)
+        .options(joinedload(DailyReconciliationRecord.product))
+        .filter(DailyReconciliationRecord.session_id == session.id)
+        .all()
+    )
+    if not records:
+        return
 
     wh_id = session.warehouse_id
     target_date = session.audit_date
 
-    for r in records:
-        # 1. Carton counts
-        carton_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-            PhysicalCount.session_id == session.id,
-            PhysicalCount.product_id == r.product_id,
-            PhysicalCount.count_type == "CARTON"
-        ).scalar() or 0
-        r.carton_count = carton_sum
+    # Bulk physical counts for this session
+    carton_map = dict(
+        db.query(PhysicalCount.product_id, func.coalesce(func.sum(PhysicalCount.quantity), 0))
+        .filter(PhysicalCount.session_id == session.id, PhysicalCount.count_type == "CARTON")
+        .group_by(PhysicalCount.product_id)
+        .all()
+    )
+    loose_map = dict(
+        db.query(PhysicalCount.product_id, func.coalesce(func.sum(PhysicalCount.quantity), 0))
+        .filter(PhysicalCount.session_id == session.id, PhysicalCount.count_type == "LOOSE")
+        .group_by(PhysicalCount.product_id)
+        .all()
+    )
+    display_map: Dict[int, int] = {}
+    for pid, qty in (
+        db.query(PhysicalCount.product_id, PhysicalCount.quantity)
+        .filter(PhysicalCount.session_id == session.id, PhysicalCount.count_type == "DISPLAY")
+        .order_by(PhysicalCount.created_at.asc(), PhysicalCount.id.asc())
+        .all()
+    ):
+        display_map[pid] = int(qty or 0)
 
-        # 2. Loose counts
-        loose_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-            PhysicalCount.session_id == session.id,
-            PhysicalCount.product_id == r.product_id,
-            PhysicalCount.count_type == "LOOSE"
-        ).scalar() or 0
-        r.loose_count = loose_sum
-
-        # 3. Display count (latest verified count for today)
-        display_entry = db.query(PhysicalCount).filter(
-            PhysicalCount.session_id == session.id,
-            PhysicalCount.product_id == r.product_id,
-            PhysicalCount.count_type == "DISPLAY"
-        ).order_by(PhysicalCount.created_at.desc()).first()
-        if display_entry:
-            r.display_count = display_entry.quantity
-
-        # 4. Inward Arrivals (Verified Sea + Local Deliveries, excluding soft-deleted)
-        arr_sum = db.query(func.sum(ShipmentArrivalItem.units_received)).join(ShipmentArrival).filter(
+    # Bulk verified inward arrivals + approved inward transfers
+    arr_map = dict(
+        db.query(ShipmentArrivalItem.product_id, func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0))
+        .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
+        .filter(
             ShipmentArrival.warehouse_id == wh_id,
             ShipmentArrival.received_date == target_date,
-            ShipmentArrivalItem.product_id == r.product_id,
             ShipmentArrival.status == "VERIFIED",
-            ShipmentArrival.is_deleted == False
-        ).scalar() or 0
-
-        # Inward inter-warehouse transfers approved
-        inward_trf = db.query(func.sum(TransferItem.received_qty)).join(Transfer).filter(
+            ShipmentArrival.is_deleted == False,
+        )
+        .group_by(ShipmentArrivalItem.product_id)
+        .all()
+    )
+    in_trf_map = dict(
+        db.query(TransferItem.product_id, func.coalesce(func.sum(TransferItem.received_qty), 0))
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
             Transfer.to_warehouse_id == wh_id,
             func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) == target_date,
-            TransferItem.product_id == r.product_id,
-            Transfer.status == "APPROVED"
-        ).scalar() or 0
-        r.arrivals_qty = arr_sum + inward_trf
+            Transfer.status == "APPROVED",
+            TransferItem.product_id.isnot(None),
+        )
+        .group_by(TransferItem.product_id)
+        .all()
+    )
 
-        # 5. Outward transfers dispatched
-        outward_trf = db.query(func.sum(TransferItem.dispatched_qty)).join(Transfer).filter(
+    # Bulk outward transfers
+    out_trf_map = dict(
+        db.query(TransferItem.product_id, func.coalesce(func.sum(TransferItem.dispatched_qty), 0))
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
             Transfer.from_warehouse_id == wh_id,
             func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) == target_date,
-            TransferItem.product_id == r.product_id
-        ).scalar() or 0
-        r.transfers_qty = outward_trf
+            TransferItem.product_id.isnot(None),
+        )
+        .group_by(TransferItem.product_id)
+        .all()
+    )
 
-        # Recalculate financial and physical difference
+    changed = False
+    for r in records:
+        pid = r.product_id
+        new_carton = int(carton_map.get(pid, 0) or 0)
+        new_loose = int(loose_map.get(pid, 0) or 0)
+        new_display = int(display_map[pid]) if pid in display_map else r.display_count
+        new_arr = int(arr_map.get(pid, 0) or 0) + int(in_trf_map.get(pid, 0) or 0)
+        new_trf = int(out_trf_map.get(pid, 0) or 0)
+
+        prev_tuple = (
+            r.carton_count, r.loose_count, r.display_count,
+            r.arrivals_qty, r.transfers_qty,
+            r.required_stock, r.physical_stock, r.difference,
+        )
+        r.carton_count = new_carton
+        r.loose_count = new_loose
+        r.display_count = new_display
+        r.arrivals_qty = new_arr
+        r.transfers_qty = new_trf
         recalculate_record(r, r.product)
+        next_tuple = (
+            r.carton_count, r.loose_count, r.display_count,
+            r.arrivals_qty, r.transfers_qty,
+            r.required_stock, r.physical_stock, r.difference,
+        )
+        if prev_tuple != next_tuple:
+            changed = True
 
-    db.commit()
+    if changed:
+        db.commit()
 
 @router.get("/sheet")
 def get_daily_sheet(
-    target_date: date = date.today(),
+    target_date: Optional[date] = None,
     warehouse_id: int = None,
     current_user: User = Depends(require_permission("RECONCILIATION", "VIEW")),
     db: Session = Depends(get_db)
 ):
+    target_date = target_date or date.today()
     # Determine warehouse
     wh_id = warehouse_id if (current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id) else current_user.warehouse_id
     if not wh_id:

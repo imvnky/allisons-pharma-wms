@@ -3,7 +3,7 @@ import calendar
 from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from starlette.requests import Request
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
 from pydantic import BaseModel
 
@@ -120,68 +120,107 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
     wh_id = cycle.warehouse_id
     items = (
         db.query(MonthlyInventoryItem)
+        .options(joinedload(MonthlyInventoryItem.product))
         .join(Product, MonthlyInventoryItem.product_id == Product.id)
         .filter(MonthlyInventoryItem.cycle_id == cycle.id)
         .order_by(func.lower(Product.name).asc(), Product.sku.asc())
         .all()
     )
+    if not items:
+        return
 
-    for it in items:
-        # 1. Period-to-date verified arrivals
-        arr_sum = db.query(func.sum(ShipmentArrivalItem.units_received)).join(ShipmentArrival).filter(
+    # Bulk period-to-date verified arrivals & approved inward transfers
+    arr_map = dict(
+        db.query(ShipmentArrivalItem.product_id, func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0))
+        .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
+        .filter(
             ShipmentArrival.warehouse_id == wh_id,
             ShipmentArrival.received_date >= first_day,
             ShipmentArrival.received_date <= last_day,
-            ShipmentArrivalItem.product_id == it.product_id,
             ShipmentArrival.status == "VERIFIED",
-            ShipmentArrival.is_deleted == False
-        ).scalar() or 0
-
-        inward_trf = db.query(func.sum(TransferItem.received_qty)).join(Transfer).filter(
+            ShipmentArrival.is_deleted == False,
+        )
+        .group_by(ShipmentArrivalItem.product_id)
+        .all()
+    )
+    in_trf_map = dict(
+        db.query(TransferItem.product_id, func.coalesce(func.sum(TransferItem.received_qty), 0))
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
             Transfer.to_warehouse_id == wh_id,
             func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) >= first_day,
             func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) <= last_day,
-            TransferItem.product_id == it.product_id,
-            Transfer.status == "APPROVED"
-        ).scalar() or 0
-        it.arrivals_qty = arr_sum + inward_trf
+            Transfer.status == "APPROVED",
+            TransferItem.product_id.isnot(None),
+        )
+        .group_by(TransferItem.product_id)
+        .all()
+    )
 
-        # 2. Period-to-date outward transfers
-        outward_trf = db.query(func.sum(TransferItem.dispatched_qty)).join(Transfer).filter(
+    # Bulk period-to-date outward transfers
+    out_trf_map = dict(
+        db.query(TransferItem.product_id, func.coalesce(func.sum(TransferItem.dispatched_qty), 0))
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
             Transfer.from_warehouse_id == wh_id,
             func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) >= first_day,
             func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) <= last_day,
-            TransferItem.product_id == it.product_id
-        ).scalar() or 0
-        it.transfers_qty = outward_trf
+            TransferItem.product_id.isnot(None),
+        )
+        .group_by(TransferItem.product_id)
+        .all()
+    )
 
-        # 3. Physical counts linked to this monthly cycle (preserve manual rectifications!)
+    # Bulk physical counts linked to this cycle
+    carton_map = dict(
+        db.query(PhysicalCount.product_id, func.coalesce(func.sum(PhysicalCount.quantity), 0))
+        .filter(PhysicalCount.monthly_cycle_id == cycle.id, PhysicalCount.count_type == "CARTON")
+        .group_by(PhysicalCount.product_id)
+        .all()
+    )
+    loose_map = dict(
+        db.query(PhysicalCount.product_id, func.coalesce(func.sum(PhysicalCount.quantity), 0))
+        .filter(PhysicalCount.monthly_cycle_id == cycle.id, PhysicalCount.count_type == "LOOSE")
+        .group_by(PhysicalCount.product_id)
+        .all()
+    )
+    display_map: Dict[int, int] = {}
+    for pid, qty in (
+        db.query(PhysicalCount.product_id, PhysicalCount.quantity)
+        .filter(PhysicalCount.monthly_cycle_id == cycle.id, PhysicalCount.count_type == "DISPLAY")
+        .order_by(PhysicalCount.created_at.asc(), PhysicalCount.id.asc())
+        .all()
+    ):
+        display_map[pid] = int(qty or 0)
+
+    changed = False
+    for it in items:
+        pid = it.product_id
+        prev_tuple = (
+            it.arrivals_qty, it.transfers_qty,
+            it.carton_count, it.loose_count, it.display_count,
+            it.book_stock, it.physical_stock, it.variance,
+        )
+        it.arrivals_qty = int(arr_map.get(pid, 0) or 0) + int(in_trf_map.get(pid, 0) or 0)
+        it.transfers_qty = int(out_trf_map.get(pid, 0) or 0)
+
         if not getattr(it, "is_rectified", False):
-            carton_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-                PhysicalCount.monthly_cycle_id == cycle.id,
-                PhysicalCount.product_id == it.product_id,
-                PhysicalCount.count_type == "CARTON"
-            ).scalar() or 0
-            it.carton_count = carton_sum
-
-            loose_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-                PhysicalCount.monthly_cycle_id == cycle.id,
-                PhysicalCount.product_id == it.product_id,
-                PhysicalCount.count_type == "LOOSE"
-            ).scalar() or 0
-            it.loose_count = loose_sum
-
-            display_entry = db.query(PhysicalCount).filter(
-                PhysicalCount.monthly_cycle_id == cycle.id,
-                PhysicalCount.product_id == it.product_id,
-                PhysicalCount.count_type == "DISPLAY"
-            ).order_by(PhysicalCount.created_at.desc()).first()
-            if display_entry:
-                it.display_count = display_entry.quantity
+            it.carton_count = int(carton_map.get(pid, 0) or 0)
+            it.loose_count = int(loose_map.get(pid, 0) or 0)
+            if pid in display_map:
+                it.display_count = display_map[pid]
 
         _recalc_monthly_item(it, it.product)
+        next_tuple = (
+            it.arrivals_qty, it.transfers_qty,
+            it.carton_count, it.loose_count, it.display_count,
+            it.book_stock, it.physical_stock, it.variance,
+        )
+        if prev_tuple != next_tuple:
+            changed = True
 
-    db.commit()
+    if changed:
+        db.commit()
 
 
 @router.get("/status")

@@ -1,4 +1,5 @@
 from datetime import date
+from typing import Optional
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.requests import Request
 from sqlalchemy.orm import Session
@@ -12,9 +13,18 @@ from app.services.fefo_service import calculate_warehouse_fefo_state, get_counti
 
 router = APIRouter(prefix="/counts", tags=["Stock Counting"])
 
-def _validate_counting_context(db: Session, current_user: User, count_type: str):
+
+def _resolve_counting_warehouse_id(current_user: User, warehouse_id: Optional[int] = None) -> Optional[int]:
+    """Super Admin can target selected warehouse_id; branch roles stay pinned to their assigned warehouse."""
+    if current_user.role.code == "SUPER_ADMIN":
+        return warehouse_id or current_user.warehouse_id or 1
+    return current_user.warehouse_id
+
+
+def _validate_counting_context(db: Session, current_user: User, count_type: str, warehouse_id: Optional[int] = None):
     """Validates user warehouse, floor-role permission, active monthly cycle, and open daily session."""
-    if not current_user.warehouse_id:
+    wh_id = _resolve_counting_warehouse_id(current_user, warehouse_id)
+    if not wh_id:
         raise HTTPException(status_code=400, detail="User must be assigned to a warehouse to submit counts")
 
     if count_type == "CARTON" and current_user.role.code not in ["CARTON_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
@@ -25,7 +35,7 @@ def _validate_counting_context(db: Session, current_user: User, count_type: str)
         raise HTTPException(status_code=403, detail="Only Display Staff or Supervisor can log display counts")
 
     active_cycle = db.query(MonthlyInventoryCycle).filter(
-        MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id,
+        MonthlyInventoryCycle.warehouse_id == wh_id,
         MonthlyInventoryCycle.status == "ACTIVE"
     ).order_by(MonthlyInventoryCycle.started_at.desc()).first()
 
@@ -35,7 +45,7 @@ def _validate_counting_context(db: Session, current_user: User, count_type: str)
             detail="Monthly Physical Inventory is currently CLOSED. Ask Super Admin to start the Monthly Inventory cycle before submitting counts."
         )
 
-    session = get_or_create_session(db, current_user.warehouse_id, date.today())
+    session = get_or_create_session(db, wh_id, date.today())
     if session.status == "INVENTORY_DONE":
         raise HTTPException(
             status_code=status.HTTP_400_BAD_REQUEST,
@@ -115,7 +125,9 @@ def submit_physical_count(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    active_cycle, session = _validate_counting_context(db, current_user, payload.count_type)
+    active_cycle, session = _validate_counting_context(
+        db, current_user, payload.count_type, payload.warehouse_id
+    )
     product = db.query(Product).filter(Product.id == payload.product_id).first()
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
@@ -174,7 +186,9 @@ def submit_bulk_physical_counts(
     if not payload.items:
         raise HTTPException(status_code=400, detail="Please enter at least one product count before submitting.")
 
-    active_cycle, session = _validate_counting_context(db, current_user, payload.count_type)
+    active_cycle, session = _validate_counting_context(
+        db, current_user, payload.count_type, payload.warehouse_id
+    )
     req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
 
     expiry_rules = get_counting_expiry_rules(db)
@@ -231,13 +245,15 @@ def submit_bulk_physical_counts(
 @router.get("/my-submissions")
 def get_my_submissions(
     count_type: str = None,
+    warehouse_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    if not current_user.warehouse_id:
+    wh_id = _resolve_counting_warehouse_id(current_user, warehouse_id)
+    if not wh_id:
         return []
 
-    session = get_or_create_session(db, current_user.warehouse_id, date.today())
+    session = get_or_create_session(db, wh_id, date.today())
     query = db.query(PhysicalCount).filter(
         PhysicalCount.session_id == session.id,
         PhysicalCount.submitted_by == current_user.id
@@ -247,7 +263,7 @@ def get_my_submissions(
         query = query.filter(PhysicalCount.count_type == count_type)
 
     submissions = query.order_by(PhysicalCount.created_at.desc()).all()
-    fefo_map = calculate_warehouse_fefo_state(db, current_user.warehouse_id, include_depleted=False, include_undated=False)
+    fefo_map = calculate_warehouse_fefo_state(db, wh_id, include_depleted=False, include_undated=False)
 
     return [
         {
@@ -334,11 +350,13 @@ def delete_physical_count(
 
 @router.get("/cycle-status")
 def get_counting_cycle_status(
+    warehouse_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
     expiry_rules = get_counting_expiry_rules(db)
-    if not current_user.warehouse_id:
+    wh_id = _resolve_counting_warehouse_id(current_user, warehouse_id)
+    if not wh_id:
         active_any = db.query(MonthlyInventoryCycle).filter(
             MonthlyInventoryCycle.status == "ACTIVE"
         ).first()
@@ -350,7 +368,7 @@ def get_counting_cycle_status(
         }
 
     active_cycle = db.query(MonthlyInventoryCycle).filter(
-        MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id,
+        MonthlyInventoryCycle.warehouse_id == wh_id,
         MonthlyInventoryCycle.status == "ACTIVE"
     ).order_by(MonthlyInventoryCycle.started_at.desc()).first()
 
@@ -367,6 +385,7 @@ def get_counting_cycle_status(
 def get_counting_products(
     category: str = None,
     count_type: str = "CARTON",
+    warehouse_id: Optional[int] = None,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
@@ -374,7 +393,7 @@ def get_counting_products(
     if category and category != "All":
         query = query.filter(Product.category == category)
     products = query.order_by(Product.name).all()
-    wh_id = current_user.warehouse_id
+    wh_id = _resolve_counting_warehouse_id(current_user, warehouse_id)
     fefo_map = (
         calculate_warehouse_fefo_state(db, wh_id, include_depleted=False, include_undated=False)
         if wh_id
