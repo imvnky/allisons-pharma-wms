@@ -1,6 +1,40 @@
-from pydantic import BaseModel
-from typing import Optional, List, Dict, Any
+import calendar
+import re
+from pydantic import BaseModel, BeforeValidator
+from typing import Optional, List, Dict, Any, Annotated
 from datetime import date, datetime
+
+
+def normalize_month_year_expiry(val: Any) -> Optional[date]:
+    """
+    Accepts 'YYYY-MM', 'MM/YYYY', or full 'YYYY-MM-DD' strings (as well as date/datetime).
+    Month/Year-only inputs resolve to the last calendar day of that expiry month (pharma standard).
+    """
+    if val is None or val == "":
+        return None
+    if isinstance(val, datetime):
+        return val.date()
+    if isinstance(val, date):
+        return val
+    s = str(val).strip()
+    if not s or s in ("—", "-", "null", "None"):
+        return None
+    m_ym = re.match(r"^(\d{4})-(\d{1,2})$", s)
+    if m_ym:
+        y, m = int(m_ym.group(1)), int(m_ym.group(2))
+        if 1 <= m <= 12:
+            return date(y, m, calendar.monthrange(y, m)[1])
+        raise ValueError(f"Invalid expiry month '{s}'")
+    m_my = re.match(r"^(\d{1,2})[/-](\d{4})$", s)
+    if m_my:
+        m, y = int(m_my.group(1)), int(m_my.group(2))
+        if 1 <= m <= 12:
+            return date(y, m, calendar.monthrange(y, m)[1])
+        raise ValueError(f"Invalid expiry month/year '{s}'")
+    return date.fromisoformat(s[:10])
+
+
+ExpiryDateField = Annotated[Optional[date], BeforeValidator(normalize_month_year_expiry)]
 
 class TokenResponse(BaseModel):
     access_token: str
@@ -25,15 +59,26 @@ class PasswordReset(BaseModel):
 
 class CountEntryInput(BaseModel):
     quantity: int
-    expiry_date: Optional[date] = None
+    expiry_date: ExpiryDateField = None
 
 class CountSubmission(BaseModel):
     product_id: int
     count_type: str # 'CARTON', 'LOOSE', 'DISPLAY'
     quantity: Optional[int] = None
-    expiry_date: Optional[date] = None
+    expiry_date: ExpiryDateField = None
     entries: Optional[List[CountEntryInput]] = None
     change_reason_key: Optional[str] = None
+
+class BulkCountItem(BaseModel):
+    product_id: int
+    quantity: Optional[int] = None
+    expiry_date: ExpiryDateField = None
+    entries: Optional[List[CountEntryInput]] = None
+    change_reason_key: Optional[str] = None
+
+class BulkCountSubmission(BaseModel):
+    count_type: str # 'CARTON', 'LOOSE', 'DISPLAY'
+    items: List[BulkCountItem]
 
 class SalesUpdateRequest(BaseModel):
     record_id: int
@@ -126,6 +171,16 @@ class ProductBulkCreate(BaseModel):
     products: List[ProductCreate]
 
 
+class BulkAliasCommitRow(BaseModel):
+    product_id: Optional[int] = None
+    aliases: List[ProductAliasInput] = []
+
+
+class BulkAliasCommitRequest(BaseModel):
+    mode: str = "MERGE"  # "MERGE" (add new, skip blanks/dupes) or "OVERWRITE"
+    rows: List[BulkAliasCommitRow]
+
+
 class OpeningStockLotInput(BaseModel):
     batch_number: Optional[str] = None
     expiry_date: Optional[date] = None
@@ -167,7 +222,7 @@ class TransferVerifyApproveRequest(BaseModel):
 
 
 class MonthlyRectifyLotInput(BaseModel):
-    expiry_date: Optional[date] = None
+    expiry_date: ExpiryDateField = None
     cartons: Optional[int] = None
     loose: Optional[int] = None
 

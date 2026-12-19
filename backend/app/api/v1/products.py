@@ -1,11 +1,18 @@
-from fastapi import APIRouter, Depends, HTTPException, Query, status
+from fastapi import APIRouter, Depends, HTTPException, Query, UploadFile, File, status
 from sqlalchemy.orm import Session
 from sqlalchemy import or_, func
 from typing import List, Optional
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
 from app.models.entities import User, Product, LookupValue, ProductCodeAlias, Warehouse
-from app.schemas.dto import ProductCreate, ProductUpdate, ProductBulkCreate, ProductAliasInput
+from app.schemas.dto import (
+    ProductCreate,
+    ProductUpdate,
+    ProductBulkCreate,
+    ProductAliasInput,
+    BulkAliasCommitRequest,
+)
+from app.services.alias_excel_parser import parse_bulk_alias_excel
 
 router = APIRouter(prefix="/products", tags=["Product Master Catalog"])
 
@@ -323,4 +330,132 @@ def bulk_upload_products(
         "updated": updated_count,
         "total": created_count + updated_count,
         "message": f"Catalog updated: {created_count} new products added, {updated_count} updated."
+    }
+
+
+@router.post("/aliases/preview-excel")
+async def preview_bulk_alias_excel(
+    file: UploadFile = File(...),
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can bulk upload product aliases.")
+    ext = (file.filename or "").lower().rsplit(".", 1)[-1]
+    if ext not in ("xls", "xlsx"):
+        raise HTTPException(
+            status_code=400,
+            detail="Only Excel files (.xls or .xlsx) are allowed for bulk alias upload."
+        )
+    content = await file.read()
+    try:
+        return parse_bulk_alias_excel(content, file.filename or "aliases.xlsx", db)
+    except ValueError as ve:
+        raise HTTPException(status_code=400, detail=str(ve))
+    except Exception as e:
+        raise HTTPException(status_code=400, detail=f"Failed to parse alias Excel file: {str(e)}")
+
+
+@router.post("/aliases/commit-excel")
+def commit_bulk_alias_excel(
+    payload: BulkAliasCommitRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
+        raise HTTPException(status_code=403, detail="Only Super Admin or HQ Admin can bulk import product aliases.")
+
+    mode = (payload.mode or "MERGE").strip().upper()
+    if mode not in ("MERGE", "OVERWRITE"):
+        mode = "MERGE"
+
+    # Aggregate submitted alias rows per product_id in case the uploaded sheet lists a product twice
+    grouped_by_pid = {}
+    for r in payload.rows:
+        if not r.product_id:
+            continue
+        grouped_by_pid.setdefault(r.product_id, []).extend(r.aliases or [])
+
+    if not grouped_by_pid:
+        raise HTTPException(status_code=400, detail="No matched products to update.")
+
+    valid_pids = {
+        p.id for p in db.query(Product.id).filter(Product.id.in_(list(grouped_by_pid.keys()))).all()
+    }
+    valid_wh_ids = {w.id for w in db.query(Warehouse.id).all()}
+
+    products_updated = 0
+    aliases_added = 0
+    aliases_skipped_dup = 0
+    aliases_cleared = 0
+
+    for pid, incoming_aliases in grouped_by_pid.items():
+        if pid not in valid_pids:
+            continue
+
+        # Normalize & deduplicate incoming aliases first
+        cleaned_incoming = []
+        incoming_seen = set()
+        for a in incoming_aliases:
+            ext_name = (a.external_name or "").strip()
+            ext_code = (a.external_code or "").strip().upper() or None
+            if not ext_name and not ext_code:
+                continue
+            wh_id = a.warehouse_id if (a.warehouse_id in valid_wh_ids) else None
+            dedup_key = (wh_id, ext_code or "", ext_name.lower())
+            if dedup_key in incoming_seen:
+                continue
+            incoming_seen.add(dedup_key)
+            cleaned_incoming.append((wh_id, ext_code, ext_name[:200]))
+
+        if mode == "OVERWRITE":
+            deleted = db.query(ProductCodeAlias).filter(ProductCodeAlias.product_id == pid).delete()
+            aliases_cleared += int(deleted or 0)
+            for wh_id, ext_code, ext_name in cleaned_incoming:
+                db.add(ProductCodeAlias(
+                    warehouse_id=wh_id,
+                    external_code=ext_code,
+                    external_name=ext_name,
+                    product_id=pid,
+                ))
+                aliases_added += 1
+            products_updated += 1
+        else:
+            # MERGE mode: ignore rows with zero incoming aliases and only append non-duplicates
+            if not cleaned_incoming:
+                continue
+            existing_rows = db.query(ProductCodeAlias).filter(ProductCodeAlias.product_id == pid).all()
+            existing_keys = {
+                (e.warehouse_id, (e.external_code or "").strip().upper(), (e.external_name or "").strip().lower())
+                for e in existing_rows
+            }
+            added_for_prod = 0
+            for wh_id, ext_code, ext_name in cleaned_incoming:
+                key = (wh_id, ext_code or "", ext_name.lower())
+                if key in existing_keys:
+                    aliases_skipped_dup += 1
+                    continue
+                existing_keys.add(key)
+                db.add(ProductCodeAlias(
+                    warehouse_id=wh_id,
+                    external_code=ext_code,
+                    external_name=ext_name,
+                    product_id=pid,
+                ))
+                aliases_added += 1
+                added_for_prod += 1
+            if added_for_prod > 0:
+                products_updated += 1
+
+    db.commit()
+    return {
+        "status": "success",
+        "mode": mode,
+        "products_updated": products_updated,
+        "aliases_added": aliases_added,
+        "aliases_skipped_duplicate": aliases_skipped_dup,
+        "aliases_cleared": aliases_cleared,
+        "message": (
+            f"Bulk alias import ({mode}) complete: {aliases_added} aliases added across {products_updated} products."
+        ),
     }

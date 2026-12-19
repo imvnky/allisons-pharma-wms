@@ -282,6 +282,7 @@ export const translations = {
       "noProductsMatch": "No active products found matching your search.",
       "selectReasonShort": "-- Select reason --",
       "submitBtn": "Submit",
+      "submitAllBtn": "Submit All",
       "ticketCol": "Ticket Number",
       "modeCol": "Mode",
       "justificationShortCol": "Justification",
@@ -452,7 +453,10 @@ export const translations = {
       "discontinueTooltip": "Discontinue Product (Disable for selection)",
       "enableTooltip": "Enable Product (Restore for selection)",
       "confirmDiscontinue": "Are you sure you want to discontinue '{name}'?\n\nDiscontinued products are not deleted, but will be disabled for selection across all warehouse operations.",
-      "confirmEnable": "Are you sure you want to enable '{name}'?\n\nEnabling this product will make it selectable again across all warehouse operations."
+      "confirmEnable": "Are you sure you want to enable '{name}'?\n\nEnabling this product will make it selectable again across all warehouse operations.",
+      "downloadAliasExcelBtn": "Download Alias Excel",
+      "uploadAliasExcelBtn": "Upload Alias Excel",
+      "bulkAliasModalTitle": "Bulk Upload Product Aliases (.xls / .xlsx)"
     },
     "shipments": {
       "title": "Shipments & Transfers Hub",
@@ -1239,6 +1243,7 @@ export const translations = {
       "noProductsMatch": "Nenhum produto ativo encontrado para a pesquisa.",
       "selectReasonShort": "-- Selecionar motivo --",
       "submitBtn": "Submeter",
+      "submitAllBtn": "Submeter Tudo",
       "ticketCol": "Número do Ticket",
       "modeCol": "Modo",
       "justificationShortCol": "Justificativa",
@@ -1409,7 +1414,10 @@ export const translations = {
       "discontinueTooltip": "Descontinuar Produto (Desativar para seleção)",
       "enableTooltip": "Ativar Produto (Restaurar para seleção)",
       "confirmDiscontinue": "Tem certeza de que deseja descontinuar '{name}'?\n\nProdutos descontinuados não são eliminados, mas ficam indisponíveis nas operações de armazém.",
-      "confirmEnable": "Tem certeza de que deseja reativar '{name}'?\n\nAo reativar, o produto voltará a ficar selecionável nas operações de armazém."
+      "confirmEnable": "Tem certeza de que deseja reativar '{name}'?\n\nAo reativar, o produto voltará a ficar selecionável nas operações de armazém.",
+      "downloadAliasExcelBtn": "Descarregar Excel de Aliases",
+      "uploadAliasExcelBtn": "Carregar Excel de Aliases",
+      "bulkAliasModalTitle": "Carregar Aliases em Massa (.xls / .xlsx)"
     },
     "shipments": {
       "title": "Centro de Remessas e Transferências",

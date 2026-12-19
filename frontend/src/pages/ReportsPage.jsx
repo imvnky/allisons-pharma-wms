@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
-import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate } from "../components/FefoExpiryBadges";
+import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate, formatExpiryMonthYear } from "../components/FefoExpiryBadges";
 import {
   FileBarChart2,
   Building2,
@@ -201,14 +201,14 @@ export default function ReportsPage() {
             { v: Number(it.carton_count) || 0, s: S.CELL_RIGHT },
             {
               v: (it.carton_expiry_lots || [])
-                .map((l) => `${l.cartons ?? 0} ${isPt ? "cx" : "ctn"} • ${formatShortDate(l.expiry_date)}`)
+                .map((l) => `${l.cartons ?? 0} ${isPt ? "cx" : "ctn"} • ${formatExpiryMonthYear(l.expiry_date)}`)
                 .join(" | ") || "—",
               s: S.CELL_LEFT
             },
             { v: Number(it.loose_count) || 0, s: S.CELL_RIGHT },
             {
               v: (it.loose_expiry_lots || [])
-                .map((l) => `${l.loose ?? 0} ${isPt ? "un" : "pcs"} • ${formatShortDate(l.expiry_date)}`)
+                .map((l) => `${l.loose ?? 0} ${isPt ? "un" : "pcs"} • ${formatExpiryMonthYear(l.expiry_date)}`)
                 .join(" | ") || "—",
               s: S.CELL_LEFT
             },
@@ -754,7 +754,7 @@ export default function ReportsPage() {
                         {(it.carton_expiry_lots || []).length > 0
                           ? it.carton_expiry_lots.map((l, idx) => (
                               <div key={idx} className="whitespace-nowrap">
-                                {formatShortDate(l.expiry_date)} ({l.cartons ?? 0} ctn)
+                                {formatExpiryMonthYear(l.expiry_date)} ({l.cartons ?? 0} ctn)
                               </div>
                             ))
                           : "—"}
@@ -764,7 +764,7 @@ export default function ReportsPage() {
                         {(it.loose_expiry_lots || []).length > 0
                           ? it.loose_expiry_lots.map((l, idx) => (
                               <div key={idx} className="whitespace-nowrap">
-                                {formatShortDate(l.expiry_date)} ({l.loose ?? 0} pcs)
+                                {formatExpiryMonthYear(l.expiry_date)} ({l.loose ?? 0} pcs)
                               </div>
                             ))
                           : "—"}

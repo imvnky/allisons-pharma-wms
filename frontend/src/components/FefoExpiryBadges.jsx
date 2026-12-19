@@ -1,4 +1,4 @@
-import React from "react";
+import React, { useState, useEffect } from "react";
 
 const URGENCY_STYLES = {
   EXPIRED: "bg-rose-100 text-rose-800 border-rose-300",
@@ -14,6 +14,118 @@ export function formatShortDate(iso) {
   return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
 }
 
+export function formatExpiryMonthYear(iso) {
+  if (!iso) return "—";
+  const s = String(iso).trim();
+  if (!s) return "—";
+  if (/^\d{4}-\d{2}/.test(s)) {
+    const [y, m] = s.slice(0, 7).split("-");
+    return `${m}/${y}`;
+  }
+  const slash = s.match(/^(\d{1,2})\/(\d{4})$/);
+  if (slash) return `${slash[1].padStart(2, "0")}/${slash[2]}`;
+  return s;
+}
+
+export function toYearMonthValue(iso) {
+  if (!iso) return "";
+  const s = String(iso).trim();
+  if (/^\d{4}-\d{2}/.test(s)) return s.slice(0, 7);
+  const slash = s.match(/^(\d{1,2})\/(\d{4})$/);
+  if (slash) return `${slash[2]}-${slash[1].padStart(2, "0")}`;
+  return "";
+}
+
+const EXPIRY_MONTHS = ["01", "02", "03", "04", "05", "06", "07", "08", "09", "10", "11", "12"];
+
+export function MonthYearInput({
+  value = "",
+  onChange,
+  disabled = false,
+  highlightRequired = false,
+  className = "",
+}) {
+  const normalized = toYearMonthValue(value);
+  const [selYear, setSelYear] = useState(normalized ? normalized.slice(0, 4) : "");
+  const [selMonth, setSelMonth] = useState(normalized ? normalized.slice(5, 7) : "");
+
+  useEffect(() => {
+    const norm = toYearMonthValue(value);
+    if (norm) {
+      setSelYear(norm.slice(0, 4));
+      setSelMonth(norm.slice(5, 7));
+    } else if (!value) {
+      setSelYear("");
+      setSelMonth("");
+    }
+  }, [value]);
+
+  const nowYear = new Date().getFullYear();
+  const baseYears = Array.from({ length: 15 }, (_, i) => String(nowYear - 2 + i));
+  const years = selYear && !baseYears.includes(selYear) ? [selYear, ...baseYears].sort() : baseYears;
+
+  function handleMonthChange(m) {
+    setSelMonth(m);
+    if (m && selYear) {
+      onChange?.(`${selYear}-${m}`);
+    } else if (!m && normalized) {
+      onChange?.("");
+    }
+  }
+
+  function handleYearChange(y) {
+    setSelYear(y);
+    if (selMonth && y) {
+      onChange?.(`${y}-${selMonth}`);
+    } else if (!y && normalized) {
+      onChange?.("");
+    }
+  }
+
+  const borderCls =
+    highlightRequired && !normalized
+      ? "border-amber-300 focus-within:border-indigo-500"
+      : "border-slate-200 focus-within:border-indigo-500";
+
+  return (
+    <div
+      className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border bg-white text-[11px] font-mono ${
+        disabled ? "bg-slate-100 opacity-75" : ""
+      } ${borderCls} ${className}`}
+    >
+      <select
+        aria-label="Expiry Month"
+        disabled={disabled}
+        value={selMonth}
+        onChange={(e) => handleMonthChange(e.target.value)}
+        className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed"
+      >
+        <option value="">MM</option>
+        {EXPIRY_MONTHS.map((m) => (
+          <option key={m} value={m}>
+            {m}
+          </option>
+        ))}
+      </select>
+      <span className="text-slate-400 font-bold">/</span>
+      <select
+        aria-label="Expiry Year"
+        disabled={disabled}
+        value={selYear}
+        onChange={(e) => handleYearChange(e.target.value)}
+        className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed"
+      >
+        <option value="">YYYY</option>
+        {years.map((y) => (
+          <option key={y} value={y}>
+            {y}
+          </option>
+        ))}
+      </select>
+    </div>
+  );
+}
+
 export function formatFefoLotsForExcel(lots = [], isPt = false, showCartons = false) {
   if (!lots || lots.length === 0) return "—";
   const unitLabel = isPt ? "un" : "un";
@@ -24,7 +136,7 @@ export function formatFefoLotsForExcel(lots = [], isPt = false, showCartons = fa
         showCartons && (lot.remaining_cartons || 0) > 0
           ? `${lot.remaining_cartons} ${ctnLabel} (${(lot.remaining_units || 0).toLocaleString()} ${unitLabel})`
           : `${(lot.remaining_units || 0).toLocaleString()} ${unitLabel}`;
-      const expStr = formatShortDate(lot.expiry_date);
+      const expStr = formatExpiryMonthYear(lot.expiry_date);
       return lot.batch_number && lot.batch_number !== "OPENING" && lot.batch_number !== "ARRIVAL"
         ? `${qtyStr} • ${expStr} [${lot.batch_number}]`
         : `${qtyStr} • ${expStr}`;
@@ -53,7 +165,7 @@ export default function FefoExpiryBadges({ lots = [], isPt = false, showCartons 
             title={`${lot.batch_number || "Lot"} • ${lot.remaining_units || 0} units${lot.days_remaining != null ? ` • ${lot.days_remaining}d` : ""}`}
             className={`inline-flex items-center justify-between gap-2 px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold whitespace-nowrap ${cls}`}
           >
-            <span>{formatShortDate(lot.expiry_date)}</span>
+            <span>{formatExpiryMonthYear(lot.expiry_date)}</span>
             <span className="opacity-85">{qtyDisplay}</span>
           </div>
         );

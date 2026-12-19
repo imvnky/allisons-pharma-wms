@@ -3,6 +3,8 @@ import { apiRequest } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import ProductFormModal, { MAIN_PRODUCT_CATEGORIES } from "../components/ProductFormModal";
+import BulkAliasUploadModal from "../components/BulkAliasUploadModal";
+import { exportToXlsx } from "../utils/exportUtils";
 import {
   Boxes,
   Plus,
@@ -13,13 +15,16 @@ import {
   Filter,
   RefreshCw,
   Link2,
-  X
+  X,
+  FileSpreadsheet,
+  Upload
 } from "lucide-react";
 
 export default function ProductsPage() {
   const { user } = useAuth();
   const canManageProducts = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
-  const { t, formatCurrency } = useLanguage();
+  const { language, t, formatCurrency } = useLanguage();
+  const isPt = language === "pt";
   const [products, setProducts] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("All");
   const [searchTerm, setSearchTerm] = useState("");
@@ -29,6 +34,7 @@ export default function ProductsPage() {
   const [showAddModal, setShowAddModal] = useState(false);
   const [editingProduct, setEditingProduct] = useState(null);
   const [viewAliasesProduct, setViewAliasesProduct] = useState(null);
+  const [showBulkAliasModal, setShowBulkAliasModal] = useState(false);
 
   useEffect(() => {
     loadProducts();
@@ -54,6 +60,41 @@ export default function ProductsPage() {
   function openEditModal(prod) {
     setEditingProduct(prod);
     setShowAddModal(true);
+  }
+
+  function formatAliasesForCell(aliases, matcher) {
+    return (aliases || [])
+      .filter(matcher)
+      .map((a) => (a.external_code ? `${a.external_code} | ${a.external_name}` : a.external_name))
+      .filter(Boolean)
+      .join("; ");
+  }
+
+  function handleDownloadAliasTemplate() {
+    if (!products || products.length === 0) return;
+    const headers = [
+      "Product Name & Details",
+      "All warehouses",
+      "Lobito warehouses",
+      "Mulemba warehouses",
+      "Palanca warehouses",
+    ];
+    const sorted = [...products].sort((a, b) =>
+      (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
+    );
+    const rows = sorted.map((p) => {
+      const details = `${p.name}${p.product_packaging ? ` — ${p.product_packaging}` : ""} [${p.sku}]`;
+      const als = p.aliases || [];
+      return [
+        details,
+        formatAliasesForCell(als, (a) => !a.warehouse_id),
+        formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("LOBITO")),
+        formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("MULEMBA")),
+        formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("PALANCA")),
+      ];
+    });
+    const filename = isPt ? "Modelo_Aliases_Produtos.xlsx" : "Product_Aliases_Template.xlsx";
+    exportToXlsx(filename, headers, rows, "Product Aliases");
   }
 
   async function handleToggleStatus(prod) {
@@ -122,7 +163,24 @@ export default function ProductsPage() {
         </div>
 
         {canManageProducts && (
-          <div className="flex items-center gap-2.5">
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="button"
+              onClick={handleDownloadAliasTemplate}
+              disabled={loading || products.length === 0}
+              className="px-3.5 py-2 rounded-xl border border-slate-200 bg-white hover:bg-slate-50 text-slate-700 text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+              <span>{t("products.downloadAliasExcelBtn", "Download Alias Excel")}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => setShowBulkAliasModal(true)}
+              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" />
+              <span>{t("products.uploadAliasExcelBtn", "Upload Alias Excel")}</span>
+            </button>
             <button
               onClick={openAddModal}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -339,6 +397,14 @@ export default function ProductsPage() {
         isOpen={showAddModal}
         onClose={() => setShowAddModal(false)}
         editingProduct={editingProduct}
+        onSuccess={() => loadProducts()}
+      />
+
+      {/* Bulk Alias Excel Upload Modal */}
+      <BulkAliasUploadModal
+        isOpen={showBulkAliasModal}
+        onClose={() => setShowBulkAliasModal(false)}
+        products={products}
         onSuccess={() => loadProducts()}
       />
 

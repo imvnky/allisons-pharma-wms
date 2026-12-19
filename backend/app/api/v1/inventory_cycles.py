@@ -280,7 +280,12 @@ def start_monthly_inventory(
             detail="Only Super Admin or HQ Admin can start or stop the Monthly Physical Inventory cycle."
         )
 
-    target_month = payload.cycle_month or (payload.period_start_date.strftime("%Y-%m") if payload.period_start_date else date.today().strftime("%Y-%m"))
+    target_month = (
+        payload.cycle_month
+        or (payload.period_end_date.strftime("%Y-%m") if payload.period_end_date else None)
+        or (payload.period_start_date.strftime("%Y-%m") if payload.period_start_date else None)
+        or date.today().strftime("%Y-%m")
+    )
     if payload.warehouse_id:
         warehouses = db.query(Warehouse).filter(Warehouse.id == payload.warehouse_id, Warehouse.is_active == True).all()
     else:

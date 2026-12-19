@@ -12,7 +12,8 @@ from app.models.entities import (
 )
 from app.schemas.dto import (
     ShipmentArrivalCreate, ShipmentArrivalUpdate,
-    ShipmentArrivalDeleteRequest, TransferCreate, TransferVerifyApproveRequest
+    ShipmentArrivalDeleteRequest, TransferCreate, TransferVerifyApproveRequest,
+    normalize_month_year_expiry,
 )
 from app.api.v1.reconciliation import recalculate_record, sync_session_calculations
 from app.services.fefo_service import calculate_warehouse_fefo_state, allocate_transfer_fefo_splits
@@ -201,16 +202,13 @@ def _validate_and_build_arrival_items(
 
         parsed_expiry = None
         if expiry_raw:
-            if isinstance(expiry_raw, date) and not isinstance(expiry_raw, datetime):
-                parsed_expiry = expiry_raw
-            else:
-                try:
-                    parsed_expiry = date.fromisoformat(str(expiry_raw)[:10])
-                except ValueError:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Invalid expiry date '{expiry_raw}' for product '{prod.name}'."
-                    )
+            try:
+                parsed_expiry = normalize_month_year_expiry(expiry_raw)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid expiry date '{expiry_raw}' for product '{prod.name}'."
+                )
 
         units_per_carton = int(prod.units_per_carton or 1)
         total_cartons = int(it.get("total_cartons", 0) or 0)
@@ -416,8 +414,6 @@ def create_arrival(
 
     db.flush()
     _resync_arrival_reconciliation(db, wh_id, [payload.received_date])
-    db.flush()
-    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     return {"status": "success", "arrival_id": arrival.id, "shipment_number": shipment_num, "message": "Shipment arrival logged into stock!"}
 

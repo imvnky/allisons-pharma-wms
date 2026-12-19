@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
-import { formatShortDate } from "../components/FefoExpiryBadges";
+import { formatShortDate, formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
 import {
   ClipboardCheck,
   Play,
@@ -41,7 +41,7 @@ function renderLotExpiryPills(lots = [], unitSuffix = "ctns", mode = "cartons") 
                 : "bg-indigo-50 text-indigo-800 border-indigo-200"
             }`}
           >
-            <span>{formatShortDate(lt.expiry_date)}</span>
+            <span>{formatExpiryMonthYear(lt.expiry_date)}</span>
             <span className="opacity-85">
               {qty} {unitSuffix}
             </span>
@@ -84,7 +84,6 @@ export default function MonthlyInventoryPage() {
   const initialBounds = getMonthBounds(initialMonth);
 
   const [cycleStatus, setCycleStatus] = useState(null);
-  const [selectedMonth, setSelectedMonth] = useState(initialMonth);
   const [periodStartDate, setPeriodStartDate] = useState(initialBounds.start);
   const [periodEndDate, setPeriodEndDate] = useState(initialBounds.end);
   const [historyFrom, setHistoryFrom] = useState("");
@@ -222,13 +221,6 @@ export default function MonthlyInventoryPage() {
     }
   }, [selectedCycleId]);
 
-  function handleMonthChange(ym) {
-    setSelectedMonth(ym);
-    const bounds = getMonthBounds(ym);
-    setPeriodStartDate(bounds.start);
-    setPeriodEndDate(bounds.end);
-  }
-
   async function loadStatus(fromDate = historyFrom, toDate = historyTo, preserveSelection = false) {
     setLoading(true);
     try {
@@ -269,16 +261,17 @@ export default function MonthlyInventoryPage() {
       alert(isPt ? "A data final deve ser posterior à data inicial." : "Period end date cannot be earlier than start date.");
       return;
     }
+    const derivedMonth = (periodEndDate || periodStartDate || new Date().toISOString().slice(0, 10)).slice(0, 7);
     const scopeLabel = warehouseId ? "this warehouse" : "ALL warehouses";
     const rangeLabel = periodStartDate && periodEndDate ? ` (${periodStartDate} -> ${periodEndDate})` : "";
-    if (!confirm(`Start Monthly Physical Inventory for ${scopeLabel} (${selectedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`)) {
+    if (!confirm(`Start Monthly Physical Inventory for ${scopeLabel} (${derivedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`)) {
       return;
     }
     setToggling(true);
     try {
       const res = await apiRequest("/inventory-cycles/start", "POST", {
         warehouse_id: warehouseId,
-        cycle_month: selectedMonth,
+        cycle_month: derivedMonth,
         period_start_date: periodStartDate || null,
         period_end_date: periodEndDate || null,
       });
@@ -358,29 +351,21 @@ export default function MonthlyInventoryPage() {
 
         {canManageCycles && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs">
-              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
-              <input
-                type="month"
-                value={selectedMonth}
-                onChange={(e) => handleMonthChange(e.target.value)}
-                className="text-xs font-bold text-slate-800 focus:outline-none"
-              />
-            </div>
-            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 py-1.5 shadow-2xs text-[11px]">
+            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs text-[11px]">
+              <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <span className="font-bold text-slate-500">{isPt ? "Período:" : "Period:"}</span>
               <input
                 type="date"
                 value={periodStartDate}
                 onChange={(e) => setPeriodStartDate(e.target.value)}
-                className="font-mono font-bold text-slate-800 focus:outline-none bg-transparent"
+                className="font-mono font-bold text-slate-800 focus:outline-none bg-transparent cursor-pointer"
               />
               <span className="text-slate-400">→</span>
               <input
                 type="date"
                 value={periodEndDate}
                 onChange={(e) => setPeriodEndDate(e.target.value)}
-                className="font-mono font-bold text-slate-800 focus:outline-none bg-transparent"
+                className="font-mono font-bold text-slate-800 focus:outline-none bg-transparent cursor-pointer"
               />
             </div>
             <button
@@ -850,22 +835,17 @@ export default function MonthlyInventoryPage() {
               </div>
               {rectCartonLots.map((lt, idx) => (
                 <div key={idx} className="flex items-center gap-2">
-                  <input
-                    type="date"
-                    required={(rectifyItem.product_type || "Medicines") !== "Promotional Articles" && (parseInt(lt.cartons, 10) || 0) > 0}
+                  <MonthYearInput
                     value={lt.expiry_date || ""}
-                    onChange={(e) =>
+                    highlightRequired={
+                      (rectifyItem.product_type || "Medicines") !== "Promotional Articles" &&
+                      (parseInt(lt.cartons, 10) || 0) > 0
+                    }
+                    onChange={(val) =>
                       setRectCartonLots((prev) =>
-                        prev.map((r, i) => (i === idx ? { ...r, expiry_date: e.target.value } : r))
+                        prev.map((r, i) => (i === idx ? { ...r, expiry_date: val } : r))
                       )
                     }
-                    className={`px-2.5 py-1 border rounded-lg bg-white font-mono ${
-                      (rectifyItem.product_type || "Medicines") !== "Promotional Articles" &&
-                      (parseInt(lt.cartons, 10) || 0) > 0 &&
-                      !lt.expiry_date
-                        ? "border-amber-400"
-                        : "border-slate-200"
-                    }`}
                   />
                   <input
                     type="number"
@@ -922,22 +902,17 @@ export default function MonthlyInventoryPage() {
               ) : (
                 rectLooseLots.map((lt, idx) => (
                   <div key={idx} className="flex items-center gap-2">
-                    <input
-                      type="date"
-                      required={(rectifyItem.product_type || "Medicines") !== "Promotional Articles" && (parseInt(lt.loose, 10) || 0) > 0}
+                    <MonthYearInput
                       value={lt.expiry_date || ""}
-                      onChange={(e) =>
+                      highlightRequired={
+                        (rectifyItem.product_type || "Medicines") !== "Promotional Articles" &&
+                        (parseInt(lt.loose, 10) || 0) > 0
+                      }
+                      onChange={(val) =>
                         setRectLooseLots((prev) =>
-                          prev.map((r, i) => (i === idx ? { ...r, expiry_date: e.target.value } : r))
+                          prev.map((r, i) => (i === idx ? { ...r, expiry_date: val } : r))
                         )
                       }
-                      className={`px-2.5 py-1 border rounded-lg bg-white font-mono ${
-                        (rectifyItem.product_type || "Medicines") !== "Promotional Articles" &&
-                        (parseInt(lt.loose, 10) || 0) > 0 &&
-                        !lt.expiry_date
-                          ? "border-amber-400"
-                          : "border-slate-200"
-                      }`}
                     />
                     <input
                       type="number"

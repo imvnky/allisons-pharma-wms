@@ -5,40 +5,24 @@ from sqlalchemy.orm import Session
 from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.entities import User, PhysicalCount, Product, InventorySession, MonthlyInventoryCycle
-from app.schemas.dto import CountSubmission
+from app.schemas.dto import CountSubmission, BulkCountSubmission
 from app.api.v1.reconciliation import get_or_create_session
 from app.services.fefo_service import calculate_warehouse_fefo_state, get_counting_carryover_expiries
 
 router = APIRouter(prefix="/counts", tags=["Stock Counting"])
 
-@router.post("/submit")
-def submit_physical_count(
-    payload: CountSubmission,
-    request: Request,
-    current_user: User = Depends(get_current_user),
-    db: Session = Depends(get_db)
-):
+def _validate_counting_context(db: Session, current_user: User, count_type: str):
+    """Validates user warehouse, floor-role permission, active monthly cycle, and open daily session."""
     if not current_user.warehouse_id:
         raise HTTPException(status_code=400, detail="User must be assigned to a warehouse to submit counts")
 
-    # Verify role permissions
-    if payload.count_type == "CARTON" and current_user.role.code not in ["CARTON_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
+    if count_type == "CARTON" and current_user.role.code not in ["CARTON_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
         raise HTTPException(status_code=403, detail="Only Carton Staff or Supervisor can log carton counts")
-    if payload.count_type == "LOOSE" and current_user.role.code not in ["LOOSE_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
+    if count_type == "LOOSE" and current_user.role.code not in ["LOOSE_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
         raise HTTPException(status_code=403, detail="Only Loose Staff or Supervisor can log loose counts")
-    if payload.count_type == "DISPLAY" and current_user.role.code not in ["DISPLAY_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
+    if count_type == "DISPLAY" and current_user.role.code not in ["DISPLAY_STAFF", "SUPERVISOR", "SUPER_ADMIN"]:
         raise HTTPException(status_code=403, detail="Only Display Staff or Supervisor can log display counts")
 
-    product = db.query(Product).filter(Product.id == payload.product_id).first()
-    if not product:
-        raise HTTPException(status_code=404, detail="Product not found")
-    if not product.is_active:
-        raise HTTPException(
-            status_code=status.HTTP_400_BAD_REQUEST,
-            detail=f"Product '{product.name}' is discontinued and disabled for selection."
-        )
-
-    # Monthly Physical Inventory Toggle Guard: Floor counting is only allowed when Super Admin starts Monthly Inventory
     active_cycle = db.query(MonthlyInventoryCycle).filter(
         MonthlyInventoryCycle.warehouse_id == current_user.warehouse_id,
         MonthlyInventoryCycle.status == "ACTIVE"
@@ -56,46 +40,94 @@ def submit_physical_count(
             status_code=status.HTTP_400_BAD_REQUEST,
             detail="Cannot submit counts: Today's inventory session has already been finalized by the supervisor."
         )
+    return active_cycle, session
 
-    # Extract correlation trace ID
-    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+
+def _stage_product_count_entries(
+    db: Session,
+    product: Product,
+    count_type: str,
+    item,
+    session_id: int,
+    cycle_id: int,
+    user_id: int,
+    req_id: str,
+):
+    """Validates and stages PhysicalCount rows for a single product without committing."""
+    if not product.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail=f"Product '{product.name}' is discontinued and disabled for selection."
+        )
+
     is_medicine = (product.product_type or "Medicines") != "Promotional Articles"
-
-    if payload.entries and len(payload.entries) > 0:
-        entry_rows = payload.entries
-        if payload.count_type in ("CARTON", "LOOSE") and is_medicine:
+    if item.entries and len(item.entries) > 0:
+        entry_rows = item.entries
+        if count_type in ("CARTON", "LOOSE") and is_medicine:
             for idx, en in enumerate(entry_rows, start=1):
                 if en.expiry_date is None:
                     raise HTTPException(
                         status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Row #{idx}: Expiry date is mandatory for {payload.count_type.lower()} counts."
+                        detail=f"{product.name} (Row #{idx}): Expiry month & year is mandatory for {count_type.lower()} counts."
                     )
     else:
-        if payload.quantity is None:
+        if item.quantity is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
-                detail="Quantity is required."
+                detail=f"{product.name}: Quantity is required."
             )
-        entry_rows = [type("SingleEntry", (), {"quantity": payload.quantity, "expiry_date": payload.expiry_date})()]
+        if count_type in ("CARTON", "LOOSE") and is_medicine and item.expiry_date is None:
+            raise HTTPException(
+                status_code=status.HTTP_400_BAD_REQUEST,
+                detail=f"{product.name}: Expiry month & year is mandatory for {count_type.lower()} counts."
+            )
+        entry_rows = [type("SingleEntry", (), {"quantity": item.quantity, "expiry_date": item.expiry_date})()]
 
     created_entries = []
     for en in entry_rows:
         qty_val = max(0, int(en.quantity or 0))
         c_entry = PhysicalCount(
-            session_id=session.id,
-            monthly_cycle_id=active_cycle.id,
+            session_id=session_id,
+            monthly_cycle_id=cycle_id,
             product_id=product.id,
-            submitted_by=current_user.id,
-            count_type=payload.count_type,
+            submitted_by=user_id,
+            count_type=count_type,
             quantity=qty_val,
-            expiry_date=en.expiry_date if payload.count_type in ("CARTON", "LOOSE") else None,
-            change_reason_key=payload.change_reason_key,
+            expiry_date=en.expiry_date if count_type in ("CARTON", "LOOSE") else None,
+            change_reason_key=item.change_reason_key,
             request_id=req_id
         )
         db.add(c_entry)
         db.flush()
         c_entry.ticket_number = f"CNT-2026-{c_entry.id:04d}"
         created_entries.append(c_entry)
+
+    return created_entries
+
+
+@router.post("/submit")
+def submit_physical_count(
+    payload: CountSubmission,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    active_cycle, session = _validate_counting_context(db, current_user, payload.count_type)
+    product = db.query(Product).filter(Product.id == payload.product_id).first()
+    if not product:
+        raise HTTPException(status_code=404, detail="Product not found")
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    created_entries = _stage_product_count_entries(
+        db=db,
+        product=product,
+        count_type=payload.count_type,
+        item=payload,
+        session_id=session.id,
+        cycle_id=active_cycle.id,
+        user_id=current_user.id,
+        req_id=req_id,
+    )
 
     db.commit()
     for ce in created_entries:
@@ -115,6 +147,62 @@ def submit_physical_count(
         "quantity": total_qty,
         "entries_logged": len(created_entries),
         "submitted_by": current_user.full_name
+    }
+
+
+@router.post("/submit-bulk")
+def submit_bulk_physical_counts(
+    payload: BulkCountSubmission,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """Atomically validates and logs all entered floor counts in a single request."""
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="Please enter at least one product count before submitting.")
+
+    active_cycle, session = _validate_counting_context(db, current_user, payload.count_type)
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+
+    prod_ids = {it.product_id for it in payload.items}
+    prod_map = {p.id: p for p in db.query(Product).filter(Product.id.in_(list(prod_ids))).all()}
+
+    all_created = []
+    products_submitted = 0
+    for item in payload.items:
+        product = prod_map.get(item.product_id)
+        if not product:
+            db.rollback()
+            raise HTTPException(status_code=404, detail=f"Product ID {item.product_id} not found")
+        created = _stage_product_count_entries(
+            db=db,
+            product=product,
+            count_type=payload.count_type,
+            item=item,
+            session_id=session.id,
+            cycle_id=active_cycle.id,
+            user_id=current_user.id,
+            req_id=req_id,
+        )
+        all_created.extend(created)
+        products_submitted += 1
+
+    db.commit()
+    total_qty = sum(ce.quantity for ce in all_created)
+    first_ticket = all_created[0].ticket_number if all_created else ""
+    last_ticket = all_created[-1].ticket_number if all_created else ""
+
+    return {
+        "status": "success",
+        "count_type": payload.count_type,
+        "products_submitted": products_submitted,
+        "entries_logged": len(all_created),
+        "total_quantity": total_qty,
+        "first_ticket": first_ticket,
+        "last_ticket": last_ticket,
+        "request_id": req_id,
+        "submitted_by": current_user.full_name,
+        "message": f"Submitted {products_submitted} products ({total_qty} total {payload.count_type.lower()} units) successfully!",
     }
 
 @router.get("/my-submissions")

@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import FefoExpiryBadges from "../components/FefoExpiryBadges";
+import FefoExpiryBadges, { formatExpiryMonthYear } from "../components/FefoExpiryBadges";
 import {
   AlertTriangle,
   Clock,
@@ -267,7 +267,7 @@ export default function AlertsPage() {
                             <div className="text-[10px] text-slate-400">{item.category}</div>
                           </td>
                           <td className="py-3 px-4 font-mono font-bold text-indigo-700">{item.batch_number}</td>
-                          <td className="py-3 px-4 font-mono font-semibold text-slate-600">{item.expiry_date}</td>
+                          <td className="py-3 px-4 font-mono font-semibold text-slate-600">{formatExpiryMonthYear(item.expiry_date)}</td>
                           <td className="py-3 px-4 text-center">
                             <span
                               className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${

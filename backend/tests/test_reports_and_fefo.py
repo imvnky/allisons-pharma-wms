@@ -700,3 +700,216 @@ def test_inward_outward_transfer_symmetry_and_monthly_sort(client, db_session):
     assert names == sorted(names)
     assert next(it for it in mul_sheet if it["product_id"] == product.id)["transfers_qty"] >= 5 * pkg
     assert next(it for it in pal_sheet if it["product_id"] == product.id)["arrivals_qty"] >= 5 * pkg
+
+
+def test_monthly_start_derives_cycle_month_from_period_end_date(client, db_session):
+    """
+    When cycle_month is omitted on /inventory-cycles/start and only period_start_date -> period_end_date
+    are provided across month boundaries (e.g. 2026-09-29 to 2026-10-24), backend derives cycle_month from period_end_date.
+    """
+    lobito = db_session.query(Warehouse).filter_by(code="LOBITO").first()
+    sa = db_session.query(User).filter_by(username="superadmin").first()
+    headers_sa = make_auth_headers(sa.username, sa.role.code, sa.id, lobito.id)
+
+    res = client.post(
+        "/api/v1/inventory-cycles/start",
+        json={
+            "warehouse_id": lobito.id,
+            "period_start_date": "2026-09-29",
+            "period_end_date": "2026-10-24",
+        },
+        headers=headers_sa,
+    )
+    assert res.status_code == 200
+    st = client.get("/api/v1/inventory-cycles/status", headers=headers_sa).json()["warehouses"]
+    lob_cyc = next(w for w in st if w["warehouse_id"] == lobito.id)["active_cycle"]
+    assert lob_cyc["cycle_month"] == "2026-10"
+    assert "202610" in lob_cyc["cycle_code"]
+
+
+def test_bulk_alias_excel_preview_and_commit_merge_and_overwrite(client, db_session):
+    """
+    Tests 5-column Bulk Alias Excel workflow:
+    - Product Name & Details | All warehouses | Lobito warehouses | Mulemba warehouses | Palanca warehouses
+    - [SKU] tag matching + exact Name fallback
+    - Semicolon (;) & newline splitting (preserving commas in names)
+    - MERGE (default: keeps existing, skips blanks & duplicates) vs OVERWRITE mode
+    - Supervisor gets 403 Forbidden; Super Admin / HQ Admin succeed.
+    """
+    import io
+    import openpyxl
+    from app.models.entities import ProductCodeAlias
+
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    lobito = db_session.query(Warehouse).filter_by(code="LOBITO").first()
+    palanca = db_session.query(Warehouse).filter_by(code="PALANCA").first()
+    sa = db_session.query(User).filter_by(username="superadmin").first()
+    sup = db_session.query(User).filter_by(username="supervisor.mulemba").first()
+
+    products = db_session.query(Product).filter(Product.is_active == True).order_by(Product.id.asc()).limit(2).all()
+    assert len(products) >= 2
+    p1, p2 = products[0], products[1]
+
+    # Seed one pre-existing alias on p1
+    db_session.add(ProductCodeAlias(product_id=p1.id, warehouse_id=None, external_name="Existing Global Alias"))
+    db_session.commit()
+
+    headers_sa = make_auth_headers(sa.username, sa.role.code, sa.id, mulemba.id)
+    headers_sup = make_auth_headers(sup.username, sup.role.code, sup.id, mulemba.id)
+
+    wb = openpyxl.Workbook()
+    ws = wb.active
+    ws.append(["Product Name & Details", "All warehouses", "Lobito warehouses", "Mulemba warehouses", "Palanca warehouses"])
+    ws.append([
+        f"{p1.name} [{p1.sku}]",
+        "Alias A, 500mg; ERP-01 | Alias B\nExisting Global Alias",
+        "Lobito Name 1",
+        "",
+        "Palanca Name 1; Palanca Name 2",
+    ])
+    ws.append([
+        p2.name,  # plain name fallback without [SKU]
+        "",
+        "",
+        "Mulemba P2 Alias",
+        "",
+    ])
+    buf = io.BytesIO()
+    wb.save(buf)
+    excel_bytes = buf.getvalue()
+
+    # 1. Supervisor RBAC blocked (403)
+    res_sup = client.post(
+        "/api/v1/products/aliases/preview-excel",
+        files={"file": ("aliases.xlsx", excel_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=headers_sup,
+    )
+    assert res_sup.status_code == 403
+
+    # 2. Preview succeeds for Super Admin
+    res_prev = client.post(
+        "/api/v1/products/aliases/preview-excel",
+        files={"file": ("aliases.xlsx", excel_bytes, "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")},
+        headers=headers_sa,
+    )
+    assert res_prev.status_code == 200
+    prev_data = res_prev.json()
+    assert prev_data["matched_rows"] == 2
+    assert prev_data["unmatched_rows"] == 0
+    row1 = prev_data["rows"][0]
+    assert row1["matched_product_id"] == p1.id
+    # Comma inside 'Alias A, 500mg' must stay intact!
+    assert any(a["external_name"] == "Alias A, 500mg" and a["warehouse_id"] is None for a in row1["aliases"])
+    assert any(a["external_code"] == "ERP-01" and a["external_name"] == "Alias B" for a in row1["aliases"])
+    assert any(a["warehouse_id"] == lobito.id and a["external_name"] == "Lobito Name 1" for a in row1["aliases"])
+    assert len([a for a in row1["aliases"] if a["warehouse_id"] == palanca.id]) == 2
+
+    # 3. Commit in MERGE mode (keeps 'Existing Global Alias' once, skips dup, skips blank Mulemba)
+    commit_rows = [{"product_id": r["matched_product_id"], "aliases": r["aliases"]} for r in prev_data["rows"]]
+    res_merge = client.post(
+        "/api/v1/products/aliases/commit-excel",
+        json={"mode": "MERGE", "rows": commit_rows},
+        headers=headers_sa,
+    )
+    assert res_merge.status_code == 200
+    m_data = res_merge.json()
+    assert m_data["mode"] == "MERGE"
+    assert m_data["aliases_skipped_duplicate"] >= 1
+    assert m_data["aliases_added"] == 6  # 2 new global + 1 lobito + 2 palanca on p1 + 1 mulemba on p2
+    p1_aliases = db_session.query(ProductCodeAlias).filter_by(product_id=p1.id).all()
+    assert len(p1_aliases) == 6
+
+    # 4. Commit p1 in OVERWRITE mode with just 1 alias
+    res_ow = client.post(
+        "/api/v1/products/aliases/commit-excel",
+        json={
+            "mode": "OVERWRITE",
+            "rows": [
+                {
+                    "product_id": p1.id,
+                    "aliases": [{"warehouse_id": mulemba.id, "external_code": None, "external_name": "Replaced Only"}],
+                }
+            ],
+        },
+        headers=headers_sa,
+    )
+    assert res_ow.status_code == 200
+    p1_aliases_after = db_session.query(ProductCodeAlias).filter_by(product_id=p1.id).all()
+    assert len(p1_aliases_after) == 1
+    assert p1_aliases_after[0].external_name == "Replaced Only"
+    assert p1_aliases_after[0].warehouse_id == mulemba.id
+    # p2 untouched by partial OVERWRITE upload
+    assert db_session.query(ProductCodeAlias).filter_by(product_id=p2.id).count() == 1
+
+
+def test_submit_bulk_counts_and_month_year_expiry(client, db_session):
+    """
+    Tests:
+    - Month/Year expiry strings ('YYYY-MM' and 'MM/YYYY') normalize to end-of-month PostgreSQL DATE
+      across /counts/submit-bulk, /shipments/arrivals, and /inventory-cycles/{id}/sheet.
+    - POST /counts/submit-bulk validates all rows atomically (400 rollback if a medicine lacks expiry).
+    - Bulk-submitted Carton counts with Month/Year expiry propagate into Monthly Inventory carton_expiry_lots.
+    """
+    from app.models.entities import PhysicalCount
+
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    sa = db_session.query(User).filter_by(username="superadmin").first()
+    sup = db_session.query(User).filter_by(username="supervisor.mulemba").first()
+    headers_sa = make_auth_headers(sa.username, sa.role.code, sa.id, mulemba.id)
+    headers_sup = make_auth_headers(sup.username, sup.role.code, sup.id, mulemba.id)
+
+    products = db_session.query(Product).filter(Product.is_active == True).order_by(Product.id.asc()).limit(2).all()
+    assert len(products) >= 2
+    p1, p2 = products[0], products[1]
+
+    # Ensure active monthly cycle for Mulemba
+    today = date.today()
+    res_start = client.post(
+        "/api/v1/inventory-cycles/start",
+        json={"warehouse_id": mulemba.id, "period_start_date": str(today), "period_end_date": str(today)},
+        headers=headers_sa,
+    )
+    assert res_start.status_code == 200
+
+    # 1. Atomic rollback when second medicine row misses expiry_date
+    before_count = db_session.query(PhysicalCount).count()
+    res_bad = client.post(
+        "/api/v1/counts/submit-bulk",
+        json={
+            "count_type": "CARTON",
+            "items": [
+                {"product_id": p1.id, "entries": [{"quantity": 4, "expiry_date": "2027-02"}]},
+                {"product_id": p2.id, "entries": [{"quantity": 2, "expiry_date": None}]},
+            ],
+        },
+        headers=headers_sup,
+    )
+    assert res_bad.status_code == 400
+    assert db_session.query(PhysicalCount).count() == before_count  # atomic: nothing inserted
+
+    # 2. Valid bulk submission with YYYY-MM (Feb non-leap 2027 -> 2027-02-28) & MM/YYYY (06/2028 -> 2028-06-30)
+    res_ok = client.post(
+        "/api/v1/counts/submit-bulk",
+        json={
+            "count_type": "CARTON",
+            "items": [
+                {"product_id": p1.id, "entries": [{"quantity": 4, "expiry_date": "2027-02"}]},
+                {"product_id": p2.id, "entries": [{"quantity": 3, "expiry_date": "06/2028"}]},
+            ],
+        },
+        headers=headers_sup,
+    )
+    assert res_ok.status_code == 200
+    body = res_ok.json()
+    assert body["products_submitted"] == 2
+    assert body["total_quantity"] == 7
+
+    # Check reflected in Monthly Inventory sheet
+    st = client.get("/api/v1/inventory-cycles/status", headers=headers_sa).json()["warehouses"]
+    cid = next(w for w in st if w["warehouse_id"] == mulemba.id)["active_cycle"]["id"]
+    sheet = client.get(f"/api/v1/inventory-cycles/{cid}/sheet", headers=headers_sa).json()["items"]
+    row_p1 = next(it for it in sheet if it["product_id"] == p1.id)
+    row_p2 = next(it for it in sheet if it["product_id"] == p2.id)
+    assert row_p1["carton_count"] >= 4
+    assert any(l["expiry_date"] == "2027-02-28" and l["cartons"] >= 4 for l in row_p1["carton_expiry_lots"])
+    assert any(l["expiry_date"] == "2028-06-30" and l["cartons"] >= 3 for l in row_p2["carton_expiry_lots"])

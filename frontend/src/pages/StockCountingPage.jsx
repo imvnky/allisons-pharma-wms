@@ -2,7 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import FefoExpiryBadges, { formatShortDate } from "../components/FefoExpiryBadges";
+import FefoExpiryBadges, { formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
 import {
   Boxes,
   Box,
@@ -44,6 +44,7 @@ export default function StockCountingPage() {
   const [rowCountEntries, setRowCountEntries] = useState({});
   const [rowReasons, setRowReasons] = useState({});
   const [submittingId, setSubmittingId] = useState(null);
+  const [submittingAll, setSubmittingAll] = useState(false);
   const [mySubmissions, setMySubmissions] = useState([]);
   const [cycleStatus, setCycleStatus] = useState(null);
   const [successData, setSuccessData] = useState(null);
@@ -71,16 +72,20 @@ export default function StockCountingPage() {
     return [{ expiry_date: "", quantity: "", locked: false }];
   }
 
-  function loadProducts() {
+  function loadProducts(preserveOthers = false, submittedProductId = null) {
     apiRequest(`/counts/products?count_type=${countMode}`)
       .then((data) => {
         const list = data || [];
         setProducts(list);
-        const initialEntries = {};
-        for (const p of list) {
-          initialEntries[p.id] = buildDefaultEntriesForProduct(p);
-        }
-        setRowCountEntries(initialEntries);
+        setRowCountEntries((prev) => {
+          const next = preserveOthers ? { ...prev } : {};
+          for (const p of list) {
+            if (!preserveOthers || p.id === submittedProductId || !next[p.id]) {
+              next[p.id] = buildDefaultEntriesForProduct(p);
+            }
+          }
+          return next;
+        });
       })
       .catch(console.log);
   }
@@ -231,15 +236,97 @@ export default function StockCountingPage() {
       });
 
       setTimeout(() => setSuccessData(null), 6000);
-      setRowCountEntries((prev) => ({
-        ...prev,
-        [product.id]: buildDefaultEntriesForProduct(product),
-      }));
+      loadProducts(true, product.id);
       loadSubmissions();
     } catch (err) {
       alert("Submission error: " + err.message);
     } finally {
       setSubmittingId(null);
+    }
+  }
+
+  function getReadyBulkItems() {
+    const items = [];
+    for (const p of products) {
+      const isMedicine = (p.product_type || "Medicines") !== "Promotional Articles";
+      if (countMode === "DISPLAY") {
+        const raw = rowInputs[p.id];
+        if (raw === undefined || raw === "") continue;
+        const qty = parseInt(raw, 10);
+        if (isNaN(qty) || qty < 0) {
+          return { error: `${p.name}: ${isPt ? "Quantidade inválida." : "Please enter a valid quantity (0 or greater)."}` };
+        }
+        items.push({
+          product_id: p.id,
+          quantity: qty,
+          change_reason_key: rowReasons[p.id] || (qty > 0 ? "AUDIT_CORRECTION" : null),
+        });
+      } else {
+        const entries = getCountEntries(p);
+        const nonEmpty = entries.filter((en) => en.quantity !== "" && en.quantity !== null && en.quantity !== undefined);
+        if (nonEmpty.length === 0) continue;
+        for (let i = 0; i < nonEmpty.length; i++) {
+          const qty = parseInt(nonEmpty[i].quantity, 10);
+          if (isNaN(qty) || qty < 0) {
+            return {
+              error: `${p.name} (#${i + 1}): ${isPt ? "Quantidade inválida." : "Please enter a valid quantity (0 or greater)."}`,
+            };
+          }
+          if (isMedicine && !nonEmpty[i].expiry_date) {
+            return {
+              error: `${p.name} (#${i + 1}): ${isPt ? "Introduza primeiro o mês e ano de validade." : "Expiry month & year is mandatory before counting."}`,
+            };
+          }
+        }
+        items.push({
+          product_id: p.id,
+          entries: nonEmpty.map((en) => ({
+            quantity: parseInt(en.quantity, 10) || 0,
+            expiry_date: en.expiry_date || null,
+          })),
+        });
+      }
+    }
+    return { items };
+  }
+
+  async function handleSubmitAll() {
+    if (isLocked || submittingAll) return;
+    const { items, error } = getReadyBulkItems();
+    if (error) {
+      alert(error);
+      return;
+    }
+    if (!items || items.length === 0) {
+      alert(isPt ? "Introduza pelo menos uma contagem antes de submeter." : "Please enter at least one product count before submitting.");
+      return;
+    }
+
+    setSubmittingAll(true);
+    try {
+      const res = await apiRequest("/counts/submit-bulk", "POST", {
+        count_type: countMode,
+        items,
+      });
+      const ticketLabel =
+        res.first_ticket && res.last_ticket && res.first_ticket !== res.last_ticket
+          ? `${res.first_ticket} → ${res.last_ticket}`
+          : res.first_ticket || `CNT-2026`;
+      setSuccessData({
+        ticket: ticketLabel,
+        reqId: res.request_id || res._request_id || "",
+        product: `${res.products_submitted} ${isPt ? "produtos" : "products"}`,
+        quantity: res.total_quantity || 0,
+        mode: countMode.toLowerCase(),
+      });
+      setTimeout(() => setSuccessData(null), 6000);
+      setRowInputs({});
+      loadProducts();
+      loadSubmissions();
+    } catch (err) {
+      alert("Bulk submission error: " + err.message);
+    } finally {
+      setSubmittingAll(false);
     }
   }
 
@@ -257,6 +344,47 @@ export default function StockCountingPage() {
   });
 
   const isLocked = cycleStatus && !cycleStatus.is_open;
+
+  const { footerTotalQty, footerTotalPieces, readySubmitCount } = (() => {
+    let fQty = 0;
+    let fPieces = 0;
+    let readyCount = 0;
+
+    for (const p of filteredProducts) {
+      const packSize = p.units_per_carton || 1;
+      if (countMode === "DISPLAY") {
+        const val = parseInt(rowInputs[p.id], 10);
+        if (!isNaN(val) && val >= 0) {
+          fQty += val;
+          fPieces += val;
+        }
+      } else {
+        const entries = getCountEntries(p);
+        const sumQty = entries.reduce((acc, en) => {
+          const q = parseInt(en.quantity, 10);
+          return acc + (!isNaN(q) && q >= 0 ? q : 0);
+        }, 0);
+        fQty += sumQty;
+        fPieces += countMode === "CARTON" ? sumQty * packSize : sumQty;
+      }
+    }
+
+    for (const p of products) {
+      const isMedicine = (p.product_type || "Medicines") !== "Promotional Articles";
+      if (countMode === "DISPLAY") {
+        if (rowInputs[p.id] !== undefined && rowInputs[p.id] !== "" && !isNaN(parseInt(rowInputs[p.id], 10))) {
+          readyCount += 1;
+        }
+      } else {
+        const entries = getCountEntries(p);
+        if (entries.some((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)) && (!isMedicine || Boolean(en.expiry_date)))) {
+          readyCount += 1;
+        }
+      }
+    }
+
+    return { footerTotalQty: fQty, footerTotalPieces: fPieces, readySubmitCount: readyCount };
+  })();
 
   return (
     <div className="p-6 lg:p-8 flex flex-col gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
@@ -467,6 +595,20 @@ export default function StockCountingPage() {
                 ))}
               </select>
             </div>
+
+            <button
+              type="button"
+              disabled={isLocked || submittingAll || readySubmitCount === 0}
+              onClick={handleSubmitAll}
+              className="w-full sm:w-auto px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 shadow-xs cursor-pointer transition-colors shrink-0"
+            >
+              <Save className="w-3.5 h-3.5" />
+              <span>
+                {submittingAll
+                  ? t("common.saving", "Saving...")
+                  : `${t("counting.submitAllBtn", isPt ? "Submeter Tudo" : "Submit All")} (${readySubmitCount})`}
+              </span>
+            </button>
           </div>
         )}
       </div>
@@ -510,7 +652,7 @@ export default function StockCountingPage() {
                 ) : (
                   filteredProducts.map((p) => {
                     const packSize = p.units_per_carton || 1;
-                    const isBusy = submittingId === p.id;
+                    const isBusy = submittingId === p.id || submittingAll;
                     const isMedicine = (p.product_type || "Medicines") !== "Promotional Articles";
 
                     // DISPLAY MODE stays untouched
@@ -635,7 +777,7 @@ export default function StockCountingPage() {
                                         className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-[11px] font-mono font-bold text-amber-900 inline-flex items-center gap-1.5 select-none whitespace-nowrap"
                                       >
                                         <Lock className="w-3 h-3 text-amber-600 shrink-0" />
-                                        <span>{formatShortDate(en.expiry_date)}</span>
+                                        <span>{formatExpiryMonthYear(en.expiry_date)}</span>
                                         {countMode === "CARTON" && en.remaining_cartons > 0 ? (
                                           <span className="text-[10px] font-semibold text-amber-700">
                                             ({en.remaining_cartons} {isPt ? "cx" : "ctns"})
@@ -647,18 +789,13 @@ export default function StockCountingPage() {
                                         ) : null}
                                       </div>
                                     ) : (
-                                      <input
-                                        type="date"
+                                      <MonthYearInput
                                         disabled={isLocked || isBusy}
                                         value={en.expiry_date}
-                                        onChange={(e) =>
-                                          updateCountEntryBox(p, idx, { expiry_date: e.target.value, locked: false })
+                                        highlightRequired={isMedicine}
+                                        onChange={(val) =>
+                                          updateCountEntryBox(p, idx, { expiry_date: val, locked: false })
                                         }
-                                        className={`px-2 py-1.5 rounded-lg border text-[11px] font-mono bg-white disabled:bg-slate-100 ${
-                                          isMedicine && !en.expiry_date
-                                            ? "border-amber-300 focus:border-indigo-500"
-                                            : "border-slate-200"
-                                        }`}
                                       />
                                     )}
                                     {entries.length > 1 && !en.locked && !isLocked && (
@@ -719,6 +856,39 @@ export default function StockCountingPage() {
                   })
                 )}
               </tbody>
+              {filteredProducts.length > 0 && (
+                <tfoot className="sticky bottom-0 z-10 bg-slate-100 border-t-2 border-slate-300 shadow-[0_-2px_6px_rgba(0,0,0,0.06)]">
+                  <tr className="text-xs font-black text-slate-900">
+                    <td colSpan={5} className="py-3 px-4 uppercase tracking-wider text-slate-700">
+                      {t("common.total", "Total")}
+                    </td>
+                    <td className="py-3 px-4 font-mono text-indigo-800 whitespace-nowrap">
+                      {footerTotalQty.toLocaleString()}{" "}
+                      {countMode === "CARTON" ? (isPt ? "cxs" : "ctns") : (isPt ? "unid." : "pcs")}
+                    </td>
+                    {countMode !== "DISPLAY" && <td className="py-3 px-4" />}
+                    <td className="py-3 px-4 text-right font-mono text-indigo-800 whitespace-nowrap">
+                      {footerTotalPieces.toLocaleString()} {isPt ? "unid." : "pcs"}
+                    </td>
+                    {countMode === "DISPLAY" && <td className="py-3 px-4" />}
+                    <td className="py-3 px-4 text-right">
+                      <button
+                        type="button"
+                        disabled={isLocked || submittingAll || readySubmitCount === 0}
+                        onClick={handleSubmitAll}
+                        className="px-3 py-1.5 rounded-lg bg-emerald-600 hover:bg-emerald-700 disabled:opacity-40 disabled:cursor-not-allowed text-white font-bold text-[11px] inline-flex items-center gap-1 cursor-pointer transition-colors whitespace-nowrap"
+                      >
+                        <Save className="w-3 h-3" />
+                        <span>
+                          {submittingAll
+                            ? t("common.saving", "Saving...")
+                            : `${t("counting.submitAllBtn", isPt ? "Submeter Tudo" : "Submit All")} (${readySubmitCount})`}
+                        </span>
+                      </button>
+                    </td>
+                  </tr>
+                </tfoot>
+              )}
             </table>
           </div>
         </div>
@@ -760,7 +930,7 @@ export default function StockCountingPage() {
                       <td className="py-2.5 px-4">
                         {s.expiry_date ? (
                           <span className="px-2 py-0.5 rounded-md bg-indigo-50 text-indigo-800 border border-indigo-200 font-mono text-[10px] font-bold">
-                            {formatShortDate(s.expiry_date)}
+                            {formatExpiryMonthYear(s.expiry_date)}
                           </span>
                         ) : (
                           <FefoExpiryBadges lots={s.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />

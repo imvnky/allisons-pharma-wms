@@ -7,7 +7,7 @@ import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import { downloadTransferNotePdf } from "../utils/transferNotePdf";
 import ProductSearchSelect from "../components/ProductSearchSelect";
 import ProductFormModal from "../components/ProductFormModal";
-import FefoExpiryBadges, { formatShortDate } from "../components/FefoExpiryBadges";
+import FefoExpiryBadges, { formatShortDate, formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
 import {
   Ship,
   ArrowLeftRight,
@@ -1088,7 +1088,7 @@ export default function ShipmentsTransfersPage() {
             { v: ru, s: S.CELL_RIGHT },
             { v: itemVar > 0 ? `+${itemVar}` : itemVar, s: S.CELL_RIGHT },
             { v: it.batch_number || "—", s: S.CELL_CENTER },
-            { v: formatDdMmYyyy(it.expiry_date) || "—", s: S.CELL_CENTER },
+            { v: formatExpiryMonthYear(it.expiry_date), s: S.CELL_CENTER },
             { v: it.remarks || "", s: S.CELL_LEFT }
           ]
         });
@@ -1215,7 +1215,7 @@ export default function ShipmentsTransfersPage() {
             { v: idx + 1, s: S.CELL_CENTER },
             { v: it.product_name || "", s: S.CELL_LEFT },
             { v: it.sku || "", s: S.CELL_CENTER },
-            { v: it.expiry_date ? formatDdMmYyyy(it.expiry_date) : "—", s: S.CELL_CENTER },
+            { v: it.expiry_date ? formatExpiryMonthYear(it.expiry_date) : "—", s: S.CELL_CENTER },
             { v: Number(it.carton_packing) || 1, s: S.CELL_CENTER },
             { v: c, s: S.CELL_RIGHT },
             { v: u, s: S.CELL_RIGHT },
@@ -2256,13 +2256,12 @@ export default function ShipmentsTransfersPage() {
                           </td>
                           <td className="py-2 px-2 min-w-[130px]">
                             {isMedicine ? (
-                              <input
-                                type="date"
-                                required={hasProduct && isMedicine}
-                                disabled={!hasProduct}
+                              <MonthYearInput
                                 value={line.expiry_date}
-                                onChange={(e) => updateArrivalLine(idx, "expiry_date", e.target.value)}
-                                className="w-full px-2 py-1.5 border border-slate-200 rounded-lg font-mono text-[11px] bg-white disabled:bg-slate-50"
+                                disabled={!hasProduct}
+                                highlightRequired={hasProduct && isMedicine}
+                                onChange={(val) => updateArrivalLine(idx, "expiry_date", val)}
+                                className="w-full justify-between"
                               />
                             ) : (
                               <span className="inline-block px-2 py-1.5 text-[10px] font-semibold text-slate-400 bg-slate-50 border border-slate-200 rounded-lg w-full text-center">
@@ -2382,13 +2381,12 @@ export default function ShipmentsTransfersPage() {
                             <label className="block text-[10px] font-bold text-slate-600 uppercase mb-1">
                               {t("alerts.colsExpiry.expiryDate", "Expiry")} <span className="text-rose-500">*</span>
                             </label>
-                            <input
-                              type="date"
-                              required={hasProduct && isMedicine}
-                              disabled={!hasProduct}
+                            <MonthYearInput
                               value={line.expiry_date}
-                              onChange={(e) => updateArrivalLine(idx, "expiry_date", e.target.value)}
-                              className="w-full px-2.5 py-1.5 border border-slate-200 rounded-lg font-mono bg-white disabled:bg-slate-100"
+                              disabled={!hasProduct}
+                              highlightRequired={hasProduct && isMedicine}
+                              onChange={(val) => updateArrivalLine(idx, "expiry_date", val)}
+                              className="w-full justify-between py-1.5"
                             />
                           </div>
                         </div>
@@ -2754,7 +2752,7 @@ export default function ShipmentsTransfersPage() {
                                     key={sIdx}
                                     className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-mono font-bold"
                                   >
-                                    {sp.cartons} {isPt ? "cxs" : "ctns"} • {formatShortDate(sp.expiry_date)}
+                                    {sp.cartons} {isPt ? "cxs" : "ctns"} • {formatExpiryMonthYear(sp.expiry_date)}
                                   </span>
                                 ))}
                               </div>
@@ -2855,7 +2853,7 @@ export default function ShipmentsTransfersPage() {
                               key={sIdx}
                               className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-800 border border-indigo-200 text-[10px] font-mono font-bold"
                             >
-                              {sp.cartons} {isPt ? "cxs" : "ctns"} • {formatShortDate(sp.expiry_date)}
+                              {sp.cartons} {isPt ? "cxs" : "ctns"} • {formatExpiryMonthYear(sp.expiry_date)}
                             </span>
                           ))}
                         </div>
@@ -3209,7 +3207,7 @@ export default function ShipmentsTransfersPage() {
                           {it.product_name}
                         </td>
                         <td className="py-1.5 px-2 border-r border-slate-900 text-center font-mono text-[11px] font-semibold">
-                          {formatShortDate(it.expiry_date)}
+                          {formatExpiryMonthYear(it.expiry_date)}
                         </td>
                         <td className="py-1.5 px-2 border-r border-slate-900 text-center font-mono font-semibold">
                           {it.carton_packing}
@@ -3358,7 +3356,7 @@ export default function ShipmentsTransfersPage() {
                                 {row.product_name || row.custom_item_name}
                                 {row.expiry_date && (
                                   <span className="ml-1.5 text-[10px] font-mono text-slate-500">
-                                    (Exp {formatShortDate(row.expiry_date)})
+                                    (Exp {formatExpiryMonthYear(row.expiry_date)})
                                   </span>
                                 )}
                               </td>
@@ -3539,7 +3537,7 @@ export default function ShipmentsTransfersPage() {
                         )}
                       </td>
                       <td className="py-2 px-3 font-mono text-slate-700">{it.batch_number || "—"}</td>
-                      <td className="py-2 px-3 font-mono text-slate-600">{it.expiry_date || "—"}</td>
+                      <td className="py-2 px-3 font-mono text-slate-600">{formatExpiryMonthYear(it.expiry_date)}</td>
                       <td className="py-2 px-3 text-slate-600">{it.remarks || "—"}</td>
                     </tr>
                   ))}
@@ -3817,7 +3815,7 @@ export default function ShipmentsTransfersPage() {
                           </div>
                         </td>
                         <td className="py-2 px-3 text-center font-mono text-[11px] font-semibold text-slate-700">
-                          {row._isGift ? "—" : formatShortDate(row.expiry_date)}
+                          {row._isGift ? "—" : formatExpiryMonthYear(row.expiry_date)}
                         </td>
                         <td className="py-2 px-3 text-right font-mono text-slate-700">
                           <div className="font-bold">{row.cartons_dispatched ?? 0} ctn • {row.sent_loose_qty ?? 0} loose</div>
