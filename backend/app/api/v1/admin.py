@@ -8,9 +8,9 @@ from app.core.deps import get_current_user
 from app.core.security import hash_password
 from app.models.entities import (
     User, Role, DashboardTile, TileRolePermission, TileSubPermission,
-    RoleSubPermission, LookupType, LookupValue, ApiLog, Warehouse
+    RoleSubPermission, LookupType, LookupValue, ApiLog, Warehouse, SystemSetting
 )
-from app.schemas.dto import UserCreate, PasswordReset, LookupValueCreate
+from app.schemas.dto import UserCreate, PasswordReset, LookupValueCreate, CountingExpiryRulesUpdate
 
 router = APIRouter(prefix="/admin", tags=["Super Admin Controls"])
 
@@ -20,6 +20,83 @@ def check_super_admin(current_user: User):
             status_code=status.HTTP_403_FORBIDDEN,
             detail="Forbidden: Only Super Admin can access administrative controls"
         )
+
+
+def get_counting_expiry_rules(db: Session) -> Dict[str, bool]:
+    """Reads mandatory expiry governance flags for floor counting modes (default True)."""
+    rows = db.query(SystemSetting).filter(
+        SystemSetting.key.in_(["mandatory_expiry_carton", "mandatory_expiry_loose"])
+    ).all()
+    by_key = {r.key: r for r in rows}
+    return {
+        "mandatory_expiry_carton": bool(by_key["mandatory_expiry_carton"].bool_value) if "mandatory_expiry_carton" in by_key else True,
+        "mandatory_expiry_loose": bool(by_key["mandatory_expiry_loose"].bool_value) if "mandatory_expiry_loose" in by_key else True,
+    }
+
+
+# ----------------- COUNTING GOVERNANCE SETTINGS (SUPER ADMIN) -----------------
+@router.get("/counting-expiry-rules")
+def read_counting_expiry_rules(
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    rows = db.query(SystemSetting).filter(
+        SystemSetting.key.in_(["mandatory_expiry_carton", "mandatory_expiry_loose"])
+    ).all()
+    by_key = {r.key: r for r in rows}
+    latest_row = max(
+        rows,
+        key=lambda r: r.updated_at.timestamp() if getattr(r, "updated_at", None) else 0,
+        default=None,
+    )
+    return {
+        "mandatory_expiry_carton": bool(by_key["mandatory_expiry_carton"].bool_value) if "mandatory_expiry_carton" in by_key else True,
+        "mandatory_expiry_loose": bool(by_key["mandatory_expiry_loose"].bool_value) if "mandatory_expiry_loose" in by_key else True,
+        "updated_by_name": latest_row.updater.full_name if (latest_row and latest_row.updater) else None,
+        "updated_at": str(latest_row.updated_at) if (latest_row and latest_row.updated_at) else None,
+    }
+
+
+@router.put("/counting-expiry-rules")
+def update_counting_expiry_rules(
+    payload: CountingExpiryRulesUpdate,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    check_super_admin(current_user)
+    updates = {}
+    if payload.mandatory_expiry_carton is not None:
+        updates["mandatory_expiry_carton"] = bool(payload.mandatory_expiry_carton)
+    if payload.mandatory_expiry_loose is not None:
+        updates["mandatory_expiry_loose"] = bool(payload.mandatory_expiry_loose)
+
+    if not updates:
+        raise HTTPException(status_code=400, detail="No rule updates provided.")
+
+    for k, val in updates.items():
+        row = db.query(SystemSetting).filter(SystemSetting.key == k).first()
+        if not row:
+            row = SystemSetting(key=k, bool_value=val, updated_by=current_user.id)
+            db.add(row)
+        else:
+            row.bool_value = val
+            row.updated_by = current_user.id
+
+    db.add(ApiLog(
+        username=current_user.username,
+        level="INFO",
+        module_name="admin",
+        file_name="admin.py",
+        method_name="update_counting_expiry_rules",
+        activity_title="Updated Mandatory Expiry Governance",
+        message=(
+            f"Super Admin '{current_user.full_name}' updated counting expiry rules: "
+            + ", ".join(f"{k}={v}" for k, v in updates.items())
+        ),
+        status_code=200,
+    ))
+    db.commit()
+    return read_counting_expiry_rules(current_user=current_user, db=db)
 
 # ----------------- WAREHOUSES -----------------
 @router.get("/warehouses")

@@ -170,8 +170,8 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
               {isPt
-                ? "Formato de 5 colunas: Nome do Produto e Detalhes | All warehouses | Lobito warehouses | Mulemba warehouses | Palanca warehouses. Separe múltiplos aliases com ';' ou quebra de linha."
-                : "5-column layout: Product Name & Details | All warehouses | Lobito warehouses | Mulemba warehouses | Palanca warehouses. Separate multiple aliases with ';' or newline."}
+                ? "Formato de 6 colunas: SKU | Nome do Produto | Todos os Armazéns | Lobito | Mulemba | Palanca. Separe múltiplos aliases com ';' ou quebra de linha."
+                : "6-column layout: SKU | Product Name | All warehouses | Lobito | Mulemba | Palanca. Separate multiple aliases with ';' or newline."}
             </p>
           </div>
           <button

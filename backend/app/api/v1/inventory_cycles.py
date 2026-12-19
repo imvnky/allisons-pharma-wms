@@ -18,6 +18,7 @@ from app.models.entities import (
 from app.schemas.dto import MonthlyItemRectifyRequest
 from app.services.excel_sales_parser import parse_sales_excel
 from app.services.fefo_service import calculate_warehouse_fefo_state
+from app.api.v1.admin import get_counting_expiry_rules
 
 router = APIRouter(prefix="/inventory-cycles", tags=["Monthly Physical Inventory"])
 
@@ -665,6 +666,18 @@ def get_monthly_cycle_sheet(
                 if int(l.get("loose_units") or 0) > 0
             ]
 
+        is_medicine = (it.product.product_type or "Medicines") != "Promotional Articles"
+        missing_c_exp = bool(
+            is_medicine
+            and (it.carton_count or 0) > 0
+            and (not c_exp_lots or any(not l.get("expiry_date") and int(l.get("cartons") or 0) > 0 for l in c_exp_lots))
+        )
+        missing_l_exp = bool(
+            is_medicine
+            and (it.loose_count or 0) > 0
+            and (not l_exp_lots or any(not l.get("expiry_date") and int(l.get("loose") or 0) > 0 for l in l_exp_lots))
+        )
+
         rows.append({
             "item_id": it.id,
             "product_id": pid,
@@ -687,6 +700,9 @@ def get_monthly_cycle_sheet(
             "expiry_lots": fefo_lots,
             "carton_expiry_lots": c_exp_lots,
             "loose_expiry_lots": l_exp_lots,
+            "missing_carton_expiry": missing_c_exp,
+            "missing_loose_expiry": missing_l_exp,
+            "has_missing_expiry": missing_c_exp or missing_l_exp,
             "is_rectified": bool(getattr(it, "is_rectified", False)),
             "rectified_by_name": it.rectifier.full_name if getattr(it, "rectifier", None) else None,
             "rectified_at": str(it.rectified_at) if getattr(it, "rectified_at", None) else None,
@@ -694,6 +710,7 @@ def get_monthly_cycle_sheet(
             "rectification_logs": rect_logs_by_item.get(it.id, []),
         })
 
+    expiry_rules = get_counting_expiry_rules(db)
     return {
         "cycle": {
             "id": cycle.id,
@@ -709,6 +726,8 @@ def get_monthly_cycle_sheet(
             "monthly_sales_uploaded": cycle.monthly_sales_uploaded,
             "monthly_sales_filename": cycle.monthly_sales_filename,
         },
+        "expiry_rules": expiry_rules,
+        "missing_expiry_count": sum(1 for r in rows if r["has_missing_expiry"]),
         "items": rows
     }
 
@@ -918,8 +937,11 @@ def rectify_monthly_inventory_item(
         item.loose_count = sum(lt["loose"] for lt in l_lots_clean)
 
     is_medicine = (item.product.product_type or "Medicines") != "Promotional Articles"
+    expiry_rules = get_counting_expiry_rules(db)
+    req_c_exp = expiry_rules.get("mandatory_expiry_carton", True)
+    req_l_exp = expiry_rules.get("mandatory_expiry_loose", True)
     if is_medicine:
-        if c_lots_clean is not None:
+        if c_lots_clean is not None and req_c_exp:
             if any(lt["cartons"] > 0 and not lt["expiry_date"] for lt in c_lots_clean):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,
@@ -930,7 +952,7 @@ def rectify_monthly_inventory_item(
                     status_code=status.HTTP_400_BAD_REQUEST,
                     detail="Expiry date is mandatory when rectifying cartons for medicines.",
                 )
-        elif item.carton_count > 0 and not getattr(item, "rectified_carton_lots", None):
+        elif req_c_exp and item.carton_count > 0 and not getattr(item, "rectified_carton_lots", None):
             has_pc_carton_exp = (
                 db.query(PhysicalCount)
                 .filter(
@@ -947,7 +969,7 @@ def rectify_monthly_inventory_item(
                     detail="Expiry date is mandatory when rectifying cartons for medicines.",
                 )
 
-        if l_lots_clean is not None:
+        if l_lots_clean is not None and req_l_exp:
             if any(lt["loose"] > 0 and not lt["expiry_date"] for lt in l_lots_clean):
                 raise HTTPException(
                     status_code=status.HTTP_400_BAD_REQUEST,

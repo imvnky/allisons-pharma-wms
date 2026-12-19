@@ -96,29 +96,36 @@ def parse_bulk_alias_excel(file_bytes: bytes, filename: str, db: Session) -> Dic
     if not rows or len(rows) < 2:
         raise ValueError("Excel file is empty or has no data rows.")
 
-    # Locate header row within top 10 rows
+    # Locate header row within top 10 rows (supports optional top banner/instruction rows)
     header_idx = 0
     found_header = False
-    prod_tokens = ("product", "produto", "sku", "artigo", "medicine")
+    prod_tokens = ("sku", "product", "produto", "artigo", "medicine")
     wh_tokens = ("all warehouses", "all warehouse", "todos", "lobito", "mulemba", "palanca")
     for r_idx in range(min(10, len(rows))):
-        row_str = " ".join(_clean_header(c) for c in rows[r_idx])
-        if any(t in row_str for t in prod_tokens) and any(w in row_str for w in wh_tokens):
+        cells = [_clean_header(c) for c in rows[r_idx]]
+        # Header row should have short column titles matching both product & warehouse columns
+        has_prod = any(c == t or t in c for c in cells for t in prod_tokens)
+        has_wh = any(c == w or w in c for c in cells for w in wh_tokens)
+        # Skip banner/hint rows where a single cell contains long instructional sentences
+        if has_prod and has_wh and not any("separate multiple" in c or "separe multiplos" in c for c in cells):
             header_idx = r_idx
             found_header = True
             break
 
     headers = [_clean_header(c) for c in rows[header_idx]]
+    sku_col = _find_col(
+        headers,
+        ["sku", "product code", "cod artigo", "codigo sku", "codigo", "code"],
+    )
     prod_col = _find_col(
         headers,
         [
+            "product name",
             "product name details",
             "product name & details",
             "product details",
-            "product name",
             "nome do produto",
             "produto",
-            "sku",
             "product",
         ],
     )
@@ -126,17 +133,17 @@ def parse_bulk_alias_excel(file_bytes: bytes, filename: str, db: Session) -> Dic
         headers,
         ["all warehouses", "all warehouse", "todos os armazens", "todos armazens", "all"],
     )
-    lobito_col = _find_col(headers, ["lobito warehouses", "lobito warehouse", "lobito"])
-    mulemba_col = _find_col(headers, ["mulemba warehouses", "mulemba warehouse", "mulemba"])
-    palanca_col = _find_col(headers, ["palanca warehouses", "palanca warehouse", "palanca"])
+    lobito_col = _find_col(headers, ["lobito", "lobito warehouses", "lobito warehouse"])
+    mulemba_col = _find_col(headers, ["mulemba", "mulemba warehouses", "mulemba warehouse"])
+    palanca_col = _find_col(headers, ["palanca", "palanca warehouses", "palanca warehouse"])
 
-    if not found_header and prod_col == -1:
+    if not found_header and sku_col == -1 and prod_col == -1:
         raise ValueError(
-            "Could not detect required columns. Expected: 'Product Name & Details', 'All warehouses', 'Lobito warehouses', 'Mulemba warehouses', 'Palanca warehouses'."
+            "Could not detect required columns. Expected: 'SKU', 'Product Name', 'All warehouses', 'Lobito', 'Mulemba', 'Palanca'."
         )
-    if prod_col == -1 or (all_col == -1 and lobito_col == -1 and mulemba_col == -1 and palanca_col == -1):
+    if (sku_col == -1 and prod_col == -1) or (all_col == -1 and lobito_col == -1 and mulemba_col == -1 and palanca_col == -1):
         raise ValueError(
-            "Could not detect Product column and warehouse alias columns ('All warehouses', 'Lobito warehouses', 'Mulemba warehouses', 'Palanca warehouses')."
+            "Could not detect Product/SKU column and warehouse alias columns ('All warehouses', 'Lobito', 'Mulemba', 'Palanca')."
         )
 
     # Warehouse lookup by code
@@ -185,15 +192,24 @@ def parse_bulk_alias_excel(file_bytes: bytes, filename: str, db: Session) -> Dic
     total_aliases_parsed = 0
 
     for offset, row in enumerate(rows[header_idx + 1:], start=header_idx + 2):
-        if not row or prod_col >= len(row):
+        if not row:
             continue
-        raw_prod = str(row[prod_col] or "").strip()
-        if not raw_prod:
+        raw_sku = str(row[sku_col] or "").strip() if (sku_col != -1 and sku_col < len(row)) else ""
+        raw_prod = str(row[prod_col] or "").strip() if (prod_col != -1 and prod_col < len(row)) else ""
+        if not raw_sku and not raw_prod:
             continue
 
-        matched_prod, match_type = _match_product_from_details(
-            raw_prod, by_sku, by_exact_name, by_norm_name, by_norm_full
-        )
+        matched_prod = None
+        match_type = "UNMATCHED"
+        if raw_sku and raw_sku.upper() in by_sku:
+            matched_prod = by_sku[raw_sku.upper()]
+            match_type = "EXACT_SKU"
+        elif raw_prod:
+            matched_prod, match_type = _match_product_from_details(
+                raw_prod, by_sku, by_exact_name, by_norm_name, by_norm_full
+            )
+
+        raw_display = f"{raw_prod} ({raw_sku})" if (raw_prod and raw_sku) else (raw_prod or raw_sku)
 
         row_aliases: List[Dict[str, Any]] = []
         row_dedup = set()
@@ -225,7 +241,7 @@ def parse_bulk_alias_excel(file_bytes: bytes, filename: str, db: Session) -> Dic
 
         parsed_rows.append({
             "row_number": offset,
-            "raw_product_text": raw_prod,
+            "raw_product_text": raw_display,
             "matched_product_id": matched_prod.id if matched_prod else None,
             "matched_sku": matched_prod.sku if matched_prod else None,
             "matched_name": matched_prod.name if matched_prod else None,

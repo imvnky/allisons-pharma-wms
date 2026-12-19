@@ -521,3 +521,14 @@ class WarehouseOpeningStockLot(Base):
     warehouse = relationship("Warehouse")
     product = relationship("Product")
 
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    key = Column(String(100), primary_key=True)
+    bool_value = Column(Boolean, default=True, nullable=False)
+    updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    updater = relationship("User", foreign_keys=[updated_by])
+

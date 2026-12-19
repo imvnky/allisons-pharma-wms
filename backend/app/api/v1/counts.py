@@ -7,6 +7,7 @@ from app.core.deps import get_current_user
 from app.models.entities import User, PhysicalCount, Product, InventorySession, MonthlyInventoryCycle
 from app.schemas.dto import CountSubmission, BulkCountSubmission
 from app.api.v1.reconciliation import get_or_create_session
+from app.api.v1.admin import get_counting_expiry_rules
 from app.services.fefo_service import calculate_warehouse_fefo_state, get_counting_carryover_expiries
 
 router = APIRouter(prefix="/counts", tags=["Stock Counting"])
@@ -52,6 +53,7 @@ def _stage_product_count_entries(
     cycle_id: int,
     user_id: int,
     req_id: str,
+    require_expiry: bool = True,
 ):
     """Validates and stages PhysicalCount rows for a single product without committing."""
     if not product.is_active:
@@ -61,9 +63,10 @@ def _stage_product_count_entries(
         )
 
     is_medicine = (product.product_type or "Medicines") != "Promotional Articles"
+    enforce_expiry = is_medicine and require_expiry and count_type in ("CARTON", "LOOSE")
     if item.entries and len(item.entries) > 0:
         entry_rows = item.entries
-        if count_type in ("CARTON", "LOOSE") and is_medicine:
+        if enforce_expiry:
             for idx, en in enumerate(entry_rows, start=1):
                 if en.expiry_date is None:
                     raise HTTPException(
@@ -76,7 +79,7 @@ def _stage_product_count_entries(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"{product.name}: Quantity is required."
             )
-        if count_type in ("CARTON", "LOOSE") and is_medicine and item.expiry_date is None:
+        if enforce_expiry and item.expiry_date is None:
             raise HTTPException(
                 status_code=status.HTTP_400_BAD_REQUEST,
                 detail=f"{product.name}: Expiry month & year is mandatory for {count_type.lower()} counts."
@@ -117,6 +120,15 @@ def submit_physical_count(
     if not product:
         raise HTTPException(status_code=404, detail="Product not found")
 
+    expiry_rules = get_counting_expiry_rules(db)
+    require_exp = (
+        expiry_rules.get("mandatory_expiry_carton", True)
+        if payload.count_type == "CARTON"
+        else expiry_rules.get("mandatory_expiry_loose", True)
+        if payload.count_type == "LOOSE"
+        else False
+    )
+
     req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
     created_entries = _stage_product_count_entries(
         db=db,
@@ -127,6 +139,7 @@ def submit_physical_count(
         cycle_id=active_cycle.id,
         user_id=current_user.id,
         req_id=req_id,
+        require_expiry=require_exp,
     )
 
     db.commit()
@@ -164,6 +177,15 @@ def submit_bulk_physical_counts(
     active_cycle, session = _validate_counting_context(db, current_user, payload.count_type)
     req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
 
+    expiry_rules = get_counting_expiry_rules(db)
+    require_exp = (
+        expiry_rules.get("mandatory_expiry_carton", True)
+        if payload.count_type == "CARTON"
+        else expiry_rules.get("mandatory_expiry_loose", True)
+        if payload.count_type == "LOOSE"
+        else False
+    )
+
     prod_ids = {it.product_id for it in payload.items}
     prod_map = {p.id: p for p in db.query(Product).filter(Product.id.in_(list(prod_ids))).all()}
 
@@ -183,6 +205,7 @@ def submit_bulk_physical_counts(
             cycle_id=active_cycle.id,
             user_id=current_user.id,
             req_id=req_id,
+            require_expiry=require_exp,
         )
         all_created.extend(created)
         products_submitted += 1
@@ -314,6 +337,7 @@ def get_counting_cycle_status(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
+    expiry_rules = get_counting_expiry_rules(db)
     if not current_user.warehouse_id:
         active_any = db.query(MonthlyInventoryCycle).filter(
             MonthlyInventoryCycle.status == "ACTIVE"
@@ -322,6 +346,7 @@ def get_counting_cycle_status(
             "is_open": active_any is not None,
             "cycle_code": active_any.cycle_code if active_any else None,
             "cycle_month": active_any.cycle_month if active_any else None,
+            **expiry_rules,
         }
 
     active_cycle = db.query(MonthlyInventoryCycle).filter(
@@ -334,7 +359,8 @@ def get_counting_cycle_status(
         "cycle_id": active_cycle.id if active_cycle else None,
         "cycle_code": active_cycle.cycle_code if active_cycle else None,
         "cycle_month": active_cycle.cycle_month if active_cycle else None,
-        "started_at": str(active_cycle.started_at) if active_cycle else None
+        "started_at": str(active_cycle.started_at) if active_cycle else None,
+        **expiry_rules,
     }
 
 @router.get("/products")

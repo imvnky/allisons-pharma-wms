@@ -844,6 +844,8 @@ export const translations = {
       "title": "Roles & Dynamic Authorization",
       "subtitle": "RBAC permission matrix and warehouse user management",
       "provisionUser": "+ Provision User",
+      "expiryGovernanceTitle": "Floor Counting — Mandatory Expiry Governance",
+      "expiryGovernanceSub": "Keep ON to require expiry before counting quantity. Turn OFF temporarily when expiry documents arrive later; Supervisors add expiries in Monthly Inventory → Rectify.",
       "assignedRoles": "Assigned Roles",
       "colUser": "User",
       "colEmail": "Email",
@@ -964,7 +966,9 @@ export const translations = {
       "rectifyReasonLabel": "Rectification Reason / Audit Note",
       "rectifyReasonPlaceholder": "e.g., Recounted pallet #3 after cycle audit...",
       "rectifyAuditHistory": "Previous Rectification Audit",
-      "saveRectifyBtn": "Save Rectification"
+      "saveRectifyBtn": "Save Rectification",
+      "missingExpiryFilter": "Missing Expiry",
+      "missingExpiryBadge": "Missing Expiry"
     }
   },
   "pt": {
@@ -1805,6 +1809,8 @@ export const translations = {
       "title": "Cargos e Permissões Dinâmicas",
       "subtitle": "Matriz de controlo de acessos (RBAC) e gestão de utilizadores de armazém",
       "provisionUser": "+ Criar Utilizador",
+      "expiryGovernanceTitle": "Contagem de Piso — Regra de Validade Obrigatória",
+      "expiryGovernanceSub": "Mantenha ATIVADO para exigir validade antes da quantidade. Desative temporariamente se os documentos de validade chegarem depois; Supervisores adicionam em Inventário Mensal → Retificar.",
       "assignedRoles": "Cargos Atribuídos",
       "colUser": "Utilizador",
       "colEmail": "Email",
@@ -1925,7 +1931,9 @@ export const translations = {
       "rectifyReasonLabel": "Motivo da Retificação / Nota de Auditoria",
       "rectifyReasonPlaceholder": "ex.: Recontagem da palete n.º 3 após auditoria...",
       "rectifyAuditHistory": "Histórico de Retificações Anteriores",
-      "saveRectifyBtn": "Guardar Retificação"
+      "saveRectifyBtn": "Guardar Retificação",
+      "missingExpiryFilter": "Sem Validade",
+      "missingExpiryBadge": "Sem Validade"
     }
   }
 };

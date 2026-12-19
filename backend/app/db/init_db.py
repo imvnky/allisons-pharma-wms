@@ -7,7 +7,7 @@ from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
     TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
     WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot,
-    MonthlyInventoryRectificationLog
+    MonthlyInventoryRectificationLog, SystemSetting
 )
 
 def run_migrations():
@@ -125,6 +125,16 @@ def run_migrations():
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
                     UPDATE monthly_inventory_items SET is_rectified = FALSE WHERE is_rectified IS NULL;
+                """))
+                conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS system_settings (
+                        key VARCHAR(100) PRIMARY KEY,
+                        bool_value BOOLEAN NOT NULL DEFAULT TRUE,
+                        updated_by INTEGER REFERENCES users(id),
+                        updated_at TIMESTAMPTZ DEFAULT NOW()
+                    );
+                    INSERT INTO system_settings (key, bool_value) VALUES ('mandatory_expiry_carton', TRUE) ON CONFLICT (key) DO NOTHING;
+                    INSERT INTO system_settings (key, bool_value) VALUES ('mandatory_expiry_loose', TRUE) ON CONFLICT (key) DO NOTHING;
                 """))
                 conn.commit()
                 Base.metadata.create_all(bind=engine)

@@ -729,9 +729,9 @@ def test_monthly_start_derives_cycle_month_from_period_end_date(client, db_sessi
 
 def test_bulk_alias_excel_preview_and_commit_merge_and_overwrite(client, db_session):
     """
-    Tests 5-column Bulk Alias Excel workflow:
-    - Product Name & Details | All warehouses | Lobito warehouses | Mulemba warehouses | Palanca warehouses
-    - [SKU] tag matching + exact Name fallback
+    Tests 6-column Bulk Alias Excel workflow:
+    - SKU | Product Name | All warehouses | Lobito | Mulemba | Palanca (with top instruction banner)
+    - Exact SKU matching + Product Name fallback if SKU blank
     - Semicolon (;) & newline splitting (preserving commas in names)
     - MERGE (default: keeps existing, skips blanks & duplicates) vs OVERWRITE mode
     - Supervisor gets 403 Forbidden; Super Admin / HQ Admin succeed.
@@ -759,16 +759,19 @@ def test_bulk_alias_excel_preview_and_commit_merge_and_overwrite(client, db_sess
 
     wb = openpyxl.Workbook()
     ws = wb.active
-    ws.append(["Product Name & Details", "All warehouses", "Lobito warehouses", "Mulemba warehouses", "Palanca warehouses"])
+    ws.append(["Product Aliases Template", "Separate multiple aliases with ';' or newline", "", "", "", ""])
+    ws.append(["SKU", "Product Name", "All warehouses", "Lobito", "Mulemba", "Palanca"])
     ws.append([
-        f"{p1.name} [{p1.sku}]",
+        p1.sku,
+        p1.name,
         "Alias A, 500mg; ERP-01 | Alias B\nExisting Global Alias",
         "Lobito Name 1",
         "",
         "Palanca Name 1; Palanca Name 2",
     ])
     ws.append([
-        p2.name,  # plain name fallback without [SKU]
+        "",
+        p2.name,  # plain name fallback when SKU cell blank
         "",
         "",
         "Mulemba P2 Alias",
@@ -913,3 +916,88 @@ def test_submit_bulk_counts_and_month_year_expiry(client, db_session):
     assert row_p1["carton_count"] >= 4
     assert any(l["expiry_date"] == "2027-02-28" and l["cartons"] >= 4 for l in row_p1["carton_expiry_lots"])
     assert any(l["expiry_date"] == "2028-06-30" and l["cartons"] >= 3 for l in row_p2["carton_expiry_lots"])
+
+
+def test_superadmin_mandatory_expiry_toggle_and_rectify_workflow(client, db_session):
+    """
+    Tests Super Admin mandatory expiry governance:
+    - Default: both mandatory_expiry_carton & mandatory_expiry_loose are True.
+    - Non-SuperAdmin cannot update /admin/counting-expiry-rules (403).
+    - Turning OFF mandatory_expiry_loose allows LOOSE submission without expiry_date,
+      while CARTON still requires expiry_date (400 if omitted).
+    - Monthly Inventory flags undated counted medicine with has_missing_expiry=True,
+      and Supervisor can split/assign real MM/YYYY expiries later via /rectify, clearing has_missing_expiry.
+    """
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    sa = db_session.query(User).filter_by(username="superadmin").first()
+    sup = db_session.query(User).filter_by(username="supervisor.mulemba").first()
+    headers_sa = make_auth_headers(sa.username, sa.role.code, sa.id, mulemba.id)
+    headers_sup = make_auth_headers(sup.username, sup.role.code, sup.id, mulemba.id)
+
+    product = db_session.query(Product).filter(Product.is_active == True).order_by(Product.id.asc()).first()
+    today = date.today()
+    client.post(
+        "/api/v1/inventory-cycles/start",
+        json={"warehouse_id": mulemba.id, "period_start_date": str(today), "period_end_date": str(today)},
+        headers=headers_sa,
+    )
+
+    # 1. Default rules are True; Supervisor blocked (403)
+    res_sup_rule = client.put("/api/v1/admin/counting-expiry-rules", json={"mandatory_expiry_loose": False}, headers=headers_sup)
+    assert res_sup_rule.status_code == 403
+
+    # 2. Turn OFF mandatory_expiry_loose while keeping mandatory_expiry_carton True
+    res_sa_rule = client.put("/api/v1/admin/counting-expiry-rules", json={"mandatory_expiry_loose": False}, headers=headers_sa)
+    assert res_sa_rule.status_code == 200
+    assert res_sa_rule.json()["mandatory_expiry_loose"] is False
+    assert res_sa_rule.json()["mandatory_expiry_carton"] is True
+
+    # 3. CARTON without expiry still blocked (400)
+    res_ctn_bad = client.post(
+        "/api/v1/counts/submit",
+        json={"product_id": product.id, "count_type": "CARTON", "entries": [{"quantity": 2, "expiry_date": None}]},
+        headers=headers_sup,
+    )
+    assert res_ctn_bad.status_code == 400
+
+    # 4. LOOSE without expiry now succeeds
+    res_loose_ok = client.post(
+        "/api/v1/counts/submit",
+        json={"product_id": product.id, "count_type": "LOOSE", "entries": [{"quantity": 25, "expiry_date": None}]},
+        headers=headers_sup,
+    )
+    assert res_loose_ok.status_code == 200
+
+    # 5. Monthly Inventory marks item has_missing_expiry=True
+    st = client.get("/api/v1/inventory-cycles/status", headers=headers_sa).json()["warehouses"]
+    cid = next(w for w in st if w["warehouse_id"] == mulemba.id)["active_cycle"]["id"]
+    sheet1 = client.get(f"/api/v1/inventory-cycles/{cid}/sheet", headers=headers_sa).json()
+    assert sheet1["missing_expiry_count"] >= 1
+    row = next(it for it in sheet1["items"] if it["product_id"] == product.id)
+    assert row["has_missing_expiry"] is True
+    assert row["missing_loose_expiry"] is True
+
+    # 6. Supervisor assigns split expiries via Rectify -> has_missing_expiry becomes False
+    res_rect = client.post(
+        f"/api/v1/inventory-cycles/{cid}/items/{row['item_id']}/rectify",
+        json={
+            "carton_count": row["carton_count"],
+            "loose_count": 25,
+            "display_count": row["display_count"],
+            "loose_lots": [
+                {"expiry_date": "2027-06", "loose": 15},
+                {"expiry_date": "2027-11", "loose": 10},
+            ],
+            "reason": "Expiry documents received from supplier",
+        },
+        headers=headers_sup,
+    )
+    assert res_rect.status_code == 200
+    sheet2 = client.get(f"/api/v1/inventory-cycles/{cid}/sheet", headers=headers_sa).json()
+    row2 = next(it for it in sheet2["items"] if it["product_id"] == product.id)
+    assert row2["missing_loose_expiry"] is False
+    assert any(l["expiry_date"] == "2027-06-30" and l["loose"] == 15 for l in row2["loose_expiry_lots"])
+    assert any(l["expiry_date"] == "2027-11-30" and l["loose"] == 10 for l in row2["loose_expiry_lots"])
+
+    # Restore default rule
+    client.put("/api/v1/admin/counting-expiry-rules", json={"mandatory_expiry_loose": True}, headers=headers_sa)

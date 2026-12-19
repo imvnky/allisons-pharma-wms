@@ -94,6 +94,7 @@ export default function MonthlyInventoryPage() {
   const [toggling, setToggling] = useState(false);
   const [showSalesModal, setShowSalesModal] = useState(false);
   const [search, setSearch] = useState("");
+  const [onlyMissingExpiry, setOnlyMissingExpiry] = useState(false);
   const [rectifyItem, setRectifyItem] = useState(null);
   const [rectCartons, setRectCartons] = useState(0);
   const [rectLoose, setRectLoose] = useState(0);
@@ -132,13 +133,15 @@ export default function MonthlyInventoryPage() {
     }
 
     const isMedicine = (rectifyItem.product_type || "Medicines") !== "Promotional Articles";
+    const reqCartonExp = sheetData?.expiry_rules?.mandatory_expiry_carton ?? true;
+    const reqLooseExp = sheetData?.expiry_rules?.mandatory_expiry_loose ?? true;
     const cCount = Math.max(0, parseInt(rectCartons, 10) || 0);
     const lCount = Math.max(0, parseInt(rectLoose, 10) || 0);
     const nonZeroCartonLots = rectCartonLots.filter((l) => (parseInt(l.cartons, 10) || 0) > 0);
     const nonZeroLooseLots = rectLooseLots.filter((l) => (parseInt(l.loose, 10) || 0) > 0);
 
     if (isMedicine && cCount > 0) {
-      if (nonZeroCartonLots.length === 0 || nonZeroCartonLots.some((l) => !l.expiry_date)) {
+      if (reqCartonExp && (nonZeroCartonLots.length === 0 || nonZeroCartonLots.some((l) => !l.expiry_date))) {
         alert(
           isPt
             ? "A data de validade é obrigatória ao retificar caixas para medicamentos."
@@ -147,7 +150,7 @@ export default function MonthlyInventoryPage() {
         return;
       }
       const cLotSum = nonZeroCartonLots.reduce((s, l) => s + (parseInt(l.cartons, 10) || 0), 0);
-      if (cLotSum !== cCount) {
+      if (nonZeroCartonLots.length > 0 && cLotSum !== cCount) {
         alert(
           isPt
             ? `A soma dos lotes de validade (${cLotSum} cx) deve corresponder ao total de caixas (${cCount} cx).`
@@ -157,7 +160,7 @@ export default function MonthlyInventoryPage() {
       }
     }
     if (isMedicine && lCount > 0) {
-      if (nonZeroLooseLots.length === 0 || nonZeroLooseLots.some((l) => !l.expiry_date)) {
+      if (reqLooseExp && (nonZeroLooseLots.length === 0 || nonZeroLooseLots.some((l) => !l.expiry_date))) {
         alert(
           isPt
             ? "A data de validade é obrigatória ao retificar unidades soltas para medicamentos."
@@ -166,7 +169,7 @@ export default function MonthlyInventoryPage() {
         return;
       }
       const lLotSum = nonZeroLooseLots.reduce((s, l) => s + (parseInt(l.loose, 10) || 0), 0);
-      if (lLotSum !== lCount) {
+      if (nonZeroLooseLots.length > 0 && lLotSum !== lCount) {
         alert(
           isPt
             ? `A soma dos lotes de unidades soltas (${lLotSum}) deve corresponder ao total solto (${lCount}).`
@@ -286,9 +289,17 @@ export default function MonthlyInventoryPage() {
 
   async function handleStopInventory(warehouseId = null, stopAll = false) {
     const scopeLabel = stopAll ? "ALL active warehouses" : "this warehouse";
+    const missingCnt =
+      sheetData && (stopAll || !warehouseId || sheetData.cycle?.warehouse_id === warehouseId)
+        ? sheetData.missing_expiry_count || 0
+        : 0;
+    const warnNote =
+      missingCnt > 0
+        ? `\n\n⚠️ Warning: ${missingCnt} counted medicine(s) on the active sheet still have Missing Expiry dates (you can assign them via Rectify now or later).`
+        : "";
     if (
       !confirm(
-        `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Approx Stock Summary baseline to the verified Physical Stock.`
+        `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Approx Stock Summary baseline to the verified Physical Stock.${warnNote}`
       )
     ) {
       return;
@@ -309,8 +320,12 @@ export default function MonthlyInventoryPage() {
     }
   }
 
+  const missingExpiryCount =
+    sheetData?.missing_expiry_count ?? (sheetData?.items || []).filter((it) => it.has_missing_expiry).length;
+
   const filteredItems = (sheetData?.items || [])
     .filter((it) => {
+      if (onlyMissingExpiry && !it.has_missing_expiry) return false;
       if (!search) return true;
       const t = search.toLowerCase();
       return (
@@ -519,7 +534,23 @@ export default function MonthlyInventoryPage() {
               </p>
             </div>
 
-            <div className="flex items-center gap-2.5 w-full sm:w-auto">
+            <div className="flex flex-wrap items-center gap-2.5 w-full sm:w-auto">
+              {(missingExpiryCount > 0 || onlyMissingExpiry) && (
+                <button
+                  type="button"
+                  onClick={() => setOnlyMissingExpiry((v) => !v)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer transition-colors ${
+                    onlyMissingExpiry
+                      ? "bg-amber-600 text-white border-amber-700 shadow-xs"
+                      : "bg-amber-50 text-amber-800 border-amber-300 hover:bg-amber-100"
+                  }`}
+                >
+                  <AlertTriangle className="w-3.5 h-3.5" />
+                  <span>
+                    {t("monthly.missingExpiryFilter", isPt ? "Sem Validade" : "Missing Expiry")} ({missingExpiryCount})
+                  </span>
+                </button>
+              )}
               <input
                 type="text"
                 placeholder={t("monthlyInventory.searchPlaceholder", "Search SKU or product...")}
@@ -568,6 +599,12 @@ export default function MonthlyInventoryPage() {
                       <td className="py-2.5 px-3">
                         <div className="flex items-center gap-1.5 flex-wrap">
                           <span className="font-bold text-slate-900">{it.product_name}</span>
+                          {it.has_missing_expiry && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[9px] font-black inline-flex items-center gap-1 whitespace-nowrap">
+                              <AlertTriangle className="w-2.5 h-2.5 text-amber-700" />
+                              <span>{t("monthly.missingExpiryBadge", isPt ? "Sem Validade" : "Missing Expiry")}</span>
+                            </span>
+                          )}
                           {it.is_rectified && (
                             <span
                               title={it.rectified_reason ? `${it.rectified_by_name}: ${it.rectified_reason}` : undefined}

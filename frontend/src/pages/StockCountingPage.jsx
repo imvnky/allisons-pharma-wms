@@ -45,6 +45,8 @@ export default function StockCountingPage() {
   const [rowReasons, setRowReasons] = useState({});
   const [submittingId, setSubmittingId] = useState(null);
   const [submittingAll, setSubmittingAll] = useState(false);
+  const [updatingRule, setUpdatingRule] = useState(false);
+  const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
   const [mySubmissions, setMySubmissions] = useState([]);
   const [cycleStatus, setCycleStatus] = useState(null);
   const [successData, setSuccessData] = useState(null);
@@ -195,6 +197,13 @@ export default function StockCountingPage() {
     // CARTON or LOOSE multi-location entries with Expiry-first gate
     const entries = getCountEntries(product);
     const isMedicine = (product.product_type || "Medicines") !== "Promotional Articles";
+    const requireExp =
+      countMode === "CARTON"
+        ? (cycleStatus?.mandatory_expiry_carton ?? true)
+        : countMode === "LOOSE"
+        ? (cycleStatus?.mandatory_expiry_loose ?? true)
+        : false;
+    const needsMandatoryExpiry = isMedicine && requireExp;
     const validEntries = entries.filter((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)));
     if (validEntries.length === 0) {
       alert(isPt ? "Introduza pelo menos uma quantidade válida." : "Please enter at least one valid quantity.");
@@ -206,7 +215,7 @@ export default function StockCountingPage() {
         alert(isPt ? `Linha ${i + 1}: Quantidade inválida.` : `Box #${i + 1}: Please enter a valid quantity (0 or greater).`);
         return;
       }
-      if (isMedicine && !validEntries[i].expiry_date) {
+      if (needsMandatoryExpiry && !validEntries[i].expiry_date) {
         alert(isPt ? `Linha ${i + 1}: Introduza primeiro a data de validade.` : `Box #${i + 1}: Expiry date is mandatory before counting.`);
         return;
       }
@@ -272,7 +281,7 @@ export default function StockCountingPage() {
               error: `${p.name} (#${i + 1}): ${isPt ? "Quantidade inválida." : "Please enter a valid quantity (0 or greater)."}`,
             };
           }
-          if (isMedicine && !nonEmpty[i].expiry_date) {
+          if (isMedicine && requireExpiryForMode && !nonEmpty[i].expiry_date) {
             return {
               error: `${p.name} (#${i + 1}): ${isPt ? "Introduza primeiro o mês e ano de validade." : "Expiry month & year is mandatory before counting."}`,
             };
@@ -344,6 +353,37 @@ export default function StockCountingPage() {
   });
 
   const isLocked = cycleStatus && !cycleStatus.is_open;
+  const requireExpiryForMode =
+    countMode === "CARTON"
+      ? (cycleStatus?.mandatory_expiry_carton ?? true)
+      : countMode === "LOOSE"
+      ? (cycleStatus?.mandatory_expiry_loose ?? true)
+      : false;
+
+  async function handleToggleMandatoryExpiry(modeKey) {
+    if (!isSuperAdmin || updatingRule) return;
+    const nextVal =
+      modeKey === "CARTON"
+        ? !(cycleStatus?.mandatory_expiry_carton ?? true)
+        : !(cycleStatus?.mandatory_expiry_loose ?? true);
+    setUpdatingRule(true);
+    try {
+      const body =
+        modeKey === "CARTON"
+          ? { mandatory_expiry_carton: nextVal }
+          : { mandatory_expiry_loose: nextVal };
+      const res = await apiRequest("/admin/counting-expiry-rules", "PUT", body);
+      setCycleStatus((prev) => ({
+        ...(prev || {}),
+        mandatory_expiry_carton: res.mandatory_expiry_carton,
+        mandatory_expiry_loose: res.mandatory_expiry_loose,
+      }));
+    } catch (err) {
+      alert("Error updating rule: " + err.message);
+    } finally {
+      setUpdatingRule(false);
+    }
+  }
 
   const { footerTotalQty, footerTotalPieces, readySubmitCount } = (() => {
     let fQty = 0;
@@ -377,7 +417,7 @@ export default function StockCountingPage() {
         }
       } else {
         const entries = getCountEntries(p);
-        if (entries.some((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)) && (!isMedicine || Boolean(en.expiry_date)))) {
+        if (entries.some((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)) && (!isMedicine || !requireExpiryForMode || Boolean(en.expiry_date)))) {
           readyCount += 1;
         }
       }
@@ -454,6 +494,35 @@ export default function StockCountingPage() {
                   </button>
                 )}
               </div>
+              {isSuperAdmin && (
+                <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-slate-50 border border-slate-200 text-[11px] font-bold">
+                  <span className="text-slate-500 mr-1">{isPt ? "Validade Obrigatória:" : "Mandatory Expiry:"}</span>
+                  <button
+                    type="button"
+                    disabled={updatingRule}
+                    onClick={() => handleToggleMandatoryExpiry("CARTON")}
+                    className={`px-2 py-0.5 rounded-lg border cursor-pointer transition-colors ${
+                      (cycleStatus?.mandatory_expiry_carton ?? true)
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-amber-50 text-amber-800 border-amber-300"
+                    }`}
+                  >
+                    {isPt ? "Cx" : "Carton"}: {(cycleStatus?.mandatory_expiry_carton ?? true) ? "ON" : "OFF"}
+                  </button>
+                  <button
+                    type="button"
+                    disabled={updatingRule}
+                    onClick={() => handleToggleMandatoryExpiry("LOOSE")}
+                    className={`px-2 py-0.5 rounded-lg border cursor-pointer transition-colors ${
+                      (cycleStatus?.mandatory_expiry_loose ?? true)
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-amber-50 text-amber-800 border-amber-300"
+                    }`}
+                  >
+                    {isPt ? "Solto" : "Loose"}: {(cycleStatus?.mandatory_expiry_loose ?? true) ? "ON" : "OFF"}
+                  </button>
+                </div>
+              )}
             </div>
           );
         })()}
@@ -489,6 +558,22 @@ export default function StockCountingPage() {
           </span>
         </div>
       ) : null}
+
+      {cycleStatus?.is_open && countMode !== "DISPLAY" && !requireExpiryForMode && (
+        <div className="shrink-0 p-3 rounded-xl bg-amber-50 border border-amber-200 flex items-center justify-between gap-3 text-xs text-amber-900">
+          <div className="flex items-center gap-2 font-semibold">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {isPt
+                ? `Validade obrigatória DESATIVADA para ${countMode === "CARTON" ? "Caixas" : "Soltos"} pelo Super Admin — pode registar quantidades agora e o Supervisor adicionará validades depois em Inventário Mensal → Retificar.`
+                : `Optional Expiry Mode Active (${countMode === "CARTON" ? "Carton Floor" : "Loose Units"}): Super Admin unlocked quantity entry without expiry. Supervisors can assign missing expiries later via Monthly Inventory → Rectify.`}
+            </span>
+          </div>
+          <span className="px-2 py-0.5 rounded-full bg-amber-100 border border-amber-300 text-[10px] font-black uppercase shrink-0">
+            {isPt ? "Validade Opcional" : "Expiry Optional"}
+          </span>
+        </div>
+      )}
 
       {/* Success Toast */}
       {successData && (
@@ -634,7 +719,12 @@ export default function StockCountingPage() {
                   </th>
                   {countMode !== "DISPLAY" && (
                     <th className="py-3 px-4 min-w-[210px]">
-                      {t("counting.expiryMandatoryCol", "Expiry")} <span className="text-rose-500">*</span>
+                      {t("counting.expiryMandatoryCol", "Expiry")}{" "}
+                      {requireExpiryForMode ? (
+                        <span className="text-rose-500">*</span>
+                      ) : (
+                        <span className="text-[10px] font-normal text-slate-400">({isPt ? "Opcional" : "Optional"})</span>
+                      )}
                     </th>
                   )}
                   <th className="py-3 px-4 text-right">{t("counting.totalPieces", "Total Pieces")}</th>
@@ -675,8 +765,9 @@ export default function StockCountingPage() {
                         ? sumQty * packSize
                         : sumQty;
 
+                    const needsMandatoryExpiry = isMedicine && requireExpiryForMode;
                     const canSubmitMulti = entries.some(
-                      (en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)) && (!isMedicine || Boolean(en.expiry_date))
+                      (en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)) && (!needsMandatoryExpiry || Boolean(en.expiry_date))
                     );
 
                     return (
@@ -721,7 +812,7 @@ export default function StockCountingPage() {
                             <td className="py-2.5 px-4">
                               <div className="space-y-1.5">
                                 {entries.map((en, idx) => {
-                                  const qtyUnlocked = !isMedicine || Boolean(en.expiry_date);
+                                  const qtyUnlocked = !isMedicine || !requireExpiryForMode || Boolean(en.expiry_date);
                                   return (
                                     <div key={idx} className="flex items-center gap-1.5">
                                       <input
@@ -792,7 +883,7 @@ export default function StockCountingPage() {
                                       <MonthYearInput
                                         disabled={isLocked || isBusy}
                                         value={en.expiry_date}
-                                        highlightRequired={isMedicine}
+                                        highlightRequired={isMedicine && requireExpiryForMode}
                                         onChange={(val) =>
                                           updateCountEntryBox(p, idx, { expiry_date: val, locked: false })
                                         }

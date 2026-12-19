@@ -42,6 +42,8 @@ export default function RolesManagerPage() {
   const [newUserRole, setNewUserRole] = useState(3);
   const [newUserWarehouse, setNewUserWarehouse] = useState(1);
   const [newUserPassword, setNewUserPassword] = useState("admin123");
+  const [expiryRules, setExpiryRules] = useState({ mandatory_expiry_carton: true, mandatory_expiry_loose: true });
+  const [savingRules, setSavingRules] = useState(false);
 
   useEffect(() => {
     loadData();
@@ -58,6 +60,24 @@ export default function RolesManagerPage() {
     apiRequest("/admin/users")
       .then((u) => setUsersList(u || []))
       .catch(console.log);
+
+    apiRequest("/admin/counting-expiry-rules")
+      .then((r) => setExpiryRules(r || { mandatory_expiry_carton: true, mandatory_expiry_loose: true }))
+      .catch(() => {});
+  }
+
+  async function handleToggleExpiryRule(key) {
+    if (savingRules) return;
+    const nextVal = !expiryRules[key];
+    setSavingRules(true);
+    try {
+      const updated = await apiRequest("/admin/counting-expiry-rules", "PUT", { [key]: nextVal });
+      setExpiryRules(updated);
+    } catch (err) {
+      alert("Error updating expiry governance setting: " + err.message);
+    } finally {
+      setSavingRules(false);
+    }
   }
 
   function handleOpenDrawer(tile) {
@@ -146,6 +166,50 @@ export default function RolesManagerPage() {
           </button>
         </div>
       </div>
+
+      {/* Super Admin Governance: Mandatory Expiry Rule for Floor Counting */}
+      {user?.role?.code === "SUPER_ADMIN" && (
+        <div className="shrink-0 bento-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs bg-slate-50/70">
+          <div>
+            <div className="font-bold text-slate-900 flex items-center gap-1.5">
+              <Lock className="w-3.5 h-3.5 text-indigo-600" />
+              <span>{t("roles.expiryGovernanceTitle", "Floor Counting — Mandatory Expiry Governance")}</span>
+            </div>
+            <div className="text-[11px] text-slate-500 mt-0.5">
+              {t(
+                "roles.expiryGovernanceSub",
+                "Keep ON to require expiry before counting quantity. Turn OFF temporarily when expiry documents arrive later; Supervisors add expiries in Monthly Inventory → Rectify."
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0 flex-wrap">
+            <button
+              type="button"
+              disabled={savingRules}
+              onClick={() => handleToggleExpiryRule("mandatory_expiry_carton")}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                expiryRules.mandatory_expiry_carton
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                  : "bg-amber-50 text-amber-800 border-amber-300"
+              }`}
+            >
+              Carton Floor: {expiryRules.mandatory_expiry_carton ? "Mandatory ON" : "Optional OFF"}
+            </button>
+            <button
+              type="button"
+              disabled={savingRules}
+              onClick={() => handleToggleExpiryRule("mandatory_expiry_loose")}
+              className={`px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-colors ${
+                expiryRules.mandatory_expiry_loose
+                  ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                  : "bg-amber-50 text-amber-800 border-amber-300"
+              }`}
+            >
+              Loose Units: {expiryRules.mandatory_expiry_loose ? "Mandatory ON" : "Optional OFF"}
+            </button>
+          </div>
+        </div>
+      )}
 
       {/* Tabs as PaceUI Pills */}
       <div className="shrink-0 flex items-center justify-between">

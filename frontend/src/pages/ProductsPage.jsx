@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import ProductFormModal, { MAIN_PRODUCT_CATEGORIES } from "../components/ProductFormModal";
 import BulkAliasUploadModal from "../components/BulkAliasUploadModal";
-import { exportToXlsx } from "../utils/exportUtils";
+import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import {
   Boxes,
   Plus,
@@ -72,29 +72,59 @@ export default function ProductsPage() {
 
   function handleDownloadAliasTemplate() {
     if (!products || products.length === 0) return;
-    const headers = [
-      "Product Name & Details",
-      "All warehouses",
-      "Lobito warehouses",
-      "Mulemba warehouses",
-      "Palanca warehouses",
-    ];
+    const S = XLSX_STYLE;
+    const headers = isPt
+      ? ["SKU", "Nome do Produto", "Todos os Armazéns", "Lobito", "Mulemba", "Palanca"]
+      : ["SKU", "Product Name", "All warehouses", "Lobito", "Mulemba", "Palanca"];
     const sorted = [...products].sort((a, b) =>
       (a.name || "").localeCompare(b.name || "", undefined, { sensitivity: "base" })
     );
-    const rows = sorted.map((p) => {
-      const details = `${p.name}${p.product_packaging ? ` — ${p.product_packaging}` : ""} [${p.sku}]`;
-      const als = p.aliases || [];
-      return [
-        details,
-        formatAliasesForCell(als, (a) => !a.warehouse_id),
-        formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("LOBITO")),
-        formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("MULEMBA")),
-        formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("PALANCA")),
-      ];
-    });
+
+    const richRows = [
+      {
+        height: 22,
+        cells: [
+          { v: isPt ? "Modelo de Aliases" : "Product Aliases Template", s: S.BANNER_CENTER_BOLD },
+          {
+            v: isPt
+              ? "Separe múltiplos aliases com ';' ou quebra de linha • Não altere o SKU • Deixe em branco para manter existentes"
+              : "Separate multiple aliases with ';' or newline • Do not change SKU • Leave blank to keep existing",
+            s: S.BANNER_INFO
+          },
+          { v: "", s: S.BANNER_INFO },
+          { v: "", s: S.BANNER_INFO },
+          { v: "", s: S.BANNER_INFO },
+          { v: "", s: S.BANNER_INFO },
+        ]
+      },
+      {
+        height: 24,
+        cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+      },
+      ...sorted.map((p) => {
+        const als = p.aliases || [];
+        return {
+          height: 20,
+          cells: [
+            { v: p.sku || "", s: S.CELL_CENTER },
+            { v: p.name || "", s: S.CELL_LEFT },
+            { v: formatAliasesForCell(als, (a) => !a.warehouse_id), s: S.CELL_LEFT },
+            { v: formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("LOBITO")), s: S.CELL_LEFT },
+            { v: formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("MULEMBA")), s: S.CELL_LEFT },
+            { v: formatAliasesForCell(als, (a) => (a.warehouse_name || "").toUpperCase().includes("PALANCA")), s: S.CELL_LEFT },
+          ]
+        };
+      })
+    ];
+
     const filename = isPt ? "Modelo_Aliases_Produtos.xlsx" : "Product_Aliases_Template.xlsx";
-    exportToXlsx(filename, headers, rows, "Product Aliases");
+    exportToXlsx(filename, [
+      {
+        name: "Product Aliases",
+        colWidths: [20, 36, 30, 30, 30, 30],
+        richRows
+      }
+    ]);
   }
 
   async function handleToggleStatus(prod) {
