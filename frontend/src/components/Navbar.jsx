@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import ChangePasswordModal from "./ChangePasswordModal";
 import {
   MapPin,
   Shield,
@@ -10,6 +11,7 @@ import {
   ChevronDown,
   Check,
   LogOut,
+  KeyRound,
   Sparkles,
   Command,
   Activity,
@@ -30,6 +32,7 @@ export default function Navbar({ currentView, setCurrentView }) {
   const { user, activeWarehouse, setActiveWarehouse, logout } = useAuth();
   const { language, setLanguage, t } = useLanguage();
   const [showUserMenu, setShowUserMenu] = useState(false);
+  const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [showWhMenu, setShowWhMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
 
@@ -324,7 +327,17 @@ export default function Navbar({ currentView, setCurrentView }) {
                 </div>
               </div>
 
-              <div className="p-2">
+              <div className="p-2 space-y-1">
+                <button
+                  onClick={() => {
+                    setShowUserMenu(false);
+                    setShowChangePasswordModal(true);
+                  }}
+                  className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 rounded-xl font-bold flex items-center gap-2 transition-colors cursor-pointer"
+                >
+                  <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
+                  <span>{t("login.changePasswordTitle", "Change Password")}</span>
+                </button>
                 <button
                   onClick={() => {
                     logout();
@@ -477,6 +490,11 @@ export default function Navbar({ currentView, setCurrentView }) {
           </div>
         </div>
       )}
+      <ChangePasswordModal
+        isOpen={showChangePasswordModal}
+        forced={false}
+        onClose={() => setShowChangePasswordModal(false)}
+      />
     </header>
   );
 }

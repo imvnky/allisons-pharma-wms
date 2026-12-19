@@ -40,6 +40,20 @@ export function AuthProvider({ children }) {
     setActiveWarehouse(null);
   }
 
+  // Refresh session state & JWT after self-service or forced password update
+  function updateAuthSession(data) {
+    if (data?.access_token) {
+      localStorage.setItem("allisons_token", data.access_token);
+      setToken(data.access_token);
+    }
+    if (data?.user) {
+      setUser(data.user);
+    }
+    if (data?.authorized_tiles) {
+      setAuthorizedTiles(data.authorized_tiles);
+    }
+  }
+
   // Check if current user is authorized to view/interact with a dashboard tile
   function canAccessTile(tileKey) {
     if (!user) return false;
@@ -78,6 +92,12 @@ export function AuthProvider({ children }) {
     }
 
     verifySession();
+
+    function handleUnauthorized() {
+      logout();
+    }
+    window.addEventListener("allisons:unauthorized", handleUnauthorized);
+    return () => window.removeEventListener("allisons:unauthorized", handleUnauthorized);
   }, []);
 
   return (
@@ -90,6 +110,7 @@ export function AuthProvider({ children }) {
         setActiveWarehouse,
         login,
         logout,
+        updateAuthSession,
         canAccessTile,
         loading,
       }}

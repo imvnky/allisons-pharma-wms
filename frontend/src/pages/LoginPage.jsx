@@ -1,6 +1,7 @@
 import React, { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { apiRequest } from "../services/api";
 import {
   Lock,
   User,
@@ -12,7 +13,10 @@ import {
   Warehouse,
   Sparkles,
   Building2,
-  Check
+  Check,
+  Mail,
+  KeyRound,
+  X
 } from "lucide-react";
 
 export default function LoginPage() {
@@ -24,6 +28,51 @@ export default function LoginPage() {
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
   const [showHelper, setShowHelper] = useState(false);
+
+  // Self-service Temporary Password Reset Modal State
+  const [forgotModal, setForgotModal] = useState(false);
+  const [forgotIdentifier, setForgotIdentifier] = useState("");
+  const [forgotLoading, setForgotLoading] = useState(false);
+  const [forgotError, setForgotError] = useState("");
+  const [forgotSuccess, setForgotSuccess] = useState("");
+  const [smtpEnabled, setSmtpEnabled] = useState(null);
+
+  async function openForgotModal() {
+    setForgotModal(true);
+    setForgotIdentifier(username.trim());
+    setForgotError("");
+    setForgotSuccess("");
+    try {
+      const cfg = await apiRequest("/auth/reset-config");
+      setSmtpEnabled(Boolean(cfg?.email_reset_enabled));
+    } catch {
+      setSmtpEnabled(false);
+    }
+  }
+
+  async function handleForgotSubmit(e) {
+    e.preventDefault();
+    setForgotError("");
+    setForgotSuccess("");
+    if (!forgotIdentifier.trim()) {
+      setForgotError("Please enter your username or registered email address.");
+      return;
+    }
+    setForgotLoading(true);
+    try {
+      const res = await apiRequest("/auth/forgot-password", "POST", {
+        identifier: forgotIdentifier.trim(),
+      });
+      setForgotSuccess(
+        res?.message ||
+          "If an active account with a registered email exists, a 15-minute temporary password has been sent."
+      );
+    } catch (err) {
+      setForgotError(err.message || "Could not process password reset.");
+    } finally {
+      setForgotLoading(false);
+    }
+  }
 
   async function handleSubmit(e) {
     e.preventDefault();
@@ -119,6 +168,13 @@ export default function LoginPage() {
                 <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider">
                   {t("login.passwordLabel", "Password")}
                 </label>
+                <button
+                  type="button"
+                  onClick={openForgotModal}
+                  className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                >
+                  {t("login.forgotPassword", "Forgot Password?")}
+                </button>
               </div>
               <div className="relative rounded-xl shadow-2xs">
                 <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
@@ -241,6 +297,96 @@ export default function LoginPage() {
           Amaldina Comércio Geral, Lda • Alisons WMS • Luanda & Benguela, Angola
         </p>
       </div>
+
+      {/* Self-Service Email Temporary Password Modal */}
+      {forgotModal && (
+        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div className="flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-indigo-600" />
+                <h3 className="text-sm font-bold text-slate-900">
+                  {t("login.forgotTitle", "Reset Password via Email")}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setForgotModal(false)}
+                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <p className="text-xs text-slate-600 leading-relaxed">
+              {t(
+                "login.forgotSubtitle",
+                "Enter your username or registered email to receive a 15-minute single-use temporary password."
+              )}
+            </p>
+
+            {smtpEnabled === false && (
+              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold leading-relaxed">
+                {t(
+                  "login.smtpPendingNotice",
+                  "Self-service email reset is ready, awaiting SMTP configuration. Please contact Super Admin for an Emergency Password Reset."
+                )}
+              </div>
+            )}
+
+            {forgotError && (
+              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+                {forgotError}
+              </div>
+            )}
+
+            {forgotSuccess && (
+              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-start gap-2">
+                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+                <span>{forgotSuccess}</span>
+              </div>
+            )}
+
+            <form onSubmit={handleForgotSubmit} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider mb-1">
+                  {t("login.usernameLabel", "Username or Email")}
+                </label>
+                <div className="relative">
+                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="text"
+                    required
+                    value={forgotIdentifier}
+                    onChange={(e) => setForgotIdentifier(e.target.value)}
+                    placeholder="e.g. venkatesh.j@amaldina.com"
+                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setForgotModal(false)}
+                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                >
+                  {t("cancel", "Cancel")}
+                </button>
+                <button
+                  type="submit"
+                  disabled={forgotLoading || smtpEnabled === false}
+                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                >
+                  {forgotLoading
+                    ? t("login.sendingBtn", "Sending...")
+                    : t("login.sendTempPassword", "Send Temporary Password")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

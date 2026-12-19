@@ -1,4 +1,4 @@
-from fastapi import Depends, HTTPException, status
+from fastapi import Depends, HTTPException, Request, status
 from fastapi.security import OAuth2PasswordBearer
 from sqlalchemy.orm import Session
 from app.core.database import get_db
@@ -7,7 +7,14 @@ from app.models.entities import User, DashboardTile, TileRolePermission, TileSub
 
 oauth2_scheme = OAuth2PasswordBearer(tokenUrl="/api/v1/auth/login")
 
-def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(get_db)) -> User:
+_PASSWORD_CHANGE_ALLOWED_SUFFIXES = ("/auth/change-password", "/auth/me")
+
+
+def get_current_user(
+    request: Request,
+    token: str = Depends(oauth2_scheme),
+    db: Session = Depends(get_db),
+) -> User:
     credentials_exception = HTTPException(
         status_code=status.HTTP_401_UNAUTHORIZED,
         detail="Could not validate credentials",
@@ -23,6 +30,22 @@ def get_current_user(token: str = Depends(oauth2_scheme), db: Session = Depends(
     user = db.query(User).filter(User.username == username).first()
     if user is None or not user.is_active:
         raise HTTPException(status_code=status.HTTP_401_UNAUTHORIZED, detail="Inactive or non-existent user")
+    token_ver = payload.get("token_version")
+    current_ver = int(getattr(user, "token_version", 1) or 1)
+    if (int(token_ver) if token_ver is not None else 1) != current_ver:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Session expired due to password reset or account status update. Please sign in again.",
+            headers={"WWW-Authenticate": "Bearer"},
+        )
+    req_path = (request.url.path or "").rstrip("/")
+    if getattr(user, "must_change_password", False) and not any(
+        req_path.endswith(suffix) for suffix in _PASSWORD_CHANGE_ALLOWED_SUFFIXES
+    ):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Password change required before accessing this resource.",
+        )
     return user
 
 def require_permission(tile_key: str, sub_permission_code: str = "VIEW"):

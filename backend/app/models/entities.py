@@ -54,6 +54,11 @@ class User(Base):
     email = Column(String(100), unique=True, index=True, nullable=True)
     full_name = Column(String(100), nullable=False)
     hashed_password = Column(String(255), nullable=False)
+    must_change_password = Column(Boolean, default=False, nullable=False)
+    temp_password_hash = Column(String(255), nullable=True)
+    temp_password_expires_at = Column(DateTime(timezone=True), nullable=True)
+    token_version = Column(Integer, default=1, nullable=False)
+    password_changed_at = Column(DateTime(timezone=True), nullable=True)
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
     warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=True) # None for HQ/SuperAdmin
     is_active = Column(Boolean, default=True)

@@ -36,6 +36,19 @@ def normalize_month_year_expiry(val: Any) -> Optional[date]:
 
 ExpiryDateField = Annotated[Optional[date], BeforeValidator(normalize_month_year_expiry)]
 
+_EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
+
+
+def normalize_required_email(val: Any) -> str:
+    s = str(val or "").strip().lower()
+    if not s or not _EMAIL_RE.match(s) or len(s) > 100:
+        raise ValueError("Please enter a valid email address.")
+    return s
+
+
+EmailRequiredField = Annotated[str, BeforeValidator(normalize_required_email)]
+
+
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str
@@ -48,13 +61,37 @@ class UserLogin(BaseModel):
 
 class UserCreate(BaseModel):
     username: str
-    email: Optional[str] = None
+    email: EmailRequiredField
     full_name: str
     password: str
     role_id: int
     warehouse_id: Optional[int] = None
 
+
+class UserUpdate(BaseModel):
+    full_name: str
+    email: EmailRequiredField
+    role_id: int
+    warehouse_id: Optional[int] = None
+
+
+class UserStatusUpdate(BaseModel):
+    is_active: bool
+    reason: Optional[str] = None
+
+
 class PasswordReset(BaseModel):
+    new_password: str
+    force_change_on_login: bool = True
+    reason: Optional[str] = None
+
+
+class ForgotPasswordRequest(BaseModel):
+    identifier: str
+
+
+class ChangePasswordRequest(BaseModel):
+    current_password: str
     new_password: str
 
 class CountEntryInput(BaseModel):

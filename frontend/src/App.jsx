@@ -4,6 +4,7 @@ import { LanguageProvider } from "./context/LanguageContext";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
 import LoginPage from "./pages/LoginPage";
+import ChangePasswordModal from "./components/ChangePasswordModal";
 
 // Pages
 import DashboardPage from "./pages/DashboardPage";
@@ -50,6 +51,15 @@ function MainApp() {
   // Not authenticated: render Login Portal
   if (!user) {
     return <LoginPage />;
+  }
+
+  // Enforce mandatory password change before mounting any operational view or background fetch
+  if (user.must_change_password) {
+    return (
+      <div className="min-h-screen bg-[#F8FAFC] flex items-center justify-center p-4">
+        <ChangePasswordModal isOpen={true} forced={true} />
+      </div>
+    );
   }
 
   function renderView() {

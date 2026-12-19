@@ -125,6 +125,16 @@ def run_migrations():
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
                     UPDATE monthly_inventory_items SET is_rectified = FALSE WHERE is_rectified IS NULL;
+
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_hash VARCHAR(255);
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMPTZ;
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER DEFAULT 1;
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+                    UPDATE users SET must_change_password = FALSE WHERE must_change_password IS NULL;
+                    UPDATE users SET token_version = 1 WHERE token_version IS NULL;
+                    ALTER TABLE users ALTER COLUMN must_change_password SET NOT NULL;
+                    ALTER TABLE users ALTER COLUMN token_version SET NOT NULL;
                 """))
                 conn.execute(text("""
                     CREATE TABLE IF NOT EXISTS system_settings (

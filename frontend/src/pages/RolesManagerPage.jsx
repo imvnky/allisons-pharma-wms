@@ -15,7 +15,12 @@ import {
   X,
   Layers,
   Sparkles,
-  Shield
+  Shield,
+  Power,
+  RefreshCw,
+  Copy,
+  Mail,
+  UserCog
 } from "lucide-react";
 
 export default function RolesManagerPage() {
@@ -24,6 +29,7 @@ export default function RolesManagerPage() {
   const [tab, setTab] = useState("tiles"); // 'tiles' | 'users'
   const [tilesData, setTilesData] = useState([]);
   const [availableRoles, setAvailableRoles] = useState([]);
+  const [warehouses, setWarehouses] = useState([]);
   const [usersList, setUsersList] = useState([]);
 
   // Drawer / Modal state for editing tile's permissions
@@ -32,12 +38,23 @@ export default function RolesManagerPage() {
 
   // User Management Modals
   const [addUserModal, setAddUserModal] = useState(false);
+  const [editUserModal, setEditUserModal] = useState(false);
+  const [editingUser, setEditingUser] = useState(null);
+  const [editFullName, setEditFullName] = useState("");
+  const [editEmail, setEditEmail] = useState("");
+  const [editRoleId, setEditRoleId] = useState(3);
+  const [editWarehouseId, setEditWarehouseId] = useState("");
+
   const [resetPassModal, setResetPassModal] = useState(false);
   const [activeUserToReset, setActiveUserToReset] = useState(null);
   const [newPassword, setNewPassword] = useState("");
+  const [forceChangeOnLogin, setForceChangeOnLogin] = useState(true);
+  const [resetReason, setResetReason] = useState("");
+  const [copiedTempPwd, setCopiedTempPwd] = useState(false);
 
   // New User Form State
   const [newUsername, setNewUsername] = useState("");
+  const [newEmail, setNewEmail] = useState("");
   const [newFullName, setNewFullName] = useState("");
   const [newUserRole, setNewUserRole] = useState(3);
   const [newUserWarehouse, setNewUserWarehouse] = useState(1);
@@ -57,6 +74,16 @@ export default function RolesManagerPage() {
       })
       .catch(console.log);
 
+    apiRequest("/admin/warehouses")
+      .then((whs) => {
+        const list = whs || [];
+        setWarehouses(list);
+        if (list.length > 0 && !list.some((w) => String(w.id) === String(newUserWarehouse))) {
+          setNewUserWarehouse(list[0].id);
+        }
+      })
+      .catch(console.log);
+
     apiRequest("/admin/users")
       .then((u) => setUsersList(u || []))
       .catch(console.log);
@@ -64,6 +91,91 @@ export default function RolesManagerPage() {
     apiRequest("/admin/counting-expiry-rules")
       .then((r) => setExpiryRules(r || { mandatory_expiry_carton: true, mandatory_expiry_loose: true }))
       .catch(() => {});
+  }
+
+  function isNationalRole(roleId) {
+    const r = availableRoles.find((item) => String(item.id) === String(roleId));
+    return r?.code === "SUPER_ADMIN" || r?.code === "HQ_ADMIN";
+  }
+
+  function generateStrongTempPassword() {
+    const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$";
+    const arr = new Uint32Array(10);
+    window.crypto.getRandomValues(arr);
+    const pwd = Array.from(arr, (v) => chars[v % chars.length]).join("");
+    setNewPassword(pwd);
+    setCopiedTempPwd(false);
+  }
+
+  function copyEmergencyPassword() {
+    if (!newPassword) return;
+    navigator.clipboard.writeText(newPassword);
+    setCopiedTempPwd(true);
+    setTimeout(() => setCopiedTempPwd(false), 2000);
+  }
+
+  function openAddUserModal() {
+    setNewUsername("");
+    setNewEmail("");
+    setNewFullName("");
+    setNewUserPassword("admin123");
+    if (availableRoles.length > 0 && !availableRoles.some((r) => String(r.id) === String(newUserRole))) {
+      setNewUserRole(availableRoles[0].id);
+    }
+    if (warehouses.length > 0 && !isNationalRole(newUserRole)) {
+      setNewUserWarehouse(String(warehouses[0].id));
+    }
+    setAddUserModal(true);
+  }
+
+  function openEditUserModal(u) {
+    setEditingUser(u);
+    setEditFullName(u.full_name || "");
+    setEditEmail(u.email || "");
+    setEditRoleId(u.role?.id || "");
+    setEditWarehouseId(u.warehouse?.id ? String(u.warehouse.id) : "");
+    setEditUserModal(true);
+  }
+
+  async function handleUpdateUser(e) {
+    e.preventDefault();
+    if (!editingUser) return;
+    try {
+      const national = isNationalRole(editRoleId);
+      const parsedWh = editWarehouseId ? parseInt(editWarehouseId, 10) : null;
+      await apiRequest(`/admin/users/${editingUser.id}`, "PUT", {
+        full_name: editFullName.trim(),
+        email: editEmail.trim(),
+        role_id: parseInt(editRoleId, 10),
+        warehouse_id: national ? parsedWh : parsedWh,
+      });
+      setEditUserModal(false);
+      setEditingUser(null);
+      loadData();
+    } catch (err) {
+      alert("Error updating user: " + err.message);
+    }
+  }
+
+  async function handleToggleUserStatus(u) {
+    const nextActive = !u.is_active;
+    const actionWord = nextActive ? "ENABLE" : "DISABLE";
+    const msg = nextActive
+      ? `Re-enable access for '${u.full_name}' (${u.username})?`
+      : `Disable access for '${u.full_name}' (${u.username})? Active sessions will be logged out immediately and historical audit records remain intact.`;
+    if (!window.confirm(msg)) return;
+    const reason = !nextActive
+      ? window.prompt(`Optional audit reason to ${actionWord.toLowerCase()} ${u.username}:`, "") || ""
+      : "";
+    try {
+      await apiRequest(`/admin/users/${u.id}/status`, "PATCH", {
+        is_active: nextActive,
+        reason,
+      });
+      loadData();
+    } catch (err) {
+      alert("Error updating user status: " + err.message);
+    }
   }
 
   async function handleToggleExpiryRule(key) {
@@ -107,18 +219,27 @@ export default function RolesManagerPage() {
 
   async function handleCreateUser(e) {
     e.preventDefault();
+    if (newUserPassword.trim().length < 6) {
+      alert("Initial password must be at least 6 characters.");
+      return;
+    }
     try {
+      const national = isNationalRole(newUserRole);
+      const parsedWh = newUserWarehouse ? parseInt(newUserWarehouse, 10) : null;
       await apiRequest("/admin/users", "POST", {
-        username: newUsername,
-        full_name: newFullName,
+        username: newUsername.trim(),
+        email: newEmail.trim(),
+        full_name: newFullName.trim(),
         password: newUserPassword,
         role_id: parseInt(newUserRole, 10),
-        warehouse_id: parseInt(newUserWarehouse, 10),
+        warehouse_id: national && !parsedWh ? null : parsedWh,
       });
       alert(`User ${newUsername} created successfully!`);
       setAddUserModal(false);
       setNewUsername("");
+      setNewEmail("");
       setNewFullName("");
+      setNewUserPassword("admin123");
       loadData();
     } catch (err) {
       alert("Error creating user: " + err.message);
@@ -128,13 +249,26 @@ export default function RolesManagerPage() {
   async function handleResetPassword(e) {
     e.preventDefault();
     if (!activeUserToReset) return;
+    if (newPassword.trim().length < 6) {
+      alert("Password must be at least 6 characters long.");
+      return;
+    }
     try {
       await apiRequest(`/admin/users/${activeUserToReset.id}/reset-password`, "POST", {
         new_password: newPassword,
+        force_change_on_login: forceChangeOnLogin,
+        reason: resetReason.trim() || null,
       });
-      alert(`Password for ${activeUserToReset.username} reset successfully!`);
+      alert(
+        forceChangeOnLogin
+          ? `Emergency password reset for ${activeUserToReset.username} succeeded. They must set a new password on next login.`
+          : `Password for ${activeUserToReset.username} reset successfully!`
+      );
       setResetPassModal(false);
       setNewPassword("");
+      setResetReason("");
+      setForceChangeOnLogin(true);
+      loadData();
     } catch (err) {
       alert("Error resetting password: " + err.message);
     }
@@ -158,7 +292,7 @@ export default function RolesManagerPage() {
 
         <div className="flex items-center gap-2.5">
           <button
-            onClick={() => setAddUserModal(true)}
+            onClick={openAddUserModal}
             className="px-3.5 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
           >
             <Plus className="w-3.5 h-3.5" />
@@ -271,7 +405,7 @@ export default function RolesManagerPage() {
                         key={i}
                         className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-semibold"
                       >
-                        {r.name}
+                        {typeof r === "string" ? r : r?.name}
                       </span>
                     ))}
                   </div>
@@ -296,16 +430,26 @@ export default function RolesManagerPage() {
       {/* TAB 2: User Management Directory */}
       {tab === "users" && (
         <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
-          <div className="shrink-0 p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+          <div className="shrink-0 p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
             <div>
               <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
                 Staff & Supervisor Identity Directory
               </h2>
-              <p className="text-[11px] text-slate-500 mt-0.5">Assigned roles, branch scopes, and authentication credentials</p>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {t(
+                  "roles.noDeletePolicy",
+                  "Users cannot be deleted to preserve pharma audit trails — use Disable instead."
+                )}
+              </p>
             </div>
-            <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-full">
-              {usersList.length} Active Accounts
-            </span>
+            <div className="flex items-center gap-2">
+              <span className="text-[11px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-3 py-1 rounded-full">
+                {usersList.filter((u) => u.is_active).length} {t("roles.activeBadge", "Active")}
+              </span>
+              <span className="text-[11px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-3 py-1 rounded-full">
+                {usersList.length} {t("roles.totalBadge", "Total")}
+              </span>
+            </div>
           </div>
 
           <div className="flex-1 min-h-0 overflow-auto">
@@ -321,46 +465,119 @@ export default function RolesManagerPage() {
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 text-slate-700">
-                {usersList.map((u) => (
-                  <tr key={u.id} className="hover:bg-slate-50/70 transition-colors">
-                    <td className="py-3 px-4">
-                      <div className="flex items-center gap-2.5">
-                        <div className="w-7 h-7 rounded-lg bg-indigo-100 text-indigo-700 font-bold flex items-center justify-center text-xs">
-                          {u.full_name ? u.full_name[0] : "U"}
+                {usersList.map((u) => {
+                  const isSelf = u.id === user?.id;
+                  return (
+                    <tr
+                      key={u.id}
+                      className={`hover:bg-slate-50/70 transition-colors ${!u.is_active ? "bg-slate-50/60 opacity-75" : ""}`}
+                    >
+                      <td className="py-3 px-4">
+                        <div className="flex items-center gap-2.5">
+                          <div
+                            className={`w-7 h-7 rounded-lg font-bold flex items-center justify-center text-xs ${
+                              u.is_active ? "bg-indigo-100 text-indigo-700" : "bg-slate-200 text-slate-500"
+                            }`}
+                          >
+                            {u.full_name ? u.full_name[0] : "U"}
+                          </div>
+                          <div>
+                            <div className="font-bold text-slate-900 flex items-center gap-1.5">
+                              <span>{u.full_name}</span>
+                              {u.must_change_password && (
+                                <span className="px-1.5 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                                  {t("roles.pwdResetRequiredBadge", "Pwd Change Pending")}
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-[10px] text-slate-400 font-mono">{u.username}</div>
+                          </div>
                         </div>
-                        <div>
-                          <div className="font-bold text-slate-900">{u.full_name}</div>
-                          <div className="text-[10px] text-slate-400 font-mono">{u.username}</div>
+                      </td>
+                      <td className="py-3 px-4">
+                        {u.email ? (
+                          <span className="text-slate-700 font-medium">{u.email}</span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
+                            {t("roles.missingEmail", "Missing Email")}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4">
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                          {u.role?.name || "Staff"}
+                        </span>
+                      </td>
+                      <td className="py-3 px-4 font-semibold text-slate-800">
+                        {u.warehouse?.name || "National HQ (All Angola)"}
+                      </td>
+                      <td className="py-3 px-4 text-center">
+                        {u.is_active ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
+                            {t("roles.activeBadge", "Active")}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200">
+                            {t("roles.disabledBadge", "Disabled")}
+                          </span>
+                        )}
+                      </td>
+                      <td className="py-3 px-4 text-right">
+                        <div className="inline-flex items-center justify-end gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => openEditUserModal(u)}
+                            className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-bold text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Edit profile & email"
+                          >
+                            <UserCog className="w-3 h-3" />
+                            <span>{t("roles.editBtn", "Edit")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setActiveUserToReset(u);
+                              setNewPassword("");
+                              setResetReason("");
+                              setForceChangeOnLogin(true);
+                              setCopiedTempPwd(false);
+                              setResetPassModal(true);
+                            }}
+                            className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
+                            title="Super Admin Emergency Password Reset"
+                          >
+                            <KeyRound className="w-3 h-3" />
+                            <span>{t("roles.emergencyResetBtn", "Emergency Reset")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            disabled={isSelf}
+                            onClick={() => handleToggleUserStatus(u)}
+                            title={
+                              isSelf
+                                ? "Cannot disable your own active Super Admin account"
+                                : u.is_active
+                                ? "Disable user access"
+                                : "Re-enable user access"
+                            }
+                            className={`px-2.5 py-1 rounded-lg font-bold text-[11px] inline-flex items-center gap-1 border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
+                              u.is_active
+                                ? "bg-rose-50 hover:bg-rose-100 text-rose-700 border-rose-200"
+                                : "bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border-emerald-200"
+                            }`}
+                          >
+                            <Power className="w-3 h-3" />
+                            <span>
+                              {u.is_active
+                                ? t("roles.disableBtn", "Disable")
+                                : t("roles.enableBtn", "Enable")}
+                            </span>
+                          </button>
                         </div>
-                      </div>
-                    </td>
-                    <td className="py-3 px-4 text-slate-600">{u.email}</td>
-                    <td className="py-3 px-4">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
-                        {u.role?.name || "Staff"}
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 font-semibold text-slate-800">
-                      {u.warehouse?.name || "National HQ (All Angola)"}
-                    </td>
-                    <td className="py-3 px-4 text-center">
-                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200">
-                        Active
-                      </span>
-                    </td>
-                    <td className="py-3 px-4 text-right">
-                      <button
-                        onClick={() => {
-                          setActiveUserToReset(u);
-                          setResetPassModal(true);
-                        }}
-                        className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-700 font-bold text-[11px] transition-colors cursor-pointer"
-                      >
-                        Reset Password
-                      </button>
-                    </td>
-                  </tr>
-                ))}
+                      </td>
+                    </tr>
+                  );
+                })}
               </tbody>
             </table>
           </div>
@@ -426,7 +643,7 @@ export default function RolesManagerPage() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Plus className="w-4 h-4 text-indigo-600" />
-                <span>Provision New Warehouse User</span>
+                <span>{t("roles.modalProvision", "Provision New Warehouse User")}</span>
               </h3>
               <button onClick={() => setAddUserModal(false)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
@@ -435,7 +652,7 @@ export default function RolesManagerPage() {
 
             <form onSubmit={handleCreateUser} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Username</label>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.username", "Username")}</label>
                 <input
                   type="text"
                   required
@@ -447,7 +664,7 @@ export default function RolesManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Full Name</label>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.fullName", "Full Name")}</label>
                 <input
                   type="text"
                   required
@@ -459,10 +676,35 @@ export default function RolesManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Role</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("roles.email", "Email Address")} <span className="text-rose-500">*</span>
+                </label>
+                <div className="relative">
+                  <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                  <input
+                    type="email"
+                    required
+                    placeholder="e.g. mateus.f@amaldina.com"
+                    value={newEmail}
+                    onChange={(e) => setNewEmail(e.target.value)}
+                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.colRole", "Role")}</label>
                 <select
                   value={newUserRole}
-                  onChange={(e) => setNewUserRole(e.target.value)}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    setNewUserRole(nextRole);
+                    if (isNationalRole(nextRole)) {
+                      setNewUserWarehouse("");
+                    } else if (!newUserWarehouse && warehouses.length > 0) {
+                      setNewUserWarehouse(String(warehouses[0].id));
+                    }
+                  }}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
                 >
                   {availableRoles.map((r) => (
@@ -474,23 +716,30 @@ export default function RolesManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Warehouse Scope</label>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.colScope", "Warehouse Scope")}</label>
                 <select
                   value={newUserWarehouse}
+                  required={!isNationalRole(newUserRole)}
                   onChange={(e) => setNewUserWarehouse(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
                 >
-                  <option value="1">Mulemba Warehouse (Luanda North)</option>
-                  <option value="2">Palanca Warehouse (Luanda South)</option>
-                  <option value="3">Lobito Warehouse (Benguela)</option>
+                  {isNationalRole(newUserRole) && <option value="">National HQ (All Angola)</option>}
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} {w.city ? `(${w.city})` : ""}
+                    </option>
+                  ))}
                 </select>
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Initial Password</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("roles.initialPassword", "Initial Password")}
+                </label>
                 <input
                   type="text"
                   required
+                  minLength={6}
                   value={newUserPassword}
                   onChange={(e) => setNewUserPassword(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-mono font-bold"
@@ -503,13 +752,13 @@ export default function RolesManagerPage() {
                   onClick={() => setAddUserModal(false)}
                   className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                 >
-                  Cancel
+                  {t("cancel", "Cancel")}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
                 >
-                  Create User
+                  {t("roles.createUserBtn", "Create User")}
                 </button>
               </div>
             </form>
@@ -517,14 +766,124 @@ export default function RolesManagerPage() {
         </div>
       )}
 
-      {/* Reset Password Modal */}
-      {resetPassModal && (
+      {/* Edit User Modal */}
+      {editUserModal && editingUser && (
         <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bento-card max-w-sm w-full p-6 space-y-4">
+          <div className="bento-card max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-indigo-600" />
-                <span>Reset User Password</span>
+                <UserCog className="w-4 h-4 text-indigo-600" />
+                <span>{t("roles.modalEditUser", "Edit Warehouse User")}</span>
+              </h3>
+              <button onClick={() => setEditUserModal(false)} className="text-slate-400 hover:text-slate-600">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <form onSubmit={handleUpdateUser} className="space-y-3 text-xs">
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.username", "Username")}</label>
+                <input
+                  type="text"
+                  disabled
+                  value={editingUser.username}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-100 text-slate-500 font-mono text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.fullName", "Full Name")}</label>
+                <input
+                  type="text"
+                  required
+                  value={editFullName}
+                  onChange={(e) => setEditFullName(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("roles.email", "Email Address")} <span className="text-rose-500">*</span>
+                </label>
+                <input
+                  type="email"
+                  required
+                  placeholder="user@amaldina.com"
+                  value={editEmail}
+                  onChange={(e) => setEditEmail(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
+                />
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.colRole", "Role")}</label>
+                <select
+                  value={editRoleId}
+                  onChange={(e) => {
+                    const nextRole = e.target.value;
+                    setEditRoleId(nextRole);
+                    if (isNationalRole(nextRole)) {
+                      setEditWarehouseId("");
+                    } else if (!editWarehouseId && warehouses.length > 0) {
+                      setEditWarehouseId(String(warehouses[0].id));
+                    }
+                  }}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
+                >
+                  {availableRoles.map((r) => (
+                    <option key={r.id} value={r.id}>
+                      {r.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">{t("roles.colScope", "Warehouse Scope")}</label>
+                <select
+                  value={editWarehouseId}
+                  required={!isNationalRole(editRoleId)}
+                  onChange={(e) => setEditWarehouseId(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
+                >
+                  {isNationalRole(editRoleId) && <option value="">National HQ (All Angola)</option>}
+                  {warehouses.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {w.name} {w.city ? `(${w.city})` : ""}
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
+                <button
+                  type="button"
+                  onClick={() => setEditUserModal(false)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
+                >
+                  {t("cancel", "Cancel")}
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
+                >
+                  {t("roles.saveChangesBtn", "Save Changes")}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Super Admin Emergency Password Reset Modal */}
+      {resetPassModal && (
+        <div className="fixed inset-0 bg-slate-900/40 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bento-card max-w-md w-full p-6 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
+                <KeyRound className="w-4 h-4 text-amber-600" />
+                <span>{t("roles.emergencyResetTitle", "Super Admin Emergency Password Reset")}</span>
               </h3>
               <button onClick={() => setResetPassModal(false)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
@@ -533,16 +892,72 @@ export default function RolesManagerPage() {
 
             <form onSubmit={handleResetPassword} className="space-y-3 text-xs">
               <p className="text-slate-600">
-                Set a new password for <span className="font-bold text-slate-900">{activeUserToReset?.username}</span>:
+                Set an emergency password for{" "}
+                <span className="font-bold text-slate-900">{activeUserToReset?.full_name}</span> (
+                <span className="font-mono text-indigo-700">{activeUserToReset?.username}</span>):
               </p>
-              <input
-                type="password"
-                required
-                placeholder="Enter new secure password"
-                value={newPassword}
-                onChange={(e) => setNewPassword(e.target.value)}
-                className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs font-mono"
-              />
+
+              <div className="space-y-2">
+                <div className="flex items-center justify-between">
+                  <label className="text-slate-700 font-bold">
+                    {t("roles.newEmergencyPassword", "New Temporary / Emergency Password")}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={generateStrongTempPassword}
+                    className="inline-flex items-center gap-1 text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                  >
+                    <RefreshCw className="w-3 h-3" />
+                    <span>{t("roles.generateRandom", "Generate Strong Password")}</span>
+                  </button>
+                </div>
+                <div className="flex items-center gap-1.5">
+                  <input
+                    type="text"
+                    required
+                    minLength={6}
+                    placeholder="Enter new password (min 6 chars)"
+                    value={newPassword}
+                    onChange={(e) => setNewPassword(e.target.value)}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs font-mono font-bold"
+                  />
+                  {newPassword && (
+                    <button
+                      type="button"
+                      onClick={copyEmergencyPassword}
+                      className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0 cursor-pointer"
+                      title="Copy password"
+                    >
+                      {copiedTempPwd ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
+                    </button>
+                  )}
+                </div>
+              </div>
+
+              <label className="flex items-start gap-2 p-2.5 rounded-xl bg-amber-50/70 border border-amber-200/80 cursor-pointer">
+                <input
+                  type="checkbox"
+                  checked={forceChangeOnLogin}
+                  onChange={(e) => setForceChangeOnLogin(e.target.checked)}
+                  className="mt-0.5 w-3.5 h-3.5 text-indigo-600 rounded-sm border-slate-300"
+                />
+                <span className="text-[11px] font-semibold text-amber-900">
+                  {t("roles.forceChangeNextLogin", "Force user to change password on next login")}
+                </span>
+              </label>
+
+              <div>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("roles.reasonOptional", "Audit Reason (Optional)")}
+                </label>
+                <input
+                  type="text"
+                  placeholder="e.g. Staff locked out before monthly inventory"
+                  value={resetReason}
+                  onChange={(e) => setResetReason(e.target.value)}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
+                />
+              </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">
                 <button
@@ -550,13 +965,13 @@ export default function RolesManagerPage() {
                   onClick={() => setResetPassModal(false)}
                   className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                 >
-                  Cancel
+                  {t("cancel", "Cancel")}
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
+                  className="px-4 py-1.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold shadow-xs cursor-pointer"
                 >
-                  Update Password
+                  {t("roles.resetPasswordBtn", "Reset Password")}
                 </button>
               </div>
             </form>
