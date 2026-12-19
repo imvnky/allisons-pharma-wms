@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { Package, Tag, X, Check, Plus, Trash2, Link2 } from "lucide-react";
 
 export const MAIN_PRODUCT_CATEGORIES = ["Medicines", "Promotional Articles"];
@@ -16,6 +17,7 @@ export default function ProductFormModal({
   onSuccess,
 }) {
   const { t } = useLanguage();
+  const { toast } = useDialog();
   const [therapeuticClasses, setTherapeuticClasses] = useState([]);
   const [unitOfMeasures, setUnitOfMeasures] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
@@ -142,14 +144,14 @@ export default function ProductFormModal({
       let result;
       if (editingProduct) {
         result = await apiRequest(`/products/${editingProduct.id}`, "PUT", payload);
-        alert(
+        toast.success(
           t("products.modalAdd.updatedSuccess", `Product '${formName}' updated successfully!`, {
             name: formName,
           })
         );
       } else {
         result = await apiRequest("/products", "POST", payload);
-        alert(
+        toast.success(
           t("products.modalAdd.createdSuccess", `Product '${formName}' added to catalog!`, {
             name: formName,
           })
@@ -174,7 +176,7 @@ export default function ProductFormModal({
       onSuccess && (await onSuccess(normalizedProduct));
       onClose();
     } catch (err) {
-      alert("Error saving product: " + err.message);
+      toast.error("Error saving product: " + err.message);
     } finally {
       setSaving(false);
     }

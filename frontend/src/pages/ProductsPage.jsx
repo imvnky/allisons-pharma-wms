@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import ProductFormModal, { MAIN_PRODUCT_CATEGORIES } from "../components/ProductFormModal";
 import BulkAliasUploadModal from "../components/BulkAliasUploadModal";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
@@ -24,6 +25,7 @@ export default function ProductsPage() {
   const { user } = useAuth();
   const canManageProducts = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
   const { language, t, formatCurrency } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
   const [products, setProducts] = useState([]);
   const [selectedCategory, setSelectedCategory] = useState("All");
@@ -139,13 +141,22 @@ export default function ProductsPage() {
           `Are you sure you want to enable '${prod.name}'?\n\nEnabling this product will make it selectable again across all warehouse operations.`,
           { name: prod.name }
         );
-    if (!confirm(confirmKey)) return;
+    const ok = await showConfirm({
+      title: prod.is_active ? "Discontinue Product" : "Re-enable Product",
+      message: confirmKey,
+      tone: prod.is_active ? "danger" : "success",
+      confirmLabel: prod.is_active ? "Discontinue" : "Enable",
+    });
+    if (!ok) return;
 
     try {
       await apiRequest(`/products/${prod.id}/status?is_active=${!prod.is_active}`, "PATCH");
+      toast.success(
+        prod.is_active ? `'${prod.name}' discontinued.` : `'${prod.name}' re-enabled.`
+      );
       loadProducts();
     } catch (err) {
-      alert("Error changing status: " + err.message);
+      toast.error("Error changing status: " + err.message);
     }
   }
 

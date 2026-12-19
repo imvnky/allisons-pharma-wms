@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { apiRequest, API_BASE_URL } from "../services/api";
+import { useDialog } from "../context/DialogContext";
 import {
   FileSpreadsheet,
   Upload,
@@ -22,6 +23,7 @@ export default function SalesExcelUploadModal({
   cycleCode,
   onSuccess
 }) {
+  const { toast } = useDialog();
   const [file, setFile] = useState(null);
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -136,7 +138,7 @@ export default function SalesExcelUploadModal({
           : `/reconciliation/commit-daily-sales-excel?target_date=${targetDate}&warehouse_id=${warehouseId}`;
 
       const res = await apiRequest(url, "POST", payload);
-      alert(res.message || "Sales Excel uploaded successfully!");
+      toast.success(res.message || "Sales Excel uploaded successfully!");
       if (onSuccess) onSuccess(res);
       onClose();
     } catch (err) {

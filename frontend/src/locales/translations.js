@@ -1005,6 +1005,11 @@ export const translations = {
       "saveRectifyBtn": "Save Rectification",
       "missingExpiryFilter": "Missing Expiry",
       "missingExpiryBadge": "Missing Expiry"
+    },
+    "dialog": {
+      "confirmTitle": "Please Confirm",
+      "noticeTitle": "System Notice",
+      "okBtn": "OK"
     }
   },
   "pt": {
@@ -2006,6 +2011,11 @@ export const translations = {
       "saveRectifyBtn": "Guardar Retificação",
       "missingExpiryFilter": "Sem Validade",
       "missingExpiryBadge": "Sem Validade"
+    },
+    "dialog": {
+      "confirmTitle": "Confirmar Ação",
+      "noticeTitle": "Aviso do Sistema",
+      "okBtn": "OK"
     }
   }
 };

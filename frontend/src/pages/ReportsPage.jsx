@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate, formatExpiryMonthYear } from "../components/FefoExpiryBadges";
@@ -22,6 +23,7 @@ import {
 export default function ReportsPage() {
   const { user } = useAuth();
   const { language, t } = useLanguage();
+  const { toast } = useDialog();
   const isPt = language === "pt";
   const canViewReports = ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(user?.role?.code);
   const currentYear = new Date().getFullYear();
@@ -112,7 +114,7 @@ export default function ReportsPage() {
       const res = await apiRequest(`/inventory-cycles/${cycleId}/sheet`);
       setViewSheetModal(res);
     } catch (err) {
-      alert((isPt ? "Erro ao carregar folha: " : "Failed to load sheet: ") + err.message);
+      toast.error((isPt ? "Erro ao carregar folha: " : "Failed to load sheet: ") + err.message);
     } finally {
       setLoadingSheetId(null);
     }
@@ -229,7 +231,7 @@ export default function ReportsPage() {
         }
       ]);
     } catch (err) {
-      alert((isPt ? "Erro ao exportar: " : "Export failed: ") + err.message);
+      toast.error((isPt ? "Erro ao exportar: " : "Export failed: ") + err.message);
     } finally {
       setExportingCycleId(null);
     }

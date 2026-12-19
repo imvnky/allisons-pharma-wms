@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import FefoExpiryBadges from "../components/FefoExpiryBadges";
@@ -18,6 +19,7 @@ import {
 export default function ReconciliationPage() {
   const { user, activeWarehouse } = useAuth();
   const { language, t } = useLanguage();
+  const { toast } = useDialog();
   const isPt = language === "pt";
   const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
   const [sheetData, setSheetData] = useState(null);
@@ -44,11 +46,11 @@ export default function ReconciliationPage() {
     if (!sheetData?.session?.id) return;
     try {
       await apiRequest(`/reconciliation/finalize?session_id=${sheetData.session.id}`, "POST");
-      alert("Inventory finalized and submitted to HQ successfully!");
+      toast.success("Inventory finalized and submitted to HQ successfully!");
       setFinalizeModal(false);
       loadSheet();
     } catch (err) {
-      alert("Finalize failed: " + err.message);
+      toast.error("Finalize failed: " + err.message);
     }
   }
 

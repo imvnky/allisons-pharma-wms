@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import { formatShortDate, formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
@@ -68,6 +69,7 @@ function getMonthBounds(ym) {
 export default function MonthlyInventoryPage() {
   const { user } = useAuth();
   const { language, t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
   const roleCode = user?.role?.code || "";
   const isSuperAdmin = roleCode === "SUPER_ADMIN";
@@ -128,7 +130,7 @@ export default function MonthlyInventoryPage() {
     e.preventDefault();
     if (!rectifyItem || !sheetData?.cycle?.id) return;
     if (!rectReason.trim() || rectReason.trim().length < 3) {
-      alert(isPt ? "Introduza o motivo da retificação (mín. 3 caracteres)." : "Please provide a clear Rectification Reason (min 3 characters).");
+      toast.error(isPt ? "Introduza o motivo da retificação (mín. 3 caracteres)." : "Please provide a clear Rectification Reason (min 3 characters).");
       return;
     }
 
@@ -142,7 +144,7 @@ export default function MonthlyInventoryPage() {
 
     if (isMedicine && cCount > 0) {
       if (reqCartonExp && (nonZeroCartonLots.length === 0 || nonZeroCartonLots.some((l) => !l.expiry_date))) {
-        alert(
+        toast.error(
           isPt
             ? "A data de validade é obrigatória ao retificar caixas para medicamentos."
             : "Expiry date is mandatory for all non-zero carton lots on medicines."
@@ -151,7 +153,7 @@ export default function MonthlyInventoryPage() {
       }
       const cLotSum = nonZeroCartonLots.reduce((s, l) => s + (parseInt(l.cartons, 10) || 0), 0);
       if (nonZeroCartonLots.length > 0 && cLotSum !== cCount) {
-        alert(
+        toast.error(
           isPt
             ? `A soma dos lotes de validade (${cLotSum} cx) deve corresponder ao total de caixas (${cCount} cx).`
             : `Sum of carton expiry lots (${cLotSum} ctns) must equal total Cartons (${cCount} ctns).`
@@ -161,7 +163,7 @@ export default function MonthlyInventoryPage() {
     }
     if (isMedicine && lCount > 0) {
       if (reqLooseExp && (nonZeroLooseLots.length === 0 || nonZeroLooseLots.some((l) => !l.expiry_date))) {
-        alert(
+        toast.error(
           isPt
             ? "A data de validade é obrigatória ao retificar unidades soltas para medicamentos."
             : "Expiry date is mandatory for all non-zero loose lots on medicines."
@@ -170,7 +172,7 @@ export default function MonthlyInventoryPage() {
       }
       const lLotSum = nonZeroLooseLots.reduce((s, l) => s + (parseInt(l.loose, 10) || 0), 0);
       if (nonZeroLooseLots.length > 0 && lLotSum !== lCount) {
-        alert(
+        toast.error(
           isPt
             ? `A soma dos lotes de unidades soltas (${lLotSum}) deve corresponder ao total solto (${lCount}).`
             : `Sum of loose expiry lots (${lLotSum} pcs) must equal total Loose Units (${lCount} pcs).`
@@ -204,9 +206,10 @@ export default function MonthlyInventoryPage() {
         }
       );
       setRectifyItem(null);
+      toast.success(isPt ? "Retificação guardada." : "Rectification saved successfully.");
       await loadCycleSheet(sheetData.cycle.id);
     } catch (err) {
-      alert((isPt ? "Erro ao retificar: " : "Rectification error: ") + err.message);
+      toast.error((isPt ? "Erro ao retificar: " : "Rectification error: ") + err.message);
     } finally {
       setRectifying(false);
     }
@@ -261,13 +264,19 @@ export default function MonthlyInventoryPage() {
 
   async function handleStartInventory(warehouseId = null) {
     if (periodStartDate && periodEndDate && periodEndDate < periodStartDate) {
-      alert(isPt ? "A data final deve ser posterior à data inicial." : "Period end date cannot be earlier than start date.");
+      toast.error(isPt ? "A data final deve ser posterior à data inicial." : "Period end date cannot be earlier than start date.");
       return;
     }
     const derivedMonth = (periodEndDate || periodStartDate || new Date().toISOString().slice(0, 10)).slice(0, 7);
     const scopeLabel = warehouseId ? "this warehouse" : "ALL warehouses";
-    const rangeLabel = periodStartDate && periodEndDate ? ` (${periodStartDate} -> ${periodEndDate})` : "";
-    if (!confirm(`Start Monthly Physical Inventory for ${scopeLabel} (${derivedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`)) {
+    const rangeLabel = periodStartDate && periodEndDate ? ` (${periodStartDate} → ${periodEndDate})` : "";
+    const ok = await showConfirm({
+      title: isPt ? "Iniciar Inventário Físico Mensal" : "Start Monthly Physical Inventory",
+      message: `Start Monthly Physical Inventory for ${scopeLabel} (${derivedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`,
+      tone: "success",
+      confirmLabel: isPt ? "Iniciar Inventário" : "Start Inventory",
+    });
+    if (!ok) {
       return;
     }
     setToggling(true);
@@ -278,10 +287,10 @@ export default function MonthlyInventoryPage() {
         period_start_date: periodStartDate || null,
         period_end_date: periodEndDate || null,
       });
-      alert(res.message || "Monthly Physical Inventory started!");
+      toast.success(res.message || "Monthly Physical Inventory started!");
       await loadStatus();
     } catch (err) {
-      alert("Failed to start inventory: " + err.message);
+      toast.error("Failed to start inventory: " + err.message);
     } finally {
       setToggling(false);
     }
@@ -295,13 +304,15 @@ export default function MonthlyInventoryPage() {
         : 0;
     const warnNote =
       missingCnt > 0
-        ? `\n\n⚠️ Warning: ${missingCnt} counted medicine(s) on the active sheet still have Missing Expiry dates (you can assign them via Rectify now or later).`
+        ? `\n\nWarning: ${missingCnt} counted medicine(s) on the active sheet still have Missing Expiry dates (you can assign them via Rectify now or later).`
         : "";
-    if (
-      !confirm(
-        `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Approx Stock Summary baseline to the verified Physical Stock.${warnNote}`
-      )
-    ) {
+    const ok = await showConfirm({
+      title: isPt ? "Finalizar Inventário Físico Mensal" : "Stop & Finalize Monthly Inventory",
+      message: `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Approx Stock Summary baseline to the verified Physical Stock.${warnNote}`,
+      tone: "danger",
+      confirmLabel: isPt ? "Parar e Finalizar" : "Stop & Finalize",
+    });
+    if (!ok) {
       return;
     }
     setToggling(true);
@@ -310,11 +321,11 @@ export default function MonthlyInventoryPage() {
         warehouse_id: warehouseId,
         stop_all: stopAll,
       });
-      alert(res.message || "Monthly Physical Inventory stopped & finalized!");
+      toast.success(res.message || "Monthly Physical Inventory stopped & finalized!");
       await loadStatus();
       if (selectedCycleId) loadCycleSheet(selectedCycleId);
     } catch (err) {
-      alert("Failed to stop inventory: " + err.message);
+      toast.error("Failed to stop inventory: " + err.message);
     } finally {
       setToggling(false);
     }

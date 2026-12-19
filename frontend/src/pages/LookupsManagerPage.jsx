@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import {
   ListFilter,
@@ -19,6 +20,7 @@ import {
 
 export default function LookupsManagerPage() {
   const { t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const [lookups, setLookups] = useState([]);
   const [selectedType, setSelectedType] = useState(null);
   const [addModal, setAddModal] = useState(false);
@@ -54,13 +56,13 @@ export default function LookupsManagerPage() {
         label: newLabel,
         sort_order: parseInt(newOrder, 10),
       });
-      alert(`Option "${newLabel}" added successfully!`);
+      toast.success(`Option "${newLabel}" added successfully!`);
       setAddModal(false);
       setNewKey("");
       setNewLabel("");
       loadLookups();
     } catch (err) {
-      alert("Error adding value: " + err.message);
+      toast.error("Error adding value: " + err.message);
     }
   }
 
@@ -69,19 +71,26 @@ export default function LookupsManagerPage() {
       await apiRequest(`/admin/lookups/values/${val.id}/toggle`, "PATCH");
       loadLookups();
     } catch (err) {
-      alert("Error toggling option: " + err.message);
+      toast.error("Error toggling option: " + err.message);
     }
   }
 
   async function handleDeleteValue(val) {
-    if (!confirm(`Delete dropdown option "${val.label}" (${val.key})? This will remove it from all dropdowns.`)) {
+    const ok = await showConfirm({
+      title: "Delete Dropdown Option",
+      message: `Delete dropdown option "${val.label}" (${val.key})?\nThis will remove it from all dropdowns.`,
+      tone: "danger",
+      confirmLabel: t("common.delete", "Delete"),
+    });
+    if (!ok) {
       return;
     }
     try {
       await apiRequest(`/admin/lookups/values/${val.id}`, "DELETE");
+      toast.success(`Option "${val.label}" deleted.`);
       loadLookups();
     } catch (err) {
-      alert("Error deleting option: " + err.message);
+      toast.error("Error deleting option: " + err.message);
     }
   }
 

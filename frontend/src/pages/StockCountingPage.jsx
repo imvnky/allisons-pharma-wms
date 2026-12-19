@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import FefoExpiryBadges, { formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
 import {
@@ -24,6 +25,7 @@ import {
 export default function StockCountingPage() {
   const { user, activeWarehouse } = useAuth();
   const { language, t } = useLanguage();
+  const { toast } = useDialog();
   const isPt = language === "pt";
 
   const initialMode =
@@ -161,7 +163,7 @@ export default function StockCountingPage() {
     if (countMode === "DISPLAY") {
       const qty = parseInt(rowInputs[product.id], 10);
       if (isNaN(qty) || qty < 0) {
-        alert(isPt ? "Introduza uma quantidade válida (0 ou superior)." : "Please enter a valid quantity (0 or greater).");
+        toast.error(isPt ? "Introduza uma quantidade válida (0 ou superior)." : "Please enter a valid quantity (0 or greater).");
         return;
       }
 
@@ -191,7 +193,7 @@ export default function StockCountingPage() {
         setRowInputs((prev) => ({ ...prev, [product.id]: "" }));
         loadSubmissions();
       } catch (err) {
-        alert("Submission error: " + err.message);
+        toast.error("Submission error: " + err.message);
       } finally {
         setSubmittingId(null);
       }
@@ -210,17 +212,17 @@ export default function StockCountingPage() {
     const needsMandatoryExpiry = isMedicine && requireExp;
     const validEntries = entries.filter((en) => en.quantity !== "" && !isNaN(parseInt(en.quantity, 10)));
     if (validEntries.length === 0) {
-      alert(isPt ? "Introduza pelo menos uma quantidade válida." : "Please enter at least one valid quantity.");
+      toast.error(isPt ? "Introduza pelo menos uma quantidade válida." : "Please enter at least one valid quantity.");
       return;
     }
     for (let i = 0; i < validEntries.length; i++) {
       const qty = parseInt(validEntries[i].quantity, 10);
       if (isNaN(qty) || qty < 0) {
-        alert(isPt ? `Linha ${i + 1}: Quantidade inválida.` : `Box #${i + 1}: Please enter a valid quantity (0 or greater).`);
+        toast.error(isPt ? `Linha ${i + 1}: Quantidade inválida.` : `Box #${i + 1}: Please enter a valid quantity (0 or greater).`);
         return;
       }
       if (needsMandatoryExpiry && !validEntries[i].expiry_date) {
-        alert(isPt ? `Linha ${i + 1}: Introduza primeiro a data de validade.` : `Box #${i + 1}: Expiry date is mandatory before counting.`);
+        toast.error(isPt ? `Linha ${i + 1}: Introduza primeiro a data de validade.` : `Box #${i + 1}: Expiry date is mandatory before counting.`);
         return;
       }
     }
@@ -253,7 +255,7 @@ export default function StockCountingPage() {
       loadProducts(true, product.id);
       loadSubmissions();
     } catch (err) {
-      alert("Submission error: " + err.message);
+      toast.error("Submission error: " + err.message);
     } finally {
       setSubmittingId(null);
     }
@@ -308,11 +310,11 @@ export default function StockCountingPage() {
     if (isLocked || submittingAll) return;
     const { items, error } = getReadyBulkItems();
     if (error) {
-      alert(error);
+      toast.error(error);
       return;
     }
     if (!items || items.length === 0) {
-      alert(isPt ? "Introduza pelo menos uma contagem antes de submeter." : "Please enter at least one product count before submitting.");
+      toast.error(isPt ? "Introduza pelo menos uma contagem antes de submeter." : "Please enter at least one product count before submitting.");
       return;
     }
 
@@ -339,7 +341,7 @@ export default function StockCountingPage() {
       loadProducts();
       loadSubmissions();
     } catch (err) {
-      alert("Bulk submission error: " + err.message);
+      toast.error("Bulk submission error: " + err.message);
     } finally {
       setSubmittingAll(false);
     }
@@ -384,8 +386,9 @@ export default function StockCountingPage() {
         mandatory_expiry_carton: res.mandatory_expiry_carton,
         mandatory_expiry_loose: res.mandatory_expiry_loose,
       }));
+      toast.success(isPt ? "Regra de validade atualizada." : "Mandatory expiry rule updated.");
     } catch (err) {
-      alert("Error updating rule: " + err.message);
+      toast.error("Error updating rule: " + err.message);
     } finally {
       setUpdatingRule(false);
     }

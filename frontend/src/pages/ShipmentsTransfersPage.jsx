@@ -2,6 +2,7 @@ import React, { useState, useEffect, useMemo } from "react";
 import { createPortal } from "react-dom";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import { downloadTransferNotePdf } from "../utils/transferNotePdf";
@@ -70,6 +71,7 @@ const createEmptyGiftLine = () => ({
 export default function ShipmentsTransfersPage() {
   const { user, activeWarehouse } = useAuth();
   const { language, t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
   const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
 
@@ -596,18 +598,18 @@ export default function ShipmentsTransfersPage() {
       !containerOrAirlotNo.trim() ||
       !trackingBL.trim()
     ) {
-      alert(t("shipments.validationAllRequired", "Please fill in all mandatory shipment header fields marked with *."));
+      toast.error(t("shipments.validationAllRequired", "Please fill in all mandatory shipment header fields marked with *."));
       return;
     }
 
     if (isEditMode && editReason.trim().length < 3) {
-      alert(t("shipments.audit.reasonRequired", "Please provide a clear Audit Reason (at least 3 characters)."));
+      toast.error(t("shipments.audit.reasonRequired", "Please provide a clear Audit Reason (at least 3 characters)."));
       return;
     }
 
     const validLines = arrivalLines.filter((l) => l.product_id);
     if (validLines.length === 0) {
-      alert(t("shipments.validationSelectProduct", "Please search and select at least one product."));
+      toast.error(t("shipments.validationSelectProduct", "Please search and select at least one product."));
       return;
     }
 
@@ -616,7 +618,7 @@ export default function ShipmentsTransfersPage() {
       const totCtns = parseInt(line.total_cartons, 10) || 0;
       const recCtns = parseInt(line.cartons_received, 10) || 0;
       if (totCtns <= 0 && recCtns <= 0) {
-        alert(
+        toast.error(
           t(
             "shipments.validationQtyRequired",
             `Row ${i + 1}: Please enter Expected or Received carton quantity greater than 0.`,
@@ -628,7 +630,7 @@ export default function ShipmentsTransfersPage() {
       const isMedicine = (line.product_type || "Medicines") !== "Promotional Articles";
       if (isMedicine) {
         if (!line.batch_number || !line.batch_number.trim()) {
-          alert(
+          toast.error(
             t(
               "shipments.validationBatchRequired",
               `Row ${i + 1}: Batch number is mandatory for medicines.`,
@@ -638,7 +640,7 @@ export default function ShipmentsTransfersPage() {
           return;
         }
         if (!line.expiry_date) {
-          alert(
+          toast.error(
             t(
               "shipments.validationExpiryRequired",
               `Row ${i + 1}: Expiry date is mandatory for medicines.`,
@@ -691,12 +693,15 @@ export default function ShipmentsTransfersPage() {
           await apiRequest(`/shipments/arrivals/${editingArrival.id}`, "PUT", editPayload);
         } catch (err) {
           if (err.status === 409 && err.code === "FINALIZED_OVERRIDE_REQUIRED") {
-            const proceed = confirm(
-              `${err.message}\n\n${t(
+            const proceed = await showConfirm({
+              title: isPt ? "Substituição de Sessão Finalizada" : "Finalized Session Override",
+              message: `${err.message}\n\n${t(
                 "shipments.audit.confirmFinalizedPrompt",
                 "Do you want to proceed with Super-Admin Finalized Override and recalculate daily reconciliation?"
-              )}`
-            );
+              )}`,
+              tone: "warning",
+              confirmLabel: isPt ? "Prosseguir" : "Proceed Override",
+            });
             if (!proceed) {
               setSavingArrival(false);
               return;
@@ -709,7 +714,7 @@ export default function ShipmentsTransfersPage() {
             throw err;
           }
         }
-        alert(
+        toast.success(
           t(
             "shipments.audit.editSuccess",
             `Shipment Arrival [${shipmentNumber}] updated cleanly with forensic audit trail.`
@@ -717,7 +722,7 @@ export default function ShipmentsTransfersPage() {
         );
       } else {
         const res = await apiRequest("/shipments/arrivals", "POST", basePayload);
-        alert(
+        toast.success(
           t(
             "shipments.arrivalLoggedSuccess",
             `Shipment Arrival [${res.shipment_number || shipmentNumber}] logged into warehouse stock!`
@@ -728,7 +733,7 @@ export default function ShipmentsTransfersPage() {
       setViewMode("hub");
       await loadData();
     } catch (err) {
-      alert((isEditMode ? "Error updating arrival: " : "Error adding arrival: ") + err.message);
+      toast.error((isEditMode ? "Error updating arrival: " : "Error adding arrival: ") + err.message);
     } finally {
       setSavingArrival(false);
     }
@@ -738,7 +743,7 @@ export default function ShipmentsTransfersPage() {
     e.preventDefault();
     if (!deleteArrivalModal) return;
     if (deleteReason.trim().length < 3) {
-      alert(t("shipments.audit.deleteReasonRequired", "Please enter a clear Deletion Reason (at least 3 characters)."));
+      toast.error(t("shipments.audit.deleteReasonRequired", "Please enter a clear Deletion Reason (at least 3 characters)."));
       return;
     }
 
@@ -752,12 +757,15 @@ export default function ShipmentsTransfersPage() {
         await apiRequest(`/shipments/arrivals/${deleteArrivalModal.id}`, "DELETE", payload);
       } catch (err) {
         if (err.status === 409 && err.code === "FINALIZED_OVERRIDE_REQUIRED") {
-          const proceed = confirm(
-            `${err.message}\n\n${t(
+          const proceed = await showConfirm({
+            title: isPt ? "Substituição de Sessão Finalizada" : "Finalized Session Override",
+            message: `${err.message}\n\n${t(
               "shipments.audit.confirmFinalizedPrompt",
               "Do you want to proceed with Super-Admin Finalized Override and recalculate daily reconciliation?"
-            )}`
-          );
+            )}`,
+            tone: "danger",
+            confirmLabel: isPt ? "Prosseguir" : "Proceed Override",
+          });
           if (!proceed) {
             setDeletingArrival(false);
             return;
@@ -771,9 +779,10 @@ export default function ShipmentsTransfersPage() {
         }
       }
       setDeleteArrivalModal(null);
+      toast.success(isPt ? "Chegada revertida com registo de auditoria." : "Shipment arrival reversed cleanly.");
       await loadData();
     } catch (err) {
-      alert("Error deleting arrival: " + err.message);
+      toast.error("Error deleting arrival: " + err.message);
     } finally {
       setDeletingArrival(false);
     }
@@ -788,7 +797,7 @@ export default function ShipmentsTransfersPage() {
       !driverName.trim() ||
       !vehiclePlate.trim()
     ) {
-      alert(t("shipments.validationAllRequired", "Please fill in all mandatory fields marked with *."));
+      toast.error(t("shipments.validationAllRequired", "Please fill in all mandatory fields marked with *."));
       return;
     }
 
@@ -802,7 +811,7 @@ export default function ShipmentsTransfersPage() {
     );
 
     if (validMedicines.length === 0 && validGifts.length === 0) {
-      alert(t("shipments.validationSelectProduct", "Please search and select at least one product."));
+      toast.error(t("shipments.validationSelectProduct", "Please search and select at least one product."));
       return;
     }
 
@@ -896,7 +905,7 @@ export default function ShipmentsTransfersPage() {
       };
       setViewTransferModal(res.transfer || newlyCreated);
     } catch (err) {
-      alert("Error creating transfer: " + err.message);
+      toast.error("Error creating transfer: " + err.message);
     }
   }
 
@@ -922,7 +931,7 @@ export default function ShipmentsTransfersPage() {
       const inp = verifyItemInputs[row.id] || { received_cartons: "", received_loose_qty: "" };
       const hasAny = inp.received_cartons !== "" || inp.received_loose_qty !== "";
       if (!hasAny) {
-        alert(
+        toast.error(
           t(
             "shipments.approveModal.fillAllVerified",
             "Please enter the verified quantity (Cartons and/or Loose; enter 0 if none) for every line item."
@@ -942,7 +951,7 @@ export default function ShipmentsTransfersPage() {
     }
 
     if (anyMismatch && verifyNotes.trim().length < 3) {
-      alert(
+      toast.error(
         t(
           "shipments.approveModal.notesRequiredMismatch",
           "Please enter Approver Verification Comments explaining the discrepancy (min 3 characters)."
@@ -958,13 +967,13 @@ export default function ShipmentsTransfersPage() {
         verification_notes: verifyNotes.trim() || null
       });
       setReviewTransferModal(null);
-      alert(
+      toast.success(
         res?.message ||
           t("shipments.transferApproved", "Transfer verified & approved! Stock added to your Arrivals column.")
       );
       loadData();
     } catch (err) {
-      alert("Approval error: " + err.message);
+      toast.error("Approval error: " + err.message);
     } finally {
       setApprovingTransfer(false);
     }
@@ -973,7 +982,7 @@ export default function ShipmentsTransfersPage() {
   // --- Excel (.xlsx) Exporters (Clean Standard Block Layout, Strict EN / PT) ---
   function exportConsolidatedArrivalsToExcel() {
     if (activeFilteredArrivals.length === 0) {
-      alert(t("shipments.noArrivalsExport", "No active shipment arrivals match the selected filter."));
+      toast.warning(t("shipments.noArrivalsExport", "No active shipment arrivals match the selected filter."));
       return;
     }
     const periodLabel = monthFilter === "all" ? (isPt ? "Todos" : "All_Months") : monthFilter;
@@ -1283,7 +1292,7 @@ export default function ShipmentsTransfersPage() {
 
   function exportConsolidatedTransfersToExcel() {
     if (filteredTransfers.length === 0) {
-      alert(t("shipments.noTransfersExport", "No inter-warehouse transfers match the selected filter."));
+      toast.warning(t("shipments.noTransfersExport", "No inter-warehouse transfers match the selected filter."));
       return;
     }
     const periodLabel = monthFilter === "all" ? (isPt ? "Todos" : "All_Months") : monthFilter;

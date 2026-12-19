@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
 import { apiRequest, API_BASE_URL } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import {
   FileSpreadsheet,
   Upload,
@@ -14,6 +15,7 @@ import {
 
 export default function BulkAliasUploadModal({ isOpen, onClose, products = [], onSuccess }) {
   const { language, t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
 
   const [file, setFile] = useState(null);
@@ -115,7 +117,13 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
       const msg = isPt
         ? `Substituir (OVERWRITE) os aliases existentes para ${matchedRows.length} produtos correspondidos? Aliases atuais destes produtos serão removidos e substituídos pelo Excel.`
         : `OVERWRITE existing aliases for ${matchedRows.length} matched products? Current aliases on those products will be replaced with the Excel sheet contents.`;
-      if (!confirm(msg)) return;
+      const ok = await showConfirm({
+        title: isPt ? "Confirmar Substituição de Aliases" : "Confirm Overwrite Aliases",
+        message: msg,
+        tone: "warning",
+        confirmLabel: isPt ? "Substituir" : "Overwrite",
+      });
+      if (!ok) return;
     }
 
     setCommitting(true);
@@ -133,7 +141,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
         })),
       };
       const res = await apiRequest("/products/aliases/commit-excel", "POST", payload);
-      alert(res.message || "Bulk aliases imported!");
+      toast.success(res.message || "Bulk aliases imported!");
       if (onSuccess) onSuccess(res);
       onClose();
     } catch (err) {

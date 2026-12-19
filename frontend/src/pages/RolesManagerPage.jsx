@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import {
   ShieldCheck,
@@ -26,6 +27,7 @@ import {
 export default function RolesManagerPage() {
   const { user } = useAuth();
   const { t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const [tab, setTab] = useState("tiles"); // 'tiles' | 'users'
   const [tilesData, setTilesData] = useState([]);
   const [availableRoles, setAvailableRoles] = useState([]);
@@ -153,28 +155,48 @@ export default function RolesManagerPage() {
       setEditingUser(null);
       loadData();
     } catch (err) {
-      alert("Error updating user: " + err.message);
+      toast.error("Error updating user: " + err.message);
     }
   }
 
   async function handleToggleUserStatus(u) {
     const nextActive = !u.is_active;
-    const actionWord = nextActive ? "ENABLE" : "DISABLE";
     const msg = nextActive
       ? `Re-enable access for '${u.full_name}' (${u.username})?`
       : `Disable access for '${u.full_name}' (${u.username})? Active sessions will be logged out immediately and historical audit records remain intact.`;
-    if (!window.confirm(msg)) return;
-    const reason = !nextActive
-      ? window.prompt(`Optional audit reason to ${actionWord.toLowerCase()} ${u.username}:`, "") || ""
-      : "";
+    let reason = "";
+    if (nextActive) {
+      const ok = await showConfirm({
+        title: "Enable User Account",
+        message: msg,
+        tone: "success",
+        confirmLabel: t("roles.enableBtn", "Enable"),
+      });
+      if (!ok) return;
+    } else {
+      const res = await showConfirm({
+        title: "Disable User Account",
+        message: msg,
+        tone: "danger",
+        confirmLabel: t("roles.disableBtn", "Disable"),
+        withInput: true,
+        inputLabel: t("roles.reasonOptional", "Audit Reason (Optional)"),
+        inputPlaceholder: `e.g. Staff resigned or role reassigned`,
+      });
+      if (!res?.confirmed) return;
+      reason = res.value || "";
+    }
     try {
       await apiRequest(`/admin/users/${u.id}/status`, "PATCH", {
         is_active: nextActive,
         reason,
       });
+      toast.success(
+        nextActive ? `User '${u.username}' enabled.` : `User '${u.username}' disabled.`
+      );
       loadData();
     } catch (err) {
-      alert("Error updating user status: " + err.message);
+      toast.error("Error updating user status: " + err.message);
     }
   }
 
@@ -185,8 +207,9 @@ export default function RolesManagerPage() {
     try {
       const updated = await apiRequest("/admin/counting-expiry-rules", "PUT", { [key]: nextVal });
       setExpiryRules(updated);
+      toast.success("Mandatory expiry governance rule updated.");
     } catch (err) {
-      alert("Error updating expiry governance setting: " + err.message);
+      toast.error("Error updating expiry governance setting: " + err.message);
     } finally {
       setSavingRules(false);
     }
@@ -209,18 +232,18 @@ export default function RolesManagerPage() {
     if (!selectedTile) return;
     try {
       await apiRequest(`/admin/tiles/${selectedTile.id}/permissions`, "PUT", selectedRoleIds);
-      alert(`Updated permissions for "${selectedTile.title}" successfully!`);
+      toast.success(`Updated permissions for "${selectedTile.title}" successfully!`);
       setSelectedTile(null);
       loadData();
     } catch (err) {
-      alert("Error saving permissions: " + err.message);
+      toast.error("Error saving permissions: " + err.message);
     }
   }
 
   async function handleCreateUser(e) {
     e.preventDefault();
     if (newUserPassword.trim().length < 6) {
-      alert("Initial password must be at least 6 characters.");
+      toast.error("Initial password must be at least 6 characters.");
       return;
     }
     try {
@@ -234,7 +257,7 @@ export default function RolesManagerPage() {
         role_id: parseInt(newUserRole, 10),
         warehouse_id: national && !parsedWh ? null : parsedWh,
       });
-      alert(`User ${newUsername} created successfully!`);
+      toast.success(`User ${newUsername} created successfully!`);
       setAddUserModal(false);
       setNewUsername("");
       setNewEmail("");
@@ -242,7 +265,7 @@ export default function RolesManagerPage() {
       setNewUserPassword("admin123");
       loadData();
     } catch (err) {
-      alert("Error creating user: " + err.message);
+      toast.error("Error creating user: " + err.message);
     }
   }
 
@@ -250,7 +273,7 @@ export default function RolesManagerPage() {
     e.preventDefault();
     if (!activeUserToReset) return;
     if (newPassword.trim().length < 6) {
-      alert("Password must be at least 6 characters long.");
+      toast.error("Password must be at least 6 characters long.");
       return;
     }
     try {
@@ -259,7 +282,7 @@ export default function RolesManagerPage() {
         force_change_on_login: forceChangeOnLogin,
         reason: resetReason.trim() || null,
       });
-      alert(
+      toast.success(
         forceChangeOnLogin
           ? `Emergency password reset for ${activeUserToReset.username} succeeded. They must set a new password on next login.`
           : `Password for ${activeUserToReset.username} reset successfully!`
@@ -270,7 +293,7 @@ export default function RolesManagerPage() {
       setForceChangeOnLogin(true);
       loadData();
     } catch (err) {
-      alert("Error resetting password: " + err.message);
+      toast.error("Error resetting password: " + err.message);
     }
   }
 

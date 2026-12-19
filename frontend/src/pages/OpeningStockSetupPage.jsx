@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest, API_BASE_URL } from "../services/api";
 import { exportToXlsx } from "../utils/exportUtils";
 import {
@@ -31,6 +32,7 @@ function getLocalTodayIso() {
 export default function OpeningStockSetupPage() {
   const { user } = useAuth();
   const { language, t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
   const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
   const dateInputRef = useRef(null);
@@ -177,7 +179,7 @@ export default function OpeningStockSetupPage() {
         unmatched: data.unmatched_rows
       });
     } catch (err) {
-      alert((isPt ? "Erro ao carregar Excel: " : "Excel upload error: ") + err.message);
+      toast.error((isPt ? "Erro ao carregar Excel: " : "Excel upload error: ") + err.message);
     } finally {
       setUploading(false);
     }
@@ -186,7 +188,7 @@ export default function OpeningStockSetupPage() {
   async function handleSave(finalizeAndLock = false) {
     if (!selectedWhId || whMeta?.opening_stock_locked) return;
     if (!openingDate) {
-      alert(isPt ? "Selecione uma data base de abertura válida." : "Please select a valid Baseline Opening Date.");
+      toast.error(isPt ? "Selecione uma data base de abertura válida." : "Please select a valid Baseline Opening Date.");
       return;
     }
 
@@ -194,7 +196,13 @@ export default function OpeningStockSetupPage() {
       const msg = isPt
         ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação aplica os saldos ao Resumo Diário e Inventário Mensal e bloqueia novas edições.`
         : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nBaselines will propagate to Daily Approx Summary and Monthly Inventory and lock against further edits.`;
-      if (!confirm(msg)) return;
+      const ok = await showConfirm({
+        title: isPt ? "Confirmar e Bloquear Estoque Inicial" : "Commit & Lock Initial Opening Stock",
+        message: msg,
+        tone: "warning",
+        confirmLabel: isPt ? "Confirmar e Bloquear" : "Commit & Lock",
+      });
+      if (!ok) return;
     }
 
     setSaving(true);
@@ -216,10 +224,10 @@ export default function OpeningStockSetupPage() {
         }))
       };
       const res = await apiRequest(`/opening-stock/${selectedWhId}/save`, "POST", payload);
-      alert(res.message || "Saved!");
+      toast.success(res.message || "Saved!");
       await Promise.all([loadStatus(), loadWarehouseSheet(selectedWhId)]);
     } catch (err) {
-      alert((isPt ? "Erro ao guardar: " : "Save error: ") + err.message);
+      toast.error((isPt ? "Erro ao guardar: " : "Save error: ") + err.message);
     } finally {
       setSaving(false);
     }
@@ -229,7 +237,7 @@ export default function OpeningStockSetupPage() {
     e.preventDefault();
     const cleanReason = unlockReason.trim();
     if (cleanReason.length < 5) {
-      alert(isPt ? "Introduza um motivo válido (mínimo 5 caracteres)." : "Please enter a valid audit reason (minimum 5 characters).");
+      toast.error(isPt ? "Introduza um motivo válido (mínimo 5 caracteres)." : "Please enter a valid audit reason (minimum 5 characters).");
       return;
     }
     setUnlocking(true);
@@ -237,10 +245,10 @@ export default function OpeningStockSetupPage() {
       const res = await apiRequest(`/opening-stock/${selectedWhId}/unlock`, "POST", { reason: cleanReason });
       setUnlockModal(false);
       setUnlockReason("");
-      alert(res.message || "Unlocked.");
+      toast.success(res.message || "Unlocked.");
       await Promise.all([loadStatus(), loadWarehouseSheet(selectedWhId)]);
     } catch (err) {
-      alert((isPt ? "Erro ao desbloquear: " : "Unlock error: ") + err.message);
+      toast.error((isPt ? "Erro ao desbloquear: " : "Unlock error: ") + err.message);
     } finally {
       setUnlocking(false);
     }
