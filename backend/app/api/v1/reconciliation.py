@@ -22,7 +22,7 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
     session = db.query(InventorySession).filter(
         InventorySession.warehouse_id == warehouse_id,
         InventorySession.audit_date == target_date
-    ).first()
+    ).order_by(InventorySession.id.asc()).first()
 
     if not session:
         session = InventorySession(

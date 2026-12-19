@@ -18,8 +18,8 @@ def run_migrations():
         print(f"[Table Create Notice] {e}")
 
     try:
-        with engine.connect() as conn:
-            if engine.dialect.name == "postgresql":
+        if engine.dialect.name == "postgresql":
+            with engine.begin() as conn:
                 conn.execute(text("""
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS shipment_number VARCHAR(50);
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
@@ -125,7 +125,11 @@ def run_migrations():
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
                     UPDATE monthly_inventory_items SET is_rectified = FALSE WHERE is_rectified IS NULL;
+                """))
 
+            # Isolate user identity/password governance columns in their own committed transaction
+            with engine.begin() as u_conn:
+                u_conn.execute(text("""
                     ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN DEFAULT FALSE;
                     ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_hash VARCHAR(255);
                     ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMPTZ;
@@ -136,7 +140,9 @@ def run_migrations():
                     ALTER TABLE users ALTER COLUMN must_change_password SET NOT NULL;
                     ALTER TABLE users ALTER COLUMN token_version SET NOT NULL;
                 """))
-                conn.execute(text("""
+
+            with engine.begin() as s_conn:
+                s_conn.execute(text("""
                     CREATE TABLE IF NOT EXISTS system_settings (
                         key VARCHAR(100) PRIMARY KEY,
                         bool_value BOOLEAN NOT NULL DEFAULT TRUE,
@@ -153,16 +159,19 @@ def run_migrations():
                     CREATE INDEX IF NOT EXISTS idx_monthly_items_cycle_prod ON monthly_inventory_items (cycle_id, product_id);
                     CREATE INDEX IF NOT EXISTS idx_api_logs_created_at ON api_logs (created_at DESC);
                 """))
-                try:
-                    conn.execute(text("""
+
+            # Isolate unique session index in its own transaction so legacy duplicate rows cannot roll back prior DDL
+            try:
+                with engine.begin() as idx_conn:
+                    idx_conn.execute(text("""
                         CREATE UNIQUE INDEX IF NOT EXISTS uq_inventory_session_wh_date
                         ON inventory_sessions (warehouse_id, audit_date);
                     """))
-                except Exception as uq_err:
-                    print(f"[Unique Session Index Notice] {uq_err}")
-                conn.commit()
-                Base.metadata.create_all(bind=engine)
-                print("Database columns verified and migrated successfully.")
+            except Exception as uq_err:
+                print(f"[Unique Session Index Notice] {uq_err}")
+
+            Base.metadata.create_all(bind=engine)
+            print("Database columns verified and migrated successfully.")
     except Exception as e:
         print(f"[Migration Notice] {e}")
 
