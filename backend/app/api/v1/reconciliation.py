@@ -14,7 +14,7 @@ from app.models.entities import (
 )
 from app.schemas.dto import SalesUpdateRequest, RemarksUpdateRequest
 from app.api.v1.inventory_cycles import CommitSalesUploadRequest
-from app.services.fefo_service import calculate_warehouse_fefo_state
+from app.services.fefo_service import calculate_warehouse_fefo_state, get_national_fefo_lots_by_product
 
 router = APIRouter(prefix="/reconciliation", tags=["Daily Reconciliation"])
 
@@ -234,17 +234,95 @@ def sync_session_calculations(db: Session, session: InventorySession):
 @router.get("/sheet")
 def get_daily_sheet(
     target_date: Optional[date] = None,
-    warehouse_id: int = None,
+    warehouse_id: Optional[str] = None,
     current_user: User = Depends(require_permission("RECONCILIATION", "VIEW")),
     db: Session = Depends(get_db)
 ):
     target_date = target_date or date.today()
-    # Determine warehouse
-    wh_id = warehouse_id if (current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id) else current_user.warehouse_id
+    is_admin = current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
+    raw_wh = str(warehouse_id or "").strip().upper()
+
+    if is_admin and raw_wh == "ALL":
+        warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).all()
+        wh_ids = [w.id for w in warehouses]
+        agg: Dict[int, Dict] = {}
+        for w in warehouses:
+            sess = get_or_create_session(db, w.id, target_date)
+            if sess.status != "INVENTORY_DONE":
+                sync_session_calculations(db, sess)
+            recs = (
+                db.query(DailyReconciliationRecord)
+                .options(joinedload(DailyReconciliationRecord.product))
+                .filter(DailyReconciliationRecord.session_id == sess.id)
+                .all()
+            )
+            for r in recs:
+                p = r.product
+                row = agg.setdefault(r.product_id, {
+                    "record_id": f"ALL-{r.product_id}",
+                    "product_id": p.id,
+                    "sku": p.sku,
+                    "product_name": p.name,
+                    "category": p.category,
+                    "units_per_carton": p.units_per_carton,
+                    "unit_price": float(p.unit_price or 0),
+                    "opening_stock": 0,
+                    "arrivals_qty": 0,
+                    "transfers_qty": 0,
+                    "sales_qty": 0,
+                    "carton_count": 0,
+                    "loose_count": 0,
+                    "display_count": 0,
+                    "required_stock": 0,
+                    "physical_stock": 0,
+                    "difference": 0,
+                    "remarks": "",
+                })
+                row["opening_stock"] += int(r.opening_stock or 0)
+                row["arrivals_qty"] += int(r.arrivals_qty or 0)
+                row["transfers_qty"] += int(r.transfers_qty or 0)
+                row["sales_qty"] += int(r.sales_qty or 0)
+                row["carton_count"] += int(r.carton_count or 0)
+                row["loose_count"] += int(r.loose_count or 0)
+                row["display_count"] += int(r.display_count or 0)
+                row["required_stock"] += int(r.required_stock or 0)
+                row["physical_stock"] += int(r.physical_stock or 0)
+                row["difference"] += int(r.difference or 0)
+
+        national_fefo = get_national_fefo_lots_by_product(db, wh_ids) if wh_ids else {}
+        result = sorted(agg.values(), key=lambda x: ((x.get("product_name") or "").lower(), x.get("sku") or ""))
+        for row in result:
+            row["expiry_lots"] = national_fefo.get(row["product_id"], [])
+
+        return {
+            "is_consolidated": True,
+            "session": {
+                "id": None,
+                "warehouse_id": "ALL",
+                "warehouse_name": "All Warehouses (Consolidated)",
+                "audit_date": str(target_date),
+                "status": "CONSOLIDATED_READONLY",
+                "finalized_at": None,
+                "monthly_reset_cycle": None,
+                "monthly_reset_date": None,
+                "monthly_reset_mode": None,
+            },
+            "records": result,
+        }
+
+    # Single-warehouse resolution
+    wh_id = None
+    if is_admin and raw_wh and raw_wh != "ALL":
+        try:
+            wh_id = int(raw_wh)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid warehouse_id '{warehouse_id}'")
+    else:
+        wh_id = current_user.warehouse_id
+
     if not wh_id:
-        # Default to Mulemba if HQ user didn't specify
-        first_wh = db.query(Warehouse).first()
-        wh_id = first_wh.id
+        first_wh = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).first()
+        wh_id = first_wh.id if first_wh else 1
 
     session = get_or_create_session(db, wh_id, target_date)
     

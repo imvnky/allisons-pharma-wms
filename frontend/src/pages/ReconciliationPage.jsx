@@ -28,13 +28,16 @@ export default function ReconciliationPage() {
   const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const isConsolidated = sheetData?.is_consolidated || activeWarehouse?.id === "ALL";
+
   useEffect(() => {
     loadSheet();
-  }, [selectedDate, activeWarehouse]);
+  }, [selectedDate, activeWarehouse?.id]);
 
   function loadSheet() {
     setLoading(true);
-    apiRequest(`/reconciliation/sheet?target_date=${selectedDate}&warehouse_id=${activeWarehouse?.id || 1}`)
+    const whId = activeWarehouse?.id || (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) ? "ALL" : 1);
+    apiRequest(`/reconciliation/sheet?target_date=${selectedDate}&warehouse_id=${whId}`)
       .then((data) => {
         setSheetData(data);
       })
@@ -108,7 +111,10 @@ export default function ReconciliationPage() {
             )}
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            {activeWarehouse?.name || "Mulemba"} • {t("reconciliation.approxSubtitle", "7 Core Ledger Columns • Daily Approx Stock Formula & Sales Excel Sync")}
+            {activeWarehouse?.code === "ALL"
+              ? t("allWarehousesConsolidated", "All Warehouses (Consolidated)")
+              : activeWarehouse?.name || "Mulemba"}{" "}
+            • {t("reconciliation.approxSubtitle", "7 Core Ledger Columns • Daily Approx Stock Formula & Sales Excel Sync")}
           </p>
         </div>
 
@@ -124,7 +130,7 @@ export default function ReconciliationPage() {
             />
           </div>
 
-          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && (
+          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && !isConsolidated && (
             <button
               onClick={() => setShowSalesUploadModal(true)}
               className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -142,7 +148,7 @@ export default function ReconciliationPage() {
             <span>{isPt ? "Imprimir / PDF" : t("common.printPdf", "Print / PDF")}</span>
           </button>
 
-          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") && (
+          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") && !isConsolidated && (
             <button
               onClick={() => setFinalizeModal(true)}
               className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -153,6 +159,17 @@ export default function ReconciliationPage() {
           )}
         </div>
       </div>
+
+      {/* Consolidated Scope Notice */}
+      {isConsolidated && (
+        <div className="shrink-0 p-3 rounded-2xl bg-amber-50 border border-amber-200 text-xs text-amber-900 flex items-center justify-between gap-3">
+          <span>
+            {isPt
+              ? "Vista Consolidada (Todos os Armazéns) — Somente leitura. Selecione um armazém específico na barra superior para carregar Vendas Diárias (Excel) ou finalizar a sessão."
+              : "Consolidated View (All Warehouses) — Read-only mode. Select a specific warehouse from the top bar to upload Daily Sales Excel or finalize the audit session."}
+          </span>
+        </div>
+      )}
 
       {/* Formula Guide Callout Pill */}
       <div className="shrink-0 p-3.5 rounded-2xl bg-indigo-50/60 border border-indigo-100 text-xs text-slate-700 flex flex-col md:flex-row md:items-center justify-between gap-3">
@@ -175,7 +192,11 @@ export default function ReconciliationPage() {
             {records.length} <span className="text-xs font-semibold text-slate-400">{t("common.skus", "SKUs")}</span>
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">
-            {loading ? t("common.loading", "Loading...") : activeWarehouse?.name || "Mulemba"}
+            {loading
+              ? t("common.loading", "Loading...")
+              : activeWarehouse?.code === "ALL"
+              ? t("allWarehousesConsolidated", "All Warehouses (Consolidated)")
+              : activeWarehouse?.name || "Mulemba"}
           </div>
         </div>
 

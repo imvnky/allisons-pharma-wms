@@ -50,6 +50,15 @@ export default function Navbar({ currentView, setCurrentView }) {
   ]);
   const [notifications, setNotifications] = useState([]);
 
+  const isAdminUser = user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN";
+  const allWarehousesLabel = t("allWarehousesConsolidated", "All Warehouses (Consolidated)");
+  const allWarehousesOption = {
+    id: "ALL",
+    code: "ALL",
+    name: allWarehousesLabel,
+  };
+  const dropdownWarehouses = isAdminUser ? [allWarehousesOption, ...warehouses] : warehouses;
+
   useEffect(() => {
     apiRequest("/admin/warehouses")
       .then((list) => {
@@ -67,35 +76,38 @@ export default function Navbar({ currentView, setCurrentView }) {
       setNotifications([]);
       return;
     }
-    const whId = activeWarehouse?.id || user?.warehouse?.id || 1;
+    const whId = activeWarehouse?.id || user?.warehouse?.id || (isAdminUser ? "ALL" : 1);
     Promise.all([
       apiRequest(`/alerts/differences?warehouse_id=${whId}`).catch(() => null),
-      apiRequest(`/alerts/near-expiry?warehouse_id=${whId}&days_threshold=90`).catch(() => null),
+      apiRequest(`/alerts/near-expiry?warehouse_id=${whId}&months=8`).catch(() => null),
     ]).then(([diffRes, expRes]) => {
       const items = [];
       const nearItems = expRes?.items || [];
       const diffItems = diffRes?.items || [];
+      const isPt = language === "pt";
       for (const b of nearItems.slice(0, 3)) {
+        const whPrefix = b.warehouse_name ? `${b.warehouse_name.split(" ")[0]} • ` : "";
         items.push({
-          id: `exp-${b.id}`,
-          title: `Near Expiry (${b.days_remaining}d)`,
-          desc: `${b.product_name} • ${b.units} units remaining`,
+          id: `exp-${b.warehouse_id || ""}-${b.id}`,
+          title: isPt ? `Validade Próxima (${b.days_remaining}d)` : `Near Expiry (${b.days_remaining}d)`,
+          desc: `${whPrefix}${b.product_name} • ${b.units ?? b.remaining_units ?? 0} ${t("common.units", "units")}`,
           time: b.expiry_date || "",
-          type: b.days_remaining <= 30 ? "urgent" : "warning",
+          type: b.expiry_tier === "RED_3M" ? "urgent" : "warning",
         });
       }
       for (const d of diffItems.slice(0, 3)) {
+        const whPrefix = d.warehouse_name ? `${d.warehouse_name.split(" ")[0]} • ` : "";
         items.push({
-          id: `diff-${d.record_id}`,
-          title: "Stock Discrepancy",
-          desc: `${d.product_name} (${d.difference > 0 ? `+${d.difference}` : d.difference} units)`,
-          time: diffRes?.warehouse_name || "",
+          id: `diff-${d.warehouse_id || ""}-${d.record_id}`,
+          title: isPt ? "Discrepância de Estoque" : "Stock Discrepancy",
+          desc: `${whPrefix}${d.product_name} (${d.difference > 0 ? `+${d.difference}` : d.difference} ${t("common.units", "units")})`,
+          time: d.warehouse_name || diffRes?.warehouse_name || "",
           type: "urgent",
         });
       }
       setNotifications(items);
     });
-  }, [user?.id, activeWarehouse?.id]);
+  }, [user?.id, activeWarehouse?.id, language]);
 
   // Global Keyboard Shortcut (Cmd+K / Ctrl+K)
   useEffect(() => {
@@ -234,7 +246,9 @@ export default function Navbar({ currentView, setCurrentView }) {
           >
             <MapPin className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
             <span className="truncate max-w-[140px] sm:max-w-[180px]">
-              {activeWarehouse?.name || "Mulemba"}
+              {activeWarehouse?.id === "ALL"
+                ? allWarehousesLabel
+                : activeWarehouse?.name || warehouses[0]?.name || "Mulemba"}
             </span>
             {(user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && (
               <ChevronDown className="w-3 h-3 text-slate-400 ml-0.5" />
@@ -246,18 +260,18 @@ export default function Navbar({ currentView, setCurrentView }) {
               <div className="px-3.5 py-1.5 text-[10px] font-bold text-slate-400 uppercase tracking-wider">
                 {t("warehouseScope", "Select Warehouse Scope")}
               </div>
-              {warehouses.map((wh) => (
+              {dropdownWarehouses.map((wh) => (
                 <button
                   key={wh.id}
                   onClick={() => {
                     setActiveWarehouse(wh);
                     setShowWhMenu(false);
                   }}
-                  className="w-full text-left px-3.5 py-2 text-xs hover:bg-indigo-50/70 flex items-center justify-between font-medium text-slate-700 transition-colors"
+                  className="w-full text-left px-3.5 py-2 text-xs hover:bg-indigo-50/70 flex items-center justify-between font-medium text-slate-700 transition-colors cursor-pointer"
                 >
                   <div className="flex items-center gap-2">
-                    <MapPin className="w-3.5 h-3.5 text-slate-400" />
-                    <span>{wh.name}</span>
+                    <MapPin className={`w-3.5 h-3.5 ${wh.id === "ALL" ? "text-indigo-600" : "text-slate-400"}`} />
+                    <span className={wh.id === "ALL" ? "font-bold text-indigo-900" : ""}>{wh.name}</span>
                   </div>
                   {activeWarehouse?.id === wh.id && <Check className="w-3.5 h-3.5 text-indigo-600" />}
                 </button>
@@ -305,7 +319,9 @@ export default function Navbar({ currentView, setCurrentView }) {
               <div className="space-y-2 max-h-64 overflow-y-auto">
                 {notifications.length === 0 ? (
                   <div className="py-6 text-center text-[11px] text-slate-400">
-                    No active discrepancy or near-expiry alerts.
+                    {language === "pt"
+                      ? "Sem alertas ativos de discrepâncias ou validades."
+                      : "No active discrepancy or near-expiry alerts."}
                   </div>
                 ) : (
                   notifications.map((n) => (

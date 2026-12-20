@@ -12,6 +12,7 @@ export const translations = {
     "warehouse": "Warehouse",
     "warehouses": "Warehouses",
     "allWarehouses": "All Warehouses",
+    "allWarehousesConsolidated": "All Warehouses (Consolidated)",
     "warehouseScope": "Select Warehouse Scope",
     "nationalScope": "National (HQ All Angola)",
     "branch": "Branch",
@@ -89,7 +90,9 @@ export const translations = {
       "saving": "Saving...",
       "deleting": "Reversing...",
       "remove": "Remove",
-      "reason": "Reason"
+      "reason": "Reason",
+      "total": "Total",
+      "refresh": "Refresh Live Metrics"
     },
     "nav": {
       "dashboardsSection": "DASHBOARDS",
@@ -150,6 +153,19 @@ export const translations = {
       "floorTerminal": "Floor Terminal",
       "physicalStockCounted": "Physical Stock Counted",
       "acrossBreakdown": "Across cartons, loose, & showcase display",
+      "acrossAllWarehouses": "Consolidated across all warehouses",
+      "verifiedFloorTotals": "Verified floor count totals",
+      "allBranchesCombined": "Combined branch completion",
+      "branchAuditCycle": "Active branch daily status",
+      "dailySalesUploadedTitle": "Daily Sales Sheet",
+      "uploadedLabel": "Uploaded",
+      "uploadedDone": "Done",
+      "pendingUpload": "Pending",
+      "nearExpiryTitle": "Near Expiry Products",
+      "nearExpirySubtitle": "Color-coded shelf life alerts across active FEFO batches",
+      "totalHqTab": "Total HQ",
+      "discrepanciesTitle": "Stock Discrepancies",
+      "discrepanciesSubtitle": "Active variances between physical count & book stock",
       "auditProgress": "Audit Progress",
       "auditInProgress": "Audit In Progress",
       "inventoryReconciled": "Inventory Reconciled",
@@ -955,6 +971,7 @@ export const translations = {
       "addAnotherExpiry": "Add another expiry lot"
     },
     "monthlyInventory": {
+      "title": "Monthly Physical Inventory",
       "startAllWarehouses": "Start All Warehouses",
       "stopAllWarehouses": "Stop All Warehouses",
       "loadingCycles": "Loading warehouse inventory cycles...",
@@ -1018,6 +1035,7 @@ export const translations = {
     "warehouse": "Armazém",
     "warehouses": "Armazéns",
     "allWarehouses": "Todos os Armazéns",
+    "allWarehousesConsolidated": "Todos os Armazéns (Consolidado)",
     "warehouseScope": "Selecionar Âmbito do Armazém",
     "nationalScope": "Nacional (Sede - Toda Angola)",
     "branch": "Filial / Delegação",
@@ -1095,7 +1113,9 @@ export const translations = {
       "saving": "A guardar...",
       "deleting": "A reverter...",
       "remove": "Remover",
-      "reason": "Motivo"
+      "reason": "Motivo",
+      "total": "Total",
+      "refresh": "Atualizar Métricas ao Vivo"
     },
     "nav": {
       "dashboardsSection": "PAINÉIS DE CONTROLO",
@@ -1156,6 +1176,19 @@ export const translations = {
       "floorTerminal": "Terminal no Terreno",
       "physicalStockCounted": "Estoque Físico Contado",
       "acrossBreakdown": "Distribuição entre caixas fechadas, unidades avulsas e vitrine",
+      "acrossAllWarehouses": "Consolidado entre todos os armazéns",
+      "verifiedFloorTotals": "Totais verificados no terreno",
+      "allBranchesCombined": "Conclusão combinada das filiais",
+      "branchAuditCycle": "Estado diário do armazém",
+      "dailySalesUploadedTitle": "Mapa de Vendas Diário",
+      "uploadedLabel": "Carregado",
+      "uploadedDone": "Feito",
+      "pendingUpload": "Pendente",
+      "nearExpiryTitle": "Produtos Próximos da Validade",
+      "nearExpirySubtitle": "Alertas de validade por cor nos lotes FEFO ativos",
+      "totalHqTab": "Total Sede",
+      "discrepanciesTitle": "Discrepâncias de Estoque",
+      "discrepanciesSubtitle": "Diferenças ativas entre contagem física e razão",
       "auditProgress": "Progresso da Auditoria",
       "auditInProgress": "Auditoria em Andamento",
       "inventoryReconciled": "Inventário Reconciliado",
@@ -1961,6 +1994,7 @@ export const translations = {
       "addAnotherExpiry": "Adicionar outro lote de validade"
     },
     "monthlyInventory": {
+      "title": "Inventário Físico Mensal",
       "startAllWarehouses": "Iniciar Todos os Armazéns",
       "stopAllWarehouses": "Parar Todos os Armazéns",
       "loadingCycles": "A carregar ciclos de inventário dos armazéns...",

@@ -3,6 +3,12 @@ import { apiRequest } from "../services/api";
 
 const AuthContext = createContext();
 
+const ALL_WAREHOUSES_SCOPE = {
+  id: "ALL",
+  code: "ALL",
+  name: "All Warehouses (Consolidated)",
+};
+
 export function AuthProvider({ children }) {
   const [user, setUser] = useState(null);
   const [token, setToken] = useState(localStorage.getItem("allisons_token"));
@@ -21,8 +27,8 @@ export function AuthProvider({ children }) {
       if (data.user.warehouse) {
         setActiveWarehouse(data.user.warehouse);
       } else {
-        // HQ or Super Admin without assigned warehouse defaults to Mulemba or national view
-        setActiveWarehouse({ id: 1, code: "MULEMBA", name: "Mulemba Warehouse (Luanda North)" });
+        // HQ or Super Admin defaults to All Warehouses (Consolidated) view
+        setActiveWarehouse(ALL_WAREHOUSES_SCOPE);
       }
       return data;
     } catch (err) {
@@ -78,7 +84,7 @@ export function AuthProvider({ children }) {
           if (data.user.warehouse) {
             setActiveWarehouse(data.user.warehouse);
           } else {
-            setActiveWarehouse({ id: 1, code: "MULEMBA", name: "Mulemba Warehouse (Luanda North)" });
+            setActiveWarehouse(ALL_WAREHOUSES_SCOPE);
           }
         } else {
           logout();

@@ -358,7 +358,7 @@ export default function MonthlyInventoryPage() {
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <ClipboardCheck className="w-5 h-5 text-indigo-600" />
-              <span>Monthly Physical Inventory</span>
+              <span>{t("monthlyInventory.title", isPt ? "Inventário Físico Mensal" : "Monthly Physical Inventory")}</span>
             </h1>
             <span
               className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
@@ -367,11 +367,19 @@ export default function MonthlyInventoryPage() {
                   : "bg-slate-100 text-slate-600 border-slate-200"
               }`}
             >
-              {cycleStatus?.any_active ? "CYCLE ACTIVE" : "CYCLE CLOSED"}
+              {cycleStatus?.any_active
+                ? isPt
+                  ? "CICLO ATIVO"
+                  : "CYCLE ACTIVE"
+                : isPt
+                ? "CICLO FECHADO"
+                : "CYCLE CLOSED"}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Once-a-month physical warehouse audit controlled by Super Admin / HQ Admin toggle, with Monthly Sales Excel reconciliation.
+            {isPt
+              ? "Auditoria física mensal de armazém controlada por Super Admin / Admin HQ, com reconciliação de Vendas Mensais via Excel."
+              : "Once-a-month physical warehouse audit controlled by Super Admin / HQ Admin toggle, with Monthly Sales Excel reconciliation."}
           </p>
         </div>
 

@@ -24,15 +24,22 @@ export default function AlertsPage() {
   const [tab, setTab] = useState("diff"); // 'diff' | 'expiry'
   const [differences, setDifferences] = useState([]);
   const [nearExpiry, setNearExpiry] = useState([]);
-  const [expiryThreshold, setExpiryThreshold] = useState(90);
+  const [tierCounts, setTierCounts] = useState({ red_3m: 0, orange_6m: 0, yellow_8m: 0, total: 0 });
+  const [expiryMonths, setExpiryMonths] = useState(8);
+  const isConsolidated = activeWarehouse?.id === "ALL";
 
   useEffect(() => {
-    const whParam = activeWarehouse?.id ? `warehouse_id=${activeWarehouse.id}` : "";
-    const diffUrl = whParam ? `/alerts/differences?${whParam}` : "/alerts/differences";
-    const expUrl = `/alerts/near-expiry?days_threshold=${expiryThreshold}${whParam ? `&${whParam}` : ""}`;
-    apiRequest(diffUrl).then((d) => setDifferences(d.items || [])).catch(console.log);
-    apiRequest(expUrl).then((d) => setNearExpiry(d.items || [])).catch(console.log);
-  }, [activeWarehouse?.id, expiryThreshold]);
+    const whId = activeWarehouse?.id || (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) ? "ALL" : 1);
+    const diffUrl = `/alerts/differences?warehouse_id=${whId}`;
+    const expUrl = `/alerts/near-expiry?months=${expiryMonths}&warehouse_id=${whId}`;
+    apiRequest(diffUrl).then((d) => setDifferences(d?.items || [])).catch(console.log);
+    apiRequest(expUrl)
+      .then((d) => {
+        setNearExpiry(d?.items || []);
+        setTierCounts(d?.tier_counts || { red_3m: 0, orange_6m: 0, yellow_8m: 0, total: (d?.items || []).length });
+      })
+      .catch(console.log);
+  }, [activeWarehouse?.id, expiryMonths, user?.role?.code]);
 
   const totalFinancialImpact = differences.reduce(
     (acc, d) => acc + (d.financial_impact_usd || 0),
@@ -50,7 +57,11 @@ export default function AlertsPage() {
               <span>{t("alerts.title", "Quality & Discrepancy Alerts")}</span>
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
-              {activeWarehouse?.name || "Mulemba"}
+              {activeWarehouse?.code === "ALL"
+                ? isPt
+                  ? "Todos os Armazéns (Consolidado)"
+                  : "All Warehouses (Consolidated)"
+                : activeWarehouse?.name || "Mulemba"}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
@@ -103,17 +114,27 @@ export default function AlertsPage() {
         </div>
 
         <div className="bento-card p-4">
-          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t("alerts.kpiUnder30", "Batches Under 30 Days")}</div>
+          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            {isPt ? "Crítico ≤ 3 Meses (Vermelho)" : "Critical ≤ 3 Months (Red)"}
+          </div>
           <div className="text-2xl font-black text-rose-600 mt-1">
-            {nearExpiry.filter((e) => e.days_remaining <= 30).length} Batches
+            {tierCounts.red_3m} {isPt ? "Lotes" : "Batches"}
           </div>
           <div className="text-[10px] text-slate-500 mt-0.5">{t("alerts.kpiUrgentClearance", "Urgent clearance or return")}</div>
         </div>
 
         <div className="bento-card p-4">
-          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">{t("alerts.kpiUnder90", "Batches Under 90 Days")}</div>
-          <div className="text-2xl font-black text-amber-600 mt-1">{nearExpiry.length} Batches</div>
-          <div className="text-[10px] text-slate-500 mt-0.5">{t("alerts.kpiHospitalPriority", "Eligible for hospital prioritization")}</div>
+          <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
+            {isPt ? "Atenção ≤ 8 Meses (Laranja / Amarelo)" : `Expiring ≤ ${expiryMonths} Months`}
+          </div>
+          <div className="text-2xl font-black text-orange-600 mt-1">
+            {nearExpiry.length} {isPt ? "Lotes" : "Batches"}
+          </div>
+          <div className="text-[10px] text-slate-500 mt-0.5">
+            {isPt
+              ? `${tierCounts.orange_6m} Laranja (3-6m) • ${tierCounts.yellow_8m} Amarelo (6-8m)`
+              : `${tierCounts.orange_6m} Orange (3-6m) • ${tierCounts.yellow_8m} Yellow (6-8m)`}
+          </div>
         </div>
       </div>
 
@@ -126,7 +147,7 @@ export default function AlertsPage() {
                 {t("alerts.variancesTitle", "Active Product Variances (Physical Count ≠ Required Stock)")}
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
-                {t("alerts.variancesSubtitle", `Discrepancies flagged during today's audit cycle at ${activeWarehouse?.name}`, { wh: activeWarehouse?.name })}
+                {t("alerts.variancesSubtitle", `Discrepancies flagged during today's audit cycle at ${isConsolidated ? t("allWarehousesConsolidated", "All Warehouses (Consolidated)") : activeWarehouse?.name}`, { wh: isConsolidated ? t("allWarehousesConsolidated", "All Warehouses (Consolidated)") : activeWarehouse?.name })}
               </p>
             </div>
             <span className="text-[11px] font-bold text-rose-700 bg-rose-100 px-3 py-1 rounded-full border border-rose-200">
@@ -138,6 +159,7 @@ export default function AlertsPage() {
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                  {isConsolidated && <th className="py-3 px-4">{t("warehouse", "Warehouse")}</th>}
                   <th className="py-3 px-4">{t("alerts.colsDifferences.sku", "SKU")}</th>
                   <th className="py-3 px-4">{t("alerts.colsDifferences.nameCategory", "Product Name & Category")}</th>
                   <th className="py-3 px-4 min-w-[160px]">{t("common.expiryFefo", "Expiry (FEFO)")}</th>
@@ -152,13 +174,18 @@ export default function AlertsPage() {
               <tbody className="divide-y divide-slate-100 text-slate-700">
                 {differences.length === 0 ? (
                   <tr>
-                    <td colSpan="9" className="p-8 text-center text-slate-400">
+                    <td colSpan={isConsolidated ? 10 : 9} className="p-8 text-center text-slate-400">
                       {t("alerts.noDifferences", "🎉 No discrepancies detected! All physical counts match required stock perfectly.")}
                     </td>
                   </tr>
                 ) : (
                   differences.map((d) => (
-                    <tr key={d.record_id} className="hover:bg-slate-50/70 transition-colors">
+                    <tr key={`${d.warehouse_id || 0}-${d.record_id}`} className="hover:bg-slate-50/70 transition-colors">
+                      {isConsolidated && (
+                        <td className="py-3 px-4 font-bold text-indigo-700 whitespace-nowrap">
+                          {(d.warehouse_name || "").split(" ")[0]}
+                        </td>
+                      )}
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">{d.sku}</td>
                       <td className="py-3 px-4">
                         <div className="font-bold text-slate-900">{d.product_name}</div>
@@ -181,7 +208,7 @@ export default function AlertsPage() {
                               : "bg-emerald-50 text-emerald-700 border-emerald-200"
                           }`}
                         >
-                          {d.difference > 0 ? `+${d.difference}` : d.difference} Units
+                          {d.difference > 0 ? `+${d.difference}` : d.difference} {isPt ? "Unidades" : "Units"}
                         </span>
                       </td>
                       <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
@@ -207,31 +234,44 @@ export default function AlertsPage() {
       {/* TAB 2: Near Expiry Goods */}
       {tab === "expiry" && (
         <div className="space-y-4">
-          <div className="flex items-center gap-2">
-            <span className="text-xs font-bold text-slate-500">{t("alerts.colsExpiry.urgencyHorizon", "Urgency Horizon:")}</span>
-            {[30, 60, 90, 180].map((days) => (
-              <button
-                key={days}
-                onClick={() => setExpiryThreshold(days)}
-                className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
-                  expiryThreshold === days
-                    ? "bg-slate-900 text-white shadow-2xs"
-                    : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
-                }`}
-              >
-                {t("alerts.colsExpiry.ltDays", `< ${days} Days`, { days })}
-              </button>
-            ))}
+          <div className="flex flex-wrap items-center justify-between gap-3">
+            <div className="flex items-center gap-2">
+              <span className="text-xs font-bold text-slate-500">{t("alerts.colsExpiry.urgencyHorizon", "Expiry Window:")}</span>
+              {[8, 6, 3].map((m) => (
+                <button
+                  key={m}
+                  onClick={() => setExpiryMonths(m)}
+                  className={`px-3 py-1.5 rounded-xl text-xs font-bold transition-all cursor-pointer ${
+                    expiryMonths === m
+                      ? "bg-slate-900 text-white shadow-2xs"
+                      : "bg-white border border-slate-200 text-slate-600 hover:bg-slate-50"
+                  }`}
+                >
+                  {isPt ? `Antes de ${m} Meses` : `Before ${m} Months`}
+                </button>
+              ))}
+            </div>
+            <div className="flex items-center gap-2 text-[11px] font-bold">
+              <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200">≤ 3m ({tierCounts.red_3m})</span>
+              <span className="px-2 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200">3–6m ({tierCounts.orange_6m})</span>
+              <span className="px-2 py-0.5 rounded-full bg-yellow-50 text-yellow-800 border border-yellow-300">6–8m ({tierCounts.yellow_8m})</span>
+            </div>
           </div>
 
           <div className="bento-card overflow-hidden">
             <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-amber-50/40">
               <div>
                 <h2 className="text-xs font-bold text-amber-900 uppercase tracking-wider">
-                  Batches Expiring Within {expiryThreshold} Days
+                  {isPt ? `Lotes a Expirar Antes de ${expiryMonths} Meses` : `Products Expiring Before ${expiryMonths} Months`}
                 </h2>
                 <p className="text-[11px] text-slate-500 mt-0.5">
-                  Proactive expiry management for pharmaceuticals in {activeWarehouse?.name}
+                  {isPt
+                    ? `Gestão proativa de validade para produtos farmacêuticos em ${
+                        activeWarehouse?.code === "ALL" ? "Todos os Armazéns" : activeWarehouse?.name
+                      }`
+                    : `Proactive expiry management for pharmaceuticals in ${
+                        activeWarehouse?.code === "ALL" ? "All Warehouses" : activeWarehouse?.name
+                      }`}
                 </p>
               </div>
               <span className="text-[11px] font-bold text-amber-800 bg-amber-100 border border-amber-200 px-3 py-1 rounded-full">
@@ -243,6 +283,7 @@ export default function AlertsPage() {
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                    {isConsolidated && <th className="py-3 px-4">{t("warehouse", "Warehouse")}</th>}
                     <th className="py-3 px-4">{t("alerts.colsDifferences.sku", "SKU")}</th>
                     <th className="py-3 px-4">{t("alerts.colsExpiry.medicineFormulation", "Medicine & Formulation")}</th>
                     <th className="py-3 px-4">{t("alerts.colsExpiry.batchNo", "Batch #")}</th>
@@ -255,15 +296,47 @@ export default function AlertsPage() {
                 <tbody className="divide-y divide-slate-100 text-slate-700">
                   {nearExpiry.length === 0 ? (
                     <tr>
-                      <td colSpan="7" className="p-8 text-center text-slate-400">
-                        {t("alerts.colsExpiry.zeroExpiring", `🛡️ Zero batches expiring within ${expiryThreshold} days! Warehouse catalog is within safe shelf life.`, { days: expiryThreshold })}
+                      <td colSpan={isConsolidated ? 8 : 7} className="p-8 text-center text-slate-400">
+                        {isPt
+                          ? `Nenhum lote a expirar nos próximos ${expiryMonths} meses.`
+                          : `Zero batches expiring within the next ${expiryMonths} months.`}
                       </td>
                     </tr>
                   ) : (
                     nearExpiry.map((item, idx) => {
-                      const isCritical = item.days_remaining <= 30;
+                      const tier = item.expiry_tier || (item.days_remaining <= 92 ? "RED_3M" : item.days_remaining <= 183 ? "ORANGE_6M" : "YELLOW_8M");
+                      const badgeCls =
+                        tier === "RED_3M"
+                          ? "bg-rose-50 text-rose-700 border-rose-300"
+                          : tier === "ORANGE_6M"
+                          ? "bg-orange-50 text-orange-700 border-orange-300"
+                          : "bg-yellow-50 text-yellow-800 border-yellow-300";
+                      const actionCls =
+                        tier === "RED_3M"
+                          ? "bg-rose-100 text-rose-800 border-rose-300"
+                          : tier === "ORANGE_6M"
+                          ? "bg-orange-100 text-orange-800 border-orange-300"
+                          : "bg-yellow-100 text-yellow-900 border-yellow-300";
+                      const actionLabel =
+                        tier === "RED_3M"
+                          ? isPt
+                            ? "Crítico (≤ 3m) • Despacho Urgente"
+                            : "Critical (≤ 3m) • Urgent Dispatch"
+                          : tier === "ORANGE_6M"
+                          ? isPt
+                            ? "Alto (3–6m) • Priorizar FEFO"
+                            : "High (3–6m) • Prioritize FEFO"
+                          : isPt
+                          ? "Monitorar (6–8m) • Lista de Observação"
+                          : "Monitor (6–8m) • Watchlist";
+                      const unitCount = item.units ?? item.remaining_units ?? item.quantity ?? 0;
                       return (
-                        <tr key={idx} className="hover:bg-slate-50/70 transition-colors">
+                        <tr key={`${item.warehouse_id || 0}-${item.id || idx}`} className="hover:bg-slate-50/70 transition-colors">
+                          {isConsolidated && (
+                            <td className="py-3 px-4 font-bold text-indigo-700 whitespace-nowrap">
+                              {(item.warehouse_name || "").split(" ")[0]}
+                            </td>
+                          )}
                           <td className="py-3 px-4 font-mono font-bold text-slate-900">{item.sku}</td>
                           <td className="py-3 px-4">
                             <div className="font-bold text-slate-900">{item.product_name}</div>
@@ -272,28 +345,16 @@ export default function AlertsPage() {
                           <td className="py-3 px-4 font-mono font-bold text-indigo-700">{item.batch_number}</td>
                           <td className="py-3 px-4 font-mono font-semibold text-slate-600">{formatExpiryMonthYear(item.expiry_date)}</td>
                           <td className="py-3 px-4 text-center">
-                            <span
-                              className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${
-                                isCritical
-                                  ? "bg-rose-50 text-rose-700 border-rose-200"
-                                  : "bg-amber-50 text-amber-700 border-amber-200"
-                              }`}
-                            >
+                            <span className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold border ${badgeCls}`}>
                               {item.days_remaining} {t("alerts.colsExpiry.daysLeft", "days left")}
                             </span>
                           </td>
                           <td className="py-3 px-4 text-right font-mono font-bold text-slate-900">
-                            {item.quantity?.toLocaleString()} units
+                            {unitCount.toLocaleString()} {t("common.units", "units")}
                           </td>
                           <td className="py-3 px-4 text-center">
-                            <span
-                              className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${
-                                isCritical
-                                  ? "bg-rose-100 text-rose-800 border-rose-300"
-                                  : "bg-indigo-50 text-indigo-700 border-indigo-200"
-                              }`}
-                            >
-                              {isCritical ? "Quarantine / Return" : "Prioritize Dispensing"}
+                            <span className={`px-2.5 py-1 rounded-lg text-[10px] font-bold border ${actionCls}`}>
+                              {actionLabel}
                             </span>
                           </td>
                         </tr>

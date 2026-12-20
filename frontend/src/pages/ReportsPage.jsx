@@ -108,10 +108,21 @@ export default function ReportsPage() {
     }
   }
 
-  async function handleViewCycleSheet(cycleId) {
-    setLoadingSheetId(cycleId);
+  async function _fetchCycleSheetPayload(cycleOrId) {
+    if (typeof cycleOrId === "object" && cycleOrId !== null) {
+      if (cycleOrId.is_consolidated || String(cycleOrId.cycle_id || "").startsWith("ALL-")) {
+        return apiRequest(`/reports/ALL/physical-inventories/${cycleOrId.cycle_month}/sheet`);
+      }
+      return apiRequest(`/inventory-cycles/${cycleOrId.cycle_id}/sheet`);
+    }
+    return apiRequest(`/inventory-cycles/${cycleOrId}/sheet`);
+  }
+
+  async function handleViewCycleSheet(cycleOrId) {
+    const cid = typeof cycleOrId === "object" ? cycleOrId.cycle_id : cycleOrId;
+    setLoadingSheetId(cid);
     try {
-      const res = await apiRequest(`/inventory-cycles/${cycleId}/sheet`);
+      const res = await _fetchCycleSheetPayload(cycleOrId);
       setViewSheetModal(res);
     } catch (err) {
       toast.error((isPt ? "Erro ao carregar folha: " : "Failed to load sheet: ") + err.message);
@@ -123,7 +134,7 @@ export default function ReportsPage() {
   async function handleExportCycleExcel(cycleSummary) {
     setExportingCycleId(cycleSummary.cycle_id);
     try {
-      const sheet = await apiRequest(`/inventory-cycles/${cycleSummary.cycle_id}/sheet`);
+      const sheet = await _fetchCycleSheetPayload(cycleSummary);
       const S = XLSX_STYLE;
       const whName = sheet.cycle?.warehouse_name || cycleSummary.warehouse_name || "Warehouse";
       const code = sheet.cycle?.cycle_code || cycleSummary.cycle_code;
@@ -352,7 +363,7 @@ export default function ReportsPage() {
           <span>{t("common.loading", "Loading...")}</span>
         </div>
       ) : (
-        <div className={`grid grid-cols-1 ${warehouses.length > 1 ? "md:grid-cols-3" : "md:grid-cols-1 max-w-md"} gap-4`}>
+        <div className={`grid grid-cols-1 ${warehouses.length > 3 ? "md:grid-cols-2 lg:grid-cols-4" : warehouses.length > 1 ? "md:grid-cols-3" : "md:grid-cols-1 max-w-md"} gap-4`}>
           {warehouses.map((w) => {
             const selected = w.warehouse_id === selectedWhId;
             return (
@@ -375,7 +386,11 @@ export default function ReportsPage() {
                     >
                       <Building2 className="w-4 h-4" />
                     </span>
-                    <span>{w.warehouse_name}</span>
+                    <span>
+                      {w.warehouse_code === "ALL" || w.is_consolidated
+                        ? t("allWarehousesConsolidated", w.warehouse_name)
+                        : w.warehouse_name}
+                    </span>
                   </div>
                   {selected && (
                     <span className="px-2 py-0.5 rounded-full bg-indigo-600 text-white text-[10px] font-black uppercase">
@@ -404,7 +419,11 @@ export default function ReportsPage() {
           <div className="px-4 py-3 bg-slate-900 text-white flex flex-wrap items-center justify-between gap-3 text-xs">
             <div className="flex items-center gap-2 font-black tracking-wide">
               <Building2 className="w-4 h-4 text-indigo-300" />
-              <span>{selectedWh.warehouse_name}</span>
+              <span>
+                {selectedWh.warehouse_code === "ALL" || selectedWh.is_consolidated
+                  ? t("allWarehousesConsolidated", selectedWh.warehouse_name)
+                  : selectedWh.warehouse_name}
+              </span>
               <span className="px-2 py-0.5 rounded bg-white/10 font-mono text-[10px] text-indigo-200">
                 {selectedWh.warehouse_code}
               </span>
@@ -530,7 +549,7 @@ export default function ReportsPage() {
                               <button
                                 type="button"
                                 disabled={loadingSheetId === c.cycle_id}
-                                onClick={() => handleViewCycleSheet(c.cycle_id)}
+                                onClick={() => handleViewCycleSheet(c)}
                                 className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 hover:text-indigo-700 text-slate-700 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
                               >
                                 <Eye className="w-3.5 h-3.5" />
@@ -696,7 +715,10 @@ export default function ReportsPage() {
                 <h3 className="text-base font-black text-slate-900 flex items-center gap-2 flex-wrap">
                   <ClipboardCheck className="w-4 h-4 text-indigo-600" />
                   <span>
-                    {viewSheetModal.cycle?.warehouse_name} — {viewSheetModal.cycle?.cycle_code}
+                    {viewSheetModal.cycle?.warehouse_id === "ALL"
+                      ? t("allWarehousesConsolidated", viewSheetModal.cycle.warehouse_name)
+                      : viewSheetModal.cycle?.warehouse_name}{" "}
+                    — {viewSheetModal.cycle?.cycle_code}
                   </span>
                   <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 border border-slate-200 text-[10px] font-bold">
                     {viewSheetModal.cycle?.cycle_month} ({formatShortDate(viewSheetModal.cycle?.period_start_date)} &rarr;{" "}

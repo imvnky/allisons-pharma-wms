@@ -346,12 +346,18 @@ def get_next_shipment_number(
 @router.get("/arrivals")
 def list_arrivals(
     month: Optional[str] = Query(None, description="Optional YYYY-MM filter"),
+    warehouse_id: Optional[str] = Query(None, description="Warehouse ID or ALL for Admins"),
     current_user: User = Depends(require_permission("SHIPMENTS_ARRIVALS", "VIEW")),
     db: Session = Depends(get_db)
 ):
     query = db.query(ShipmentArrival)
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         query = query.filter(ShipmentArrival.warehouse_id == current_user.warehouse_id)
+    elif warehouse_id and str(warehouse_id).strip().upper() not in ("ALL", "0", ""):
+        try:
+            query = query.filter(ShipmentArrival.warehouse_id == int(warehouse_id))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid warehouse_id '{warehouse_id}'")
 
     bounds = _parse_month_bounds(month)
     if bounds:
@@ -527,7 +533,6 @@ def update_arrival(
         new_snapshot=new_snapshot,
     ))
     db.flush()
-    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(arrival)
     return {"status": "success", "arrival": _serialize_arrival(arrival), "message": f"Arrival {arrival.shipment_number} updated with forensic audit trail."}
@@ -590,7 +595,6 @@ def soft_delete_arrival(
         new_snapshot=new_snapshot,
     ))
     db.flush()
-    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(arrival)
     return {
@@ -709,14 +713,26 @@ def get_warehouse_active_lots(
 @router.get("/transfers")
 def list_transfers(
     month: Optional[str] = Query(None, description="Optional YYYY-MM filter"),
+    warehouse_id: Optional[str] = Query(None, description="Warehouse ID or ALL for Admins"),
     current_user: User = Depends(require_permission("TRANSFERS", "VIEW")),
     db: Session = Depends(get_db)
 ):
     query = db.query(Transfer)
+    viewer_wh_id = current_user.warehouse_id
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         query = query.filter(
             (Transfer.from_warehouse_id == current_user.warehouse_id) |
             (Transfer.to_warehouse_id == current_user.warehouse_id)
+        )
+    elif warehouse_id and str(warehouse_id).strip().upper() not in ("ALL", "0", ""):
+        try:
+            wh_int = int(warehouse_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid warehouse_id '{warehouse_id}'")
+        viewer_wh_id = wh_int
+        query = query.filter(
+            (Transfer.from_warehouse_id == wh_int) |
+            (Transfer.to_warehouse_id == wh_int)
         )
 
     bounds = _parse_month_bounds(month)
@@ -728,7 +744,7 @@ def list_transfers(
         )
 
     transfers = query.order_by(Transfer.dispatched_at.asc(), Transfer.id.asc()).all()
-    return [_serialize_transfer(t, current_user.warehouse_id) for t in transfers]
+    return [_serialize_transfer(t, viewer_wh_id) for t in transfers]
 
 
 @router.post("/transfers")
@@ -936,8 +952,6 @@ def approve_transfer(
         [transfer.transfer_date, now_local.date()],
     )
 
-    db.flush()
-    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
     db.refresh(transfer)
     return {
