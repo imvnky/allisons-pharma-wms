@@ -86,6 +86,7 @@ export default function ShipmentsTransfersPage() {
 
   const [tab, setTab] = useState("arrivals"); // 'arrivals' | 'transfers'
   const [transferDirFilter, setTransferDirFilter] = useState("all"); // 'all' | 'outgoing' | 'incoming'
+  const [dirBranchId, setDirBranchId] = useState(1);
   const [viewMode, setViewMode] = useState("hub"); // 'hub' | 'add-arrival' | 'edit-arrival' | 'create-transfer'
   const [arrivals, setArrivals] = useState([]);
   const [transfers, setTransfers] = useState([]);
@@ -157,11 +158,15 @@ export default function ShipmentsTransfersPage() {
   useEffect(() => {
     loadData();
     setTransferDirFilter("all");
+    if (activeWarehouse?.id && activeWarehouse.id !== "ALL") {
+      setDirBranchId(Number(activeWarehouse.id) || 1);
+    }
 
     apiRequest("/admin/warehouses")
       .then((whs) => {
         if (whs && whs.length > 0) {
           setWarehouseOptions(whs);
+          setDirBranchId((prev) => (whs.some((w) => Number(w.id) === Number(prev)) ? prev : whs[0].id));
           const other = whs.find((w) => w.id !== scopedFormWhId);
           if (other) setDestWarehouseId(other.id);
         }
@@ -424,28 +429,47 @@ export default function ShipmentsTransfersPage() {
     [filteredArrivals]
   );
 
+  const effectiveDirWhId = isAllScope
+    ? Number(dirBranchId) || warehouseOptions[0]?.id || 1
+    : Number(scopedFormWhId);
+
+  const monthFilteredTransfers = useMemo(() => {
+    return monthFilter === "all"
+      ? transfers
+      : transfers.filter((tr) => (tr.transfer_date || "").startsWith(monthFilter));
+  }, [transfers, monthFilter]);
+
   const filteredTransfers = useMemo(() => {
-    const base =
-      monthFilter === "all"
-        ? transfers
-        : transfers.filter((tr) => (tr.transfer_date || "").startsWith(monthFilter));
-    if (isAllScope || transferDirFilter === "all") return base;
-    if (transferDirFilter === "incoming") return base.filter((tr) => Boolean(tr.is_incoming));
-    return base.filter((tr) => !tr.is_incoming);
-  }, [transfers, monthFilter, isAllScope, transferDirFilter]);
+    if (transferDirFilter === "all") return monthFilteredTransfers;
+    if (isAllScope) {
+      if (transferDirFilter === "incoming") {
+        return monthFilteredTransfers.filter((tr) => Number(tr.to_warehouse_id) === effectiveDirWhId);
+      }
+      return monthFilteredTransfers.filter((tr) => Number(tr.from_warehouse_id) === effectiveDirWhId);
+    }
+    if (transferDirFilter === "incoming") return monthFilteredTransfers.filter((tr) => Boolean(tr.is_incoming));
+    return monthFilteredTransfers.filter((tr) => !tr.is_incoming);
+  }, [monthFilteredTransfers, isAllScope, transferDirFilter, effectiveDirWhId]);
 
   const monthTransfersCount = useMemo(() => {
-    const base =
-      monthFilter === "all"
-        ? transfers
-        : transfers.filter((tr) => (tr.transfer_date || "").startsWith(monthFilter));
+    const base = monthFilteredTransfers;
+    if (isAllScope) {
+      return {
+        all: base.length,
+        outgoing: base.filter((tr) => Number(tr.from_warehouse_id) === effectiveDirWhId).length,
+        incoming: base.filter((tr) => Number(tr.to_warehouse_id) === effectiveDirWhId).length,
+        incomingPending: base.filter(
+          (tr) => Number(tr.to_warehouse_id) === effectiveDirWhId && tr.status === "IN_TRANSIT"
+        ).length,
+      };
+    }
     return {
       all: base.length,
       outgoing: base.filter((tr) => !tr.is_incoming).length,
       incoming: base.filter((tr) => Boolean(tr.is_incoming)).length,
       incomingPending: base.filter((tr) => Boolean(tr.is_incoming) && tr.status === "IN_TRANSIT").length,
     };
-  }, [transfers, monthFilter]);
+  }, [monthFilteredTransfers, isAllScope, effectiveDirWhId]);
 
   const promotionalProducts = useMemo(
     () => products.filter((p) => (p.product_type || "") === "Promotional Articles"),
@@ -1458,9 +1482,9 @@ export default function ShipmentsTransfersPage() {
         <div className="bento-card p-4 flex items-center justify-between">
           <div>
             <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">{t("shipments.kpiBranchTransfers", "Branch Transfers")}</div>
-            <div className="text-2xl font-black text-slate-900 mt-1">{filteredTransfers.length}</div>
+            <div className="text-2xl font-black text-slate-900 mt-1">{monthFilteredTransfers.length}</div>
             <div className="text-[11px] font-semibold text-indigo-600 mt-0.5">
-              {filteredTransfers.filter((trf) => trf.status === "IN_TRANSIT").length} {t("shipments.statusTransit", "In Transit")}
+              {monthFilteredTransfers.filter((trf) => trf.status === "IN_TRANSIT").length} {t("shipments.statusTransit", "In Transit")}
             </div>
           </div>
           <div className="w-10 h-10 rounded-xl bg-amber-50 border border-amber-100 flex items-center justify-center text-amber-600">
@@ -1511,7 +1535,7 @@ export default function ShipmentsTransfersPage() {
               }`}
           >
             <Truck className="w-3.5 h-3.5" />
-            <span>{t("shipments.tabTransfers", "Inter-Warehouse Transfers & Notes")} ({filteredTransfers.length})</span>
+            <span>{t("shipments.tabTransfers", "Inter-Warehouse Transfers & Notes")} ({monthTransfersCount.all})</span>
           </button>
         </div>
 
@@ -1759,50 +1783,62 @@ export default function ShipmentsTransfersPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              {!isAllScope && (
-                <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold">
-                  <button
-                    type="button"
-                    onClick={() => setTransferDirFilter("all")}
-                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                      transferDirFilter === "all"
-                        ? "bg-white text-indigo-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {t("common.all", "All")} ({monthTransfersCount.all})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTransferDirFilter("outgoing")}
-                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
-                      transferDirFilter === "outgoing"
-                        ? "bg-white text-amber-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    {isPt ? "Saídas (Transferências)" : "Outgoing Transfers"} ({monthTransfersCount.outgoing})
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setTransferDirFilter("incoming")}
-                    className={`px-3 py-1 rounded-lg transition-all cursor-pointer inline-flex items-center gap-1.5 ${
-                      transferDirFilter === "incoming"
-                        ? "bg-white text-emerald-700 shadow-2xs"
-                        : "text-slate-600 hover:text-slate-900"
-                    }`}
-                  >
-                    <span>
-                      {isPt ? "Entradas (Chegadas)" : "Incoming Arrivals"} ({monthTransfersCount.incoming})
-                    </span>
-                    {monthTransfersCount.incomingPending > 0 && (
-                      <span className="px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[9px] font-black">
-                        {monthTransfersCount.incomingPending}
-                      </span>
-                    )}
-                  </button>
-                </div>
+              {isAllScope && warehouseOptions.length > 1 && (
+                <select
+                  value={effectiveDirWhId}
+                  onChange={(e) => setDirBranchId(Number(e.target.value))}
+                  title={isPt ? "Selecionar armazém de referência para Saídas/Entradas" : "Select branch perspective for Outgoing Transfers / Incoming Arrivals"}
+                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 shadow-2xs cursor-pointer"
+                >
+                  {warehouseOptions.map((w) => (
+                    <option key={w.id} value={w.id}>
+                      {(w.name || "").split(" ")[0]}
+                    </option>
+                  ))}
+                </select>
               )}
+              <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold">
+                <button
+                  type="button"
+                  onClick={() => setTransferDirFilter("all")}
+                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                    transferDirFilter === "all"
+                      ? "bg-white text-indigo-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {t("common.all", "All")} ({monthTransfersCount.all})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTransferDirFilter("outgoing")}
+                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer ${
+                    transferDirFilter === "outgoing"
+                      ? "bg-white text-amber-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  {isPt ? "Saídas (Transferências)" : "Outgoing Transfers"} ({monthTransfersCount.outgoing})
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setTransferDirFilter("incoming")}
+                  className={`px-3 py-1 rounded-lg transition-all cursor-pointer inline-flex items-center gap-1.5 ${
+                    transferDirFilter === "incoming"
+                      ? "bg-white text-emerald-700 shadow-2xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <span>
+                    {isPt ? "Entradas (Chegadas)" : "Incoming Arrivals"} ({monthTransfersCount.incoming})
+                  </span>
+                  {monthTransfersCount.incomingPending > 0 && (
+                    <span className="px-1.5 py-0.2 rounded-full bg-amber-100 text-amber-800 text-[9px] font-black">
+                      {monthTransfersCount.incomingPending}
+                    </span>
+                  )}
+                </button>
+              </div>
               <button
                 type="button"
                 onClick={exportConsolidatedTransfersToExcel}
@@ -1857,23 +1893,28 @@ export default function ShipmentsTransfersPage() {
                           <span>{(trf.from_warehouse_name || "").split(" ")[0]}</span>
                           <ArrowRight className="w-3 h-3 text-slate-400" />
                           <span className="text-indigo-600">{(trf.to_warehouse_name || "").split(" ")[0]}</span>
-                          {!isAllScope && (
-                            <span
-                              className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase border ${
-                                trf.is_incoming
-                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                  : "bg-amber-50 text-amber-800 border-amber-200"
-                              }`}
-                            >
-                              {trf.is_incoming
-                                ? isPt
-                                  ? "CHEGADA"
-                                  : "ARRIVAL"
-                                : isPt
-                                ? "SAÍDA"
-                                : "TRANSFER"}
-                            </span>
-                          )}
+                          {(!isAllScope || transferDirFilter !== "all") && (() => {
+                            const showAsIncoming = isAllScope
+                              ? Number(trf.to_warehouse_id) === effectiveDirWhId
+                              : Boolean(trf.is_incoming);
+                            return (
+                              <span
+                                className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                  showAsIncoming
+                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                    : "bg-amber-50 text-amber-800 border-amber-200"
+                                }`}
+                              >
+                                {showAsIncoming
+                                  ? isPt
+                                    ? "CHEGADA"
+                                    : "ARRIVAL"
+                                  : isPt
+                                  ? "SAÍDA"
+                                  : "TRANSFER"}
+                              </span>
+                            );
+                          })()}
                         </div>
                       </td>
                       <td className="py-3 px-4 text-slate-700">
