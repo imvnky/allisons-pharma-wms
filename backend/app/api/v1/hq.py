@@ -9,7 +9,7 @@ from app.models.entities import (
     User, Warehouse, InventorySession, DailyReconciliationRecord, Product,
     MonthlyInventoryCycle, SalesUploadLog
 )
-from app.api.v1.reconciliation import get_or_create_session
+from app.api.v1.reconciliation import get_or_create_session, sync_session_calculations
 from app.services.fefo_service import get_national_fefo_lots_by_product
 
 router = APIRouter(prefix="/hq", tags=["HQ Executive Oversight"])
@@ -102,7 +102,10 @@ def get_master_inventory(
     warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).all()
     sessions = {}
     for w in warehouses:
-        sessions[w.code] = get_or_create_session(db, w.id, audit_date)
+        sess = get_or_create_session(db, w.id, audit_date)
+        if sess and sess.status != "INVENTORY_DONE":
+            sync_session_calculations(db, sess)
+        sessions[w.code] = sess
 
     session_ids = [s.id for s in sessions.values() if s]
     rec_by_sess_prod = {}
@@ -120,7 +123,7 @@ def get_master_inventory(
         prod_query = prod_query.filter(
             (Product.name.ilike(f"%{search_query}%")) | (Product.sku.ilike(f"%{search_query}%"))
         )
-    products = prod_query.all()
+    products = prod_query.order_by(Product.name.asc(), Product.sku.asc()).all()
     national_fefo = get_national_fefo_lots_by_product(db, [w.id for w in warehouses])
 
     master_list = []

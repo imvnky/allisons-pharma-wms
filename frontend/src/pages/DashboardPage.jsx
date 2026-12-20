@@ -15,7 +15,9 @@ import {
   Activity,
   ArrowUpRight,
   RefreshCw,
-  XCircle
+  XCircle,
+  TrendingDown,
+  Search
 } from "lucide-react";
 
 export default function DashboardPage({ setCurrentView }) {
@@ -61,6 +63,15 @@ export default function DashboardPage({ setCurrentView }) {
   });
   const [discrepancyWhFilter, setDiscrepancyWhFilter] = useState("ALL");
 
+  const [runwayData, setRunwayData] = useState({
+    tier_counts: { critical_7d: 0, watch_15d: 0, healthy: 0, moving_skus: 0, total: 0 },
+    consolidated_items: [],
+    by_warehouse: [],
+  });
+  const [runwayWhTab, setRunwayWhTab] = useState("HQ");
+  const [runwaySearch, setRunwaySearch] = useState("");
+  const [runwayMovingOnly, setRunwayMovingOnly] = useState(true);
+
   const [logistics, setLogistics] = useState({
     latest_arrival: null,
     latest_transfer: null,
@@ -75,6 +86,7 @@ export default function DashboardPage({ setCurrentView }) {
   useEffect(() => {
     setExpiryWhTab(isSuperAdmin ? "HQ" : "FIRST");
     setDiscrepancyWhFilter("ALL");
+    setRunwayWhTab("HQ");
   }, [effectiveWhParam, isSuperAdmin]);
 
   useEffect(() => {
@@ -99,17 +111,21 @@ export default function DashboardPage({ setCurrentView }) {
   async function loadDashboardData() {
     setLoading(true);
     try {
-      const [sumData, discData, logData, feedData] = await Promise.all([
+      const [sumData, discData, logData, feedData, rwData] = await Promise.all([
         apiRequest(`/dashboard/summary?warehouse_id=${effectiveWhParam}`),
         apiRequest(`/dashboard/discrepancies?warehouse_id=${effectiveWhParam}`),
         apiRequest(`/dashboard/logistics-inflow?warehouse_id=${effectiveWhParam}`),
         apiRequest(`/dashboard/live-stream?warehouse_id=${effectiveWhParam}`),
+        isAdmin
+          ? apiRequest(`/dashboard/stock-runway?warehouse_id=${effectiveWhParam}`).catch(() => null)
+          : Promise.resolve(null),
       ]);
 
       if (sumData) setSummary(sumData);
       if (discData) setDiscrepancyData(discData);
       if (logData) setLogistics(logData);
       if (feedData) setFeed(feedData);
+      if (rwData) setRunwayData(rwData);
     } catch (err) {
       console.error("Dashboard data load error:", err);
     } finally {
@@ -165,6 +181,44 @@ export default function DashboardPage({ setCurrentView }) {
     if (!isConsolidated || discrepancyWhFilter === "ALL") return all;
     return all.filter((it) => String(it.warehouse_id) === String(discrepancyWhFilter));
   }, [discrepancyData.items, isConsolidated, discrepancyWhFilter]);
+
+  // Resolve visible stock runway rows + counts for Super Admin & HQ Admin
+  const { visibleRunwayRows, visibleRunwayCounts } = useMemo(() => {
+    const whList = runwayData.by_warehouse || [];
+    let baseRows = [];
+    let counts = { critical_7d: 0, watch_15d: 0, healthy: 0, moving_skus: 0 };
+
+    if (!isConsolidated || whList.length <= 1 || runwayWhTab === "HQ") {
+      baseRows = runwayData.consolidated_items || whList[0]?.items || [];
+      counts = runwayData.tier_counts || {
+        critical_7d: baseRows.filter((r) => r.runway_tier === "CRITICAL_7D").length,
+        watch_15d: baseRows.filter((r) => r.runway_tier === "WATCH_15D").length,
+        healthy: baseRows.filter((r) => r.runway_tier === "HEALTHY").length,
+        moving_skus: baseRows.filter((r) => (r.avg_daily_sales || 0) > 0).length,
+      };
+    } else {
+      const targetWh = whList.find((w) => String(w.warehouse_id) === String(runwayWhTab)) || whList[0];
+      baseRows = targetWh?.items || [];
+      counts = {
+        critical_7d: targetWh?.critical_7d ?? 0,
+        watch_15d: targetWh?.watch_15d ?? 0,
+        healthy: targetWh?.healthy ?? 0,
+        moving_skus: targetWh?.moving_skus ?? 0,
+      };
+    }
+
+    const q = runwaySearch.trim().toLowerCase();
+    const filtered = baseRows.filter((it) => {
+      if (runwayMovingOnly && !(it.avg_daily_sales > 0)) return false;
+      if (!q) return true;
+      return (
+        (it.product_name || "").toLowerCase().includes(q) ||
+        (it.sku || "").toLowerCase().includes(q)
+      );
+    });
+
+    return { visibleRunwayRows: filtered, visibleRunwayCounts: counts };
+  }, [runwayData, isConsolidated, runwayWhTab, runwaySearch, runwayMovingOnly]);
 
   const salesList = summary.daily_sales_status || [];
   const allSalesUploaded =
@@ -747,6 +801,164 @@ export default function DashboardPage({ setCurrentView }) {
             </div>
           </div>
         </div>
+
+        {/* Super Admin & HQ Admin Only: Stock Movement & Days Remaining Card */}
+        {isAdmin && (
+          <div className="bento-card p-6 space-y-4">
+            <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-3 border-b border-slate-100 pb-4">
+              <div>
+                <h2 className="text-sm font-black text-slate-900 tracking-tight flex items-center gap-2">
+                  <TrendingDown className="w-4 h-4 text-indigo-600" />
+                  <span>{t("dashboard.runwayTitle", "Stock Movement & Days Remaining")}</span>
+                </h2>
+                <p className="text-xs text-slate-500 mt-0.5">
+                  {t("dashboard.runwaySubtitle", "Estimated stock runway based on remaining balance and daily sales sheet velocity")}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <span className="px-2.5 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[11px] font-bold">
+                  {t("dashboard.critical7d", "≤ 7d Critical")}: {visibleRunwayCounts.critical_7d}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-orange-50 text-orange-700 border border-orange-200 text-[11px] font-bold">
+                  {t("dashboard.watch15d", "8–15d Watch")}: {visibleRunwayCounts.watch_15d}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[11px] font-bold">
+                  {t("dashboard.healthyRunway", "> 15d Healthy")}: {visibleRunwayCounts.healthy}
+                </span>
+                <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 border border-indigo-200 text-[11px] font-bold">
+                  {visibleRunwayCounts.moving_skus} {t("dashboard.movingSkusCount", "Moving SKUs")}
+                </span>
+              </div>
+            </div>
+
+            <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="relative w-64">
+                  <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                  <input
+                    type="text"
+                    value={runwaySearch}
+                    onChange={(e) => setRunwaySearch(e.target.value)}
+                    placeholder={t("dashboard.searchRunwayPlaceholder", "Search SKU or medicine name...")}
+                    className="w-full pl-8 pr-3 py-1.5 rounded-xl border border-slate-200 bg-slate-50 text-xs text-slate-800 placeholder:text-slate-400 focus:outline-none focus:border-indigo-500"
+                  />
+                </div>
+
+                <label className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700 cursor-pointer select-none">
+                  <input
+                    type="checkbox"
+                    checked={runwayMovingOnly}
+                    onChange={(e) => setRunwayMovingOnly(e.target.checked)}
+                    className="rounded border-slate-300 text-indigo-600 focus:ring-indigo-500"
+                  />
+                  <span>{t("dashboard.movingOnly", "Moving SKUs Only")}</span>
+                </label>
+              </div>
+
+              {isConsolidated && (runwayData.by_warehouse || []).length > 1 && (
+                <div className="flex items-center gap-1 flex-wrap text-[11px] font-bold">
+                  <button
+                    type="button"
+                    onClick={() => setRunwayWhTab("HQ")}
+                    className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                      runwayWhTab === "HQ"
+                        ? "bg-indigo-600 text-white border-indigo-600"
+                        : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                    }`}
+                  >
+                    {t("dashboard.totalHqTab", "Total HQ")}
+                  </button>
+                  {(runwayData.by_warehouse || []).map((w) => (
+                    <button
+                      key={w.warehouse_id}
+                      type="button"
+                      onClick={() => setRunwayWhTab(String(w.warehouse_id))}
+                      className={`px-2.5 py-1 rounded-lg border cursor-pointer transition-colors ${
+                        runwayWhTab === String(w.warehouse_id)
+                          ? "bg-indigo-600 text-white border-indigo-600"
+                          : "bg-slate-50 text-slate-700 border-slate-200 hover:bg-slate-100"
+                      }`}
+                    >
+                      {(w.warehouse_name || "").split(" ")[0]} ({w.moving_skus || 0})
+                    </button>
+                  ))}
+                </div>
+              )}
+            </div>
+
+            <div className="overflow-auto max-h-[320px] border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
+                  <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                    <th className="py-2.5 px-4">{t("products.cols.productCode", "SKU")}</th>
+                    <th className="py-2.5 px-4 min-w-[220px]">{t("products.cols.productName", "Product")}</th>
+                    <th className="py-2.5 px-4 text-right">{t("dashboard.remainingCol", "Remaining Stock")}</th>
+                    <th className="py-2.5 px-4 text-right">{t("dashboard.avgDailySalesCol", "Avg Daily Sales")}</th>
+                    <th className="py-2.5 px-4 text-right">{t("dashboard.estDaysLeftCol", "Est. Stock Runway")}</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100 bg-white">
+                  {visibleRunwayRows.length === 0 ? (
+                    <tr>
+                      <td colSpan="5" className="py-8 text-center text-xs text-slate-400">
+                        {t("dashboard.noRunwayItems", "No products match the selected filter.")}
+                      </td>
+                    </tr>
+                  ) : (
+                    visibleRunwayRows.map((item) => {
+                      const tier = item.runway_tier || "NO_MOVEMENT";
+                      const badgeCls =
+                        tier === "CRITICAL_7D"
+                          ? "bg-rose-50 text-rose-700 border-rose-300"
+                          : tier === "WATCH_15D"
+                          ? "bg-orange-50 text-orange-700 border-orange-300"
+                          : tier === "HEALTHY"
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-slate-50 text-slate-500 border-slate-200";
+                      return (
+                        <tr key={`${item.warehouse_id || "HQ"}-${item.product_id}`} className="hover:bg-slate-50/70">
+                          <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">
+                            {item.sku}
+                          </td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-bold text-slate-900">{item.product_name}</div>
+                            <div className="text-[10px] text-slate-400">{item.category}</div>
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono font-bold text-slate-900">
+                            {(item.remaining_units || 0).toLocaleString()} {t("common.units", "units")}
+                          </td>
+                          <td className="py-2.5 px-4 text-right font-mono font-semibold text-slate-700">
+                            {item.avg_daily_sales > 0 ? (
+                              <span>
+                                {Number(item.avg_daily_sales).toLocaleString(undefined, { maximumFractionDigits: 1 })}{" "}
+                                {t("dashboard.perDayUnit", "/ day")}
+                                <span className="ml-1.5 text-[10px] text-slate-400">
+                                  ({item.sales_days_count}d)
+                                </span>
+                              </span>
+                            ) : (
+                              <span className="text-slate-400 font-sans">
+                                {t("dashboard.noMovement", "No movement")}
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-2.5 px-4 text-right">
+                            <span className={`inline-block px-2.5 py-0.5 rounded-full font-mono text-[11px] font-black border ${badgeCls}`}>
+                              {item.days_remaining !== null && item.days_remaining !== undefined
+                                ? `~${item.days_remaining} ${t("dashboard.daysLeftLabel", "days")}`
+                                : "—"}
+                            </span>
+                          </td>
+                        </tr>
+                      );
+                    })
+                  )}
+                </tbody>
+              </table>
+            </div>
+          </div>
+        )}
       </div>
     </div>
   );

@@ -1,6 +1,6 @@
 from datetime import date, timedelta
 from app.api.v1.alerts import add_months
-from app.api.v1.reconciliation import get_or_create_session
+from app.api.v1.reconciliation import get_or_create_session, recalculate_record
 from app.models.entities import (
     Warehouse,
     User,
@@ -180,3 +180,50 @@ def test_all_warehouses_reconciliation_reports_and_transfer_direction(client, db
     trf_pal = client.get("/api/v1/shipments/transfers", headers=pal_headers).json()
     assert trf_mul[0]["is_incoming"] is False
     assert trf_pal[0]["is_incoming"] is True
+
+
+def test_dashboard_stock_runway_calculation_and_permissions(client, db_session):
+    sa = db_session.query(User).filter_by(username="admin.test").first()
+    sup_mul = db_session.query(User).filter_by(username="supervisor.mulemba").first()
+    mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
+    prod = db_session.query(Product).first()
+
+    sa_headers = make_auth_headers(sa.username, sa.role.code, sa.id, None)
+    sup_headers = make_auth_headers(sup_mul.username, sup_mul.role.code, sup_mul.id, mulemba.id)
+
+    today = date.today()
+    sess = get_or_create_session(db_session, mulemba.id, today)
+    rec = db_session.query(DailyReconciliationRecord).filter_by(session_id=sess.id, product_id=prod.id).first()
+    rec.opening_stock = 100
+    rec.sales_qty = 10
+    recalculate_record(rec, rec.product)
+
+    db_session.add(
+        SalesUploadLog(
+            upload_type="DAILY",
+            warehouse_id=mulemba.id,
+            target_date=today,
+            filename="daily_sales_today.xlsx",
+            uploaded_by=sup_mul.id,
+            total_rows=1,
+            matched_rows=1,
+            unmatched_rows=0,
+            total_units_sold=10,
+            total_sales_amount=100,
+        )
+    )
+    db_session.commit()
+
+    # Non-admins cannot access stock-runway endpoint
+    sup_res = client.get("/api/v1/dashboard/stock-runway?warehouse_id=ALL", headers=sup_headers)
+    assert sup_res.status_code == 403
+
+    # 100 initial - 10 sold today = 90 remaining -> 90 / 10.0 = 9.0 days (WATCH_15D)
+    res = client.get("/api/v1/dashboard/stock-runway?warehouse_id=ALL", headers=sa_headers)
+    assert res.status_code == 200
+    payload = res.json()
+    item = next(i for i in payload["consolidated_items"] if i["product_id"] == prod.id)
+    assert item["remaining_units"] == 90
+    assert item["avg_daily_sales"] == 10.0
+    assert item["days_remaining"] == 9.0
+    assert item["runway_tier"] == "WATCH_15D"

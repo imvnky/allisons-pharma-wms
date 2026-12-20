@@ -2,13 +2,14 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
-import FefoExpiryBadges from "../components/FefoExpiryBadges";
+import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate } from "../components/FefoExpiryBadges";
 import {
   Globe,
   Activity,
   Search,
   Filter,
-  Download,
+  FileSpreadsheet,
   CheckCircle2,
   Clock,
   AlertTriangle,
@@ -62,6 +63,119 @@ export default function HQMasterPage() {
       item.product_name.toLowerCase().includes(search.toLowerCase()) ||
       item.sku.toLowerCase().includes(search.toLowerCase())
   );
+
+  function handleExportMasterExcel() {
+    if (!filteredMaster.length) return;
+    const S = XLSX_STYLE;
+    const headers = isPt
+      ? [
+          "SKU",
+          "Descrição",
+          "Categoria",
+          "Validade (FEFO)",
+          "Estoque Mulemba",
+          "Estoque Palanca",
+          "Estoque Lobito",
+          "Total Físico Angola",
+          "Vendas Hoje",
+          "Variação Líquida"
+        ]
+      : [
+          "SKU",
+          "Description",
+          "Category",
+          "Expiry (FEFO)",
+          "Mulemba Stock",
+          "Palanca Stock",
+          "Lobito Stock",
+          "Total Angola Physical",
+          "Sales Today",
+          "Net Variance"
+        ];
+
+    const richRows = [
+      {
+        height: 22,
+        cells: [
+          { v: t("hq.tabMaster", "Master Angola Inventory"), s: S.BANNER_CENTER_BOLD },
+          { v: `${isPt ? "Data" : "Date"}: ${formatShortDate(selectedDate)}`, s: S.BANNER_INFO },
+          { v: `${isPt ? "Categoria" : "Category"}: ${categoryFilter}`, s: S.BANNER_INFO },
+          { v: `${filteredMaster.length} SKUs`, s: S.BANNER_INFO },
+          ...Array.from({ length: headers.length - 4 }, () => ({ v: "", s: S.BANNER_INFO }))
+        ]
+      },
+      {
+        height: 23,
+        cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+      }
+    ];
+
+    let sumMul = 0;
+    let sumPal = 0;
+    let sumLob = 0;
+    let sumTot = 0;
+    let sumSales = 0;
+    let sumDiff = 0;
+
+    filteredMaster.forEach((item) => {
+      const m = Number(item.mulemba_stock) || 0;
+      const p = Number(item.palanca_stock) || 0;
+      const l = Number(item.lobito_stock) || 0;
+      const tot = Number(item.total_angola_stock) || 0;
+      const sl = Number(item.total_sales_today) || 0;
+      const df = Number(item.net_difference) || 0;
+
+      sumMul += m;
+      sumPal += p;
+      sumLob += l;
+      sumTot += tot;
+      sumSales += sl;
+      sumDiff += df;
+
+      richRows.push({
+        height: 19,
+        cells: [
+          { v: item.sku || "", s: S.CELL_CENTER },
+          { v: item.product_name || "", s: S.CELL_LEFT },
+          { v: item.category || "", s: S.CELL_LEFT },
+          { v: formatFefoLotsForExcel(item.expiry_lots, isPt, false), s: S.CELL_LEFT },
+          { v: m, s: S.CELL_RIGHT },
+          { v: p, s: S.CELL_RIGHT },
+          { v: l, s: S.CELL_RIGHT },
+          { v: tot, s: S.CELL_RIGHT },
+          { v: sl, s: S.CELL_RIGHT },
+          { v: df, s: S.CELL_RIGHT }
+        ]
+      });
+    });
+
+    richRows.push({
+      height: 21,
+      cells: [
+        { v: "", s: S.TOTAL_LABEL },
+        { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+        { v: "", s: S.TOTAL_LABEL },
+        { v: "", s: S.TOTAL_LABEL },
+        { v: sumMul, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumPal, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumLob, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumTot, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumSales, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumDiff, s: S.TOTAL_PLAIN_RIGHT }
+      ]
+    });
+
+    const filename = isPt
+      ? `Inventario_Master_Angola_${selectedDate}.xlsx`
+      : `Master_Angola_Inventory_${selectedDate}.xlsx`;
+    exportToXlsx(filename, [
+      {
+        name: "Master Angola",
+        colWidths: [18, 36, 22, 42, 16, 16, 16, 20, 14, 14],
+        richRows
+      }
+    ]);
+  }
 
   const nationalStock = masterInventory.reduce((acc, i) => acc + (i.total_angola_stock || 0), 0);
   const nationalSales = masterInventory.reduce((acc, i) => acc + (i.total_sales_today || 0), 0);
@@ -249,11 +363,13 @@ export default function HQMasterPage() {
               </select>
 
               <button
-                onClick={() => window.print()}
-                className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                type="button"
+                onClick={handleExportMasterExcel}
+                disabled={!filteredMaster.length}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>{t("hq.exportMaster", "Export Master")}</span>
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{t("hq.exportMasterExcel", "Export Excel")}</span>
               </button>
             </div>
           </div>

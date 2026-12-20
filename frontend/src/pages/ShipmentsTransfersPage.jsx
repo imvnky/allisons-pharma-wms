@@ -86,7 +86,6 @@ export default function ShipmentsTransfersPage() {
 
   const [tab, setTab] = useState("arrivals"); // 'arrivals' | 'transfers'
   const [transferDirFilter, setTransferDirFilter] = useState("all"); // 'all' | 'outgoing' | 'incoming'
-  const [dirBranchId, setDirBranchId] = useState(1);
   const [viewMode, setViewMode] = useState("hub"); // 'hub' | 'add-arrival' | 'edit-arrival' | 'create-transfer'
   const [arrivals, setArrivals] = useState([]);
   const [transfers, setTransfers] = useState([]);
@@ -158,15 +157,11 @@ export default function ShipmentsTransfersPage() {
   useEffect(() => {
     loadData();
     setTransferDirFilter("all");
-    if (activeWarehouse?.id && activeWarehouse.id !== "ALL") {
-      setDirBranchId(Number(activeWarehouse.id) || 1);
-    }
 
     apiRequest("/admin/warehouses")
       .then((whs) => {
         if (whs && whs.length > 0) {
           setWarehouseOptions(whs);
-          setDirBranchId((prev) => (whs.some((w) => Number(w.id) === Number(prev)) ? prev : whs[0].id));
           const other = whs.find((w) => w.id !== scopedFormWhId);
           if (other) setDestWarehouseId(other.id);
         }
@@ -429,10 +424,6 @@ export default function ShipmentsTransfersPage() {
     [filteredArrivals]
   );
 
-  const effectiveDirWhId = isAllScope
-    ? Number(dirBranchId) || warehouseOptions[0]?.id || 1
-    : Number(scopedFormWhId);
-
   const monthFilteredTransfers = useMemo(() => {
     return monthFilter === "all"
       ? transfers
@@ -443,24 +434,22 @@ export default function ShipmentsTransfersPage() {
     if (transferDirFilter === "all") return monthFilteredTransfers;
     if (isAllScope) {
       if (transferDirFilter === "incoming") {
-        return monthFilteredTransfers.filter((tr) => Number(tr.to_warehouse_id) === effectiveDirWhId);
+        return monthFilteredTransfers.filter((tr) => tr.status === "APPROVED");
       }
-      return monthFilteredTransfers.filter((tr) => Number(tr.from_warehouse_id) === effectiveDirWhId);
+      return monthFilteredTransfers.filter((tr) => tr.status === "IN_TRANSIT");
     }
     if (transferDirFilter === "incoming") return monthFilteredTransfers.filter((tr) => Boolean(tr.is_incoming));
     return monthFilteredTransfers.filter((tr) => !tr.is_incoming);
-  }, [monthFilteredTransfers, isAllScope, transferDirFilter, effectiveDirWhId]);
+  }, [monthFilteredTransfers, isAllScope, transferDirFilter]);
 
   const monthTransfersCount = useMemo(() => {
     const base = monthFilteredTransfers;
     if (isAllScope) {
       return {
         all: base.length,
-        outgoing: base.filter((tr) => Number(tr.from_warehouse_id) === effectiveDirWhId).length,
-        incoming: base.filter((tr) => Number(tr.to_warehouse_id) === effectiveDirWhId).length,
-        incomingPending: base.filter(
-          (tr) => Number(tr.to_warehouse_id) === effectiveDirWhId && tr.status === "IN_TRANSIT"
-        ).length,
+        outgoing: base.filter((tr) => tr.status === "IN_TRANSIT").length,
+        incoming: base.filter((tr) => tr.status === "APPROVED").length,
+        incomingPending: 0,
       };
     }
     return {
@@ -469,7 +458,7 @@ export default function ShipmentsTransfersPage() {
       incoming: base.filter((tr) => Boolean(tr.is_incoming)).length,
       incomingPending: base.filter((tr) => Boolean(tr.is_incoming) && tr.status === "IN_TRANSIT").length,
     };
-  }, [monthFilteredTransfers, isAllScope, effectiveDirWhId]);
+  }, [monthFilteredTransfers, isAllScope]);
 
   const promotionalProducts = useMemo(
     () => products.filter((p) => (p.product_type || "") === "Promotional Articles"),
@@ -1783,20 +1772,6 @@ export default function ShipmentsTransfersPage() {
               </p>
             </div>
             <div className="flex flex-wrap items-center gap-2.5">
-              {isAllScope && warehouseOptions.length > 1 && (
-                <select
-                  value={effectiveDirWhId}
-                  onChange={(e) => setDirBranchId(Number(e.target.value))}
-                  title={isPt ? "Selecionar armazém de referência para Saídas/Entradas" : "Select branch perspective for Outgoing Transfers / Incoming Arrivals"}
-                  className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-[11px] font-bold text-slate-700 shadow-2xs cursor-pointer"
-                >
-                  {warehouseOptions.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {(w.name || "").split(" ")[0]}
-                    </option>
-                  ))}
-                </select>
-              )}
               <div className="flex items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-[11px] font-bold">
                 <button
                   type="button"
@@ -1895,7 +1870,7 @@ export default function ShipmentsTransfersPage() {
                           <span className="text-indigo-600">{(trf.to_warehouse_name || "").split(" ")[0]}</span>
                           {(!isAllScope || transferDirFilter !== "all") && (() => {
                             const showAsIncoming = isAllScope
-                              ? Number(trf.to_warehouse_id) === effectiveDirWhId
+                              ? trf.status === "APPROVED"
                               : Boolean(trf.is_incoming);
                             return (
                               <span

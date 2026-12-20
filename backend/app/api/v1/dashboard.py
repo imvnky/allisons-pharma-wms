@@ -1,5 +1,5 @@
-from datetime import date
-from typing import Optional, List
+from datetime import date, timedelta
+from typing import Optional, List, Dict
 from fastapi import APIRouter, Depends, HTTPException
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
@@ -269,6 +269,206 @@ def get_dashboard_discrepancies(
         "total_discrepancies": len(items),
         "by_warehouse": by_warehouse,
         "items": items,
+    }
+
+
+def _classify_runway_tier(days_left: Optional[float]) -> str:
+    if days_left is None:
+        return "NO_MOVEMENT"
+    if days_left <= 7.0:
+        return "CRITICAL_7D"
+    if days_left <= 15.0:
+        return "WATCH_15D"
+    return "HEALTHY"
+
+
+@router.get("/stock-runway")
+def get_dashboard_stock_runway(
+    warehouse_id: Optional[str] = None,
+    window_days: int = 30,
+    target_date: Optional[date] = None,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Estimates how many days remaining stock will last per product based on
+    average daily sales recorded in uploaded Daily Sales sheets (SalesUploadLog DAILY).
+    Restricted to Super Admin and HQ Admin.
+    """
+    role_code = current_user.role.code if current_user.role else ""
+    if role_code not in ("SUPER_ADMIN", "HQ_ADMIN"):
+        raise HTTPException(
+            status_code=403,
+            detail="Only Super Admin and HQ Admin can view dashboard stock runway."
+        )
+
+    win_days = max(1, min(90, int(window_days or 30)))
+    t_date = target_date or date.today()
+    start_window = t_date - timedelta(days=win_days - 1)
+    warehouses, is_consolidated = resolve_warehouse_scope(warehouse_id, current_user, db)
+
+    products = (
+        db.query(Product)
+        .filter(Product.is_active == True)
+        .order_by(Product.name.asc(), Product.sku.asc())
+        .all()
+    )
+
+    hq_agg: Dict[int, Dict] = {
+        p.id: {
+            "product_id": p.id,
+            "sku": p.sku,
+            "product_name": p.name,
+            "category": p.category or "",
+            "units_per_carton": int(p.units_per_carton or 1),
+            "remaining_units": 0,
+            "today_sales_units": 0,
+            "avg_daily_sales": 0.0,
+            "period_sales_total": 0,
+            "sales_days_count": 0,
+        }
+        for p in products
+    }
+
+    by_warehouse: List[dict] = []
+    for wh in warehouses:
+        today_sess = get_or_create_session(db, wh.id, t_date)
+        if today_sess.status != "INVENTORY_DONE":
+            sync_session_calculations(db, today_sess)
+
+        today_recs = {
+            r.product_id: r
+            for r in db.query(DailyReconciliationRecord)
+            .filter(DailyReconciliationRecord.session_id == today_sess.id)
+            .all()
+        }
+
+        uploaded_dates = sorted({
+            d[0]
+            for d in db.query(SalesUploadLog.target_date)
+            .filter(
+                SalesUploadLog.warehouse_id == wh.id,
+                SalesUploadLog.upload_type == "DAILY",
+                SalesUploadLog.target_date.isnot(None),
+                SalesUploadLog.target_date >= start_window,
+                SalesUploadLog.target_date <= t_date,
+            )
+            .all()
+            if d[0] is not None
+        })
+        sales_days_count = len(uploaded_dates)
+
+        period_sales_by_prod: Dict[int, int] = {}
+        if uploaded_dates:
+            sess_ids = [
+                s[0]
+                for s in db.query(InventorySession.id)
+                .filter(
+                    InventorySession.warehouse_id == wh.id,
+                    InventorySession.audit_date.in_(uploaded_dates),
+                )
+                .all()
+            ]
+            if sess_ids:
+                for pid, qty_sum in (
+                    db.query(
+                        DailyReconciliationRecord.product_id,
+                        func.coalesce(func.sum(DailyReconciliationRecord.sales_qty), 0),
+                    )
+                    .filter(DailyReconciliationRecord.session_id.in_(sess_ids))
+                    .group_by(DailyReconciliationRecord.product_id)
+                    .all()
+                ):
+                    period_sales_by_prod[pid] = int(qty_sum or 0)
+
+        wh_items: List[dict] = []
+        for p in products:
+            rec = today_recs.get(p.id)
+            use_phys = bool(rec and (rec.is_physical_reset or today_sess.status == "INVENTORY_DONE"))
+            remaining = max(0, int((rec.physical_stock if use_phys else rec.required_stock) or 0)) if rec else 0
+            today_sales = int(rec.sales_qty or 0) if rec else 0
+            total_period_sales = period_sales_by_prod.get(p.id, 0)
+            avg_daily = round(total_period_sales / sales_days_count, 2) if sales_days_count > 0 else 0.0
+            days_left = round(remaining / avg_daily, 1) if avg_daily > 0 else None
+            tier = _classify_runway_tier(days_left)
+
+            wh_items.append({
+                "warehouse_id": wh.id,
+                "warehouse_code": wh.code,
+                "warehouse_name": wh.name,
+                "product_id": p.id,
+                "sku": p.sku,
+                "product_name": p.name,
+                "category": p.category or "",
+                "units_per_carton": int(p.units_per_carton or 1),
+                "remaining_units": remaining,
+                "today_sales_units": today_sales,
+                "avg_daily_sales": avg_daily,
+                "period_sales_total": total_period_sales,
+                "sales_days_count": sales_days_count,
+                "days_remaining": days_left,
+                "runway_tier": tier,
+            })
+
+            agg_row = hq_agg[p.id]
+            agg_row["remaining_units"] += remaining
+            agg_row["today_sales_units"] += today_sales
+            agg_row["avg_daily_sales"] += avg_daily
+            agg_row["period_sales_total"] += total_period_sales
+            agg_row["sales_days_count"] = max(agg_row["sales_days_count"], sales_days_count)
+
+        wh_items.sort(
+            key=lambda x: (
+                0 if x["days_remaining"] is not None else 1,
+                x["days_remaining"] if x["days_remaining"] is not None else 999999.0,
+                (x["product_name"] or "").lower(),
+            )
+        )
+        by_warehouse.append({
+            "warehouse_id": wh.id,
+            "warehouse_code": wh.code,
+            "warehouse_name": wh.name,
+            "sales_days_count": sales_days_count,
+            "critical_7d": sum(1 for i in wh_items if i["runway_tier"] == "CRITICAL_7D"),
+            "watch_15d": sum(1 for i in wh_items if i["runway_tier"] == "WATCH_15D"),
+            "healthy": sum(1 for i in wh_items if i["runway_tier"] == "HEALTHY"),
+            "moving_skus": sum(1 for i in wh_items if i["avg_daily_sales"] > 0),
+            "items": wh_items,
+        })
+
+    consolidated_items: List[dict] = []
+    for agg_row in hq_agg.values():
+        avg_d = round(agg_row["avg_daily_sales"], 2)
+        rem = agg_row["remaining_units"]
+        days_left = round(rem / avg_d, 1) if avg_d > 0 else None
+        consolidated_items.append({
+            **agg_row,
+            "avg_daily_sales": avg_d,
+            "days_remaining": days_left,
+            "runway_tier": _classify_runway_tier(days_left),
+        })
+
+    consolidated_items.sort(
+        key=lambda x: (
+            0 if x["days_remaining"] is not None else 1,
+            x["days_remaining"] if x["days_remaining"] is not None else 999999.0,
+            (x["product_name"] or "").lower(),
+        )
+    )
+
+    return {
+        "is_consolidated": is_consolidated,
+        "window_days": win_days,
+        "audit_date": str(t_date),
+        "tier_counts": {
+            "critical_7d": sum(1 for i in consolidated_items if i["runway_tier"] == "CRITICAL_7D"),
+            "watch_15d": sum(1 for i in consolidated_items if i["runway_tier"] == "WATCH_15D"),
+            "healthy": sum(1 for i in consolidated_items if i["runway_tier"] == "HEALTHY"),
+            "moving_skus": sum(1 for i in consolidated_items if i["avg_daily_sales"] > 0),
+            "total": len(consolidated_items),
+        },
+        "consolidated_items": consolidated_items,
+        "by_warehouse": by_warehouse,
     }
 
 
