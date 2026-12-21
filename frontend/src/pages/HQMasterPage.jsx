@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import PortalSelect from "../components/PortalSelect";
 import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate } from "../components/FefoExpiryBadges";
 import {
   Globe,
@@ -351,16 +352,18 @@ export default function HQMasterPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <select
+              <PortalSelect
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                onChange={(val) => setCategoryFilter(val)}
+                menuMinWidth={220}
+                align="right"
+                title={t("hq.cols.category", "Category")}
+                options={[
+                  { value: "All", label: t("hq.allCategories", "All Categories") },
+                  ...categories.map((c) => ({ value: c, label: c })),
+                ]}
                 className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-              >
-                <option value="All">{t("hq.allCategories", "All Categories")}</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+              />
 
               <button
                 type="button"

@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
+import PortalSelect from "./PortalSelect";
 import { Package, Tag, X, Check, Plus, Trash2, Link2 } from "lucide-react";
 
 export const MAIN_PRODUCT_CATEGORIES = ["Medicines", "Promotional Articles"];
@@ -327,18 +328,14 @@ export default function ProductFormModal({
                   <label className="block text-slate-700 font-bold mb-1">
                     {t("products.modalAdd.categoryLabel", "Therapeutic Class / Category")}
                   </label>
-                  <select
+                  <PortalSelect
                     required
                     value={formTherapeuticClass}
-                    onChange={(e) => setFormTherapeuticClass(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
-                  >
-                    {therapeuticClasses.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormTherapeuticClass(val)}
+                    title={t("products.modalAdd.categoryLabel", "Therapeutic Class / Category")}
+                    options={therapeuticClasses.map((c) => ({ value: c, label: c }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium text-slate-800"
+                  />
                 </div>
               </div>
 
@@ -347,18 +344,14 @@ export default function ProductFormModal({
                   <label className="block text-slate-700 font-bold mb-1">
                     {t("products.modalAdd.uomLabel", "Unit of Measure")}
                   </label>
-                  <select
+                  <PortalSelect
                     required
                     value={formUom}
-                    onChange={(e) => setFormUom(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
-                  >
-                    {unitOfMeasures.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormUom(val)}
+                    title={t("products.modalAdd.uomLabel", "Unit of Measure")}
+                    options={unitOfMeasures.map((u) => ({ value: u, label: u }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium text-slate-800"
+                  />
                 </div>
 
                 <div>
@@ -426,22 +419,20 @@ export default function ProductFormModal({
               <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
                 {formAliases.map((al, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-lg border border-slate-200">
-                    <select
+                    <PortalSelect
                       value={al.warehouse_id}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setFormAliases((prev) =>
-                          prev.map((row, i) => (i === idx ? { ...row, warehouse_id: e.target.value } : row))
+                          prev.map((row, i) => (i === idx ? { ...row, warehouse_id: val } : row))
                         )
                       }
-                      className="col-span-4 px-2 py-1.5 border border-slate-200 rounded-lg bg-slate-50 text-[11px] font-medium"
-                    >
-                      <option value="">All Warehouses</option>
-                      {warehouses.map((w) => (
-                        <option key={w.id} value={String(w.id)}>
-                          {w.name}
-                        </option>
-                      ))}
-                    </select>
+                      title={t("roles.colScope", "Warehouse Scope")}
+                      options={[
+                        { value: "", label: t("allWarehousesConsolidated", "All Warehouses") },
+                        ...warehouses.map((w) => ({ value: String(w.id), label: w.name })),
+                      ]}
+                      className="col-span-4 px-2 py-1.5 border border-slate-200 rounded-lg bg-slate-50 text-[11px] font-medium text-slate-800"
+                    />
                     <input
                       type="text"
                       placeholder="Warehouse Product Name"

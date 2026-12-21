@@ -4,6 +4,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import FefoExpiryBadges, { formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
+import PortalSelect from "../components/PortalSelect";
 import {
   Boxes,
   Box,
@@ -738,17 +739,16 @@ export default function StockCountingPage() {
 
             <div className="flex items-center gap-1.5 w-full sm:w-auto">
               <Filter className="w-3.5 h-3.5 text-slate-400 shrink-0" />
-              <select
+              <PortalSelect
                 value={selectedCategory}
-                onChange={(e) => setSelectedCategory(e.target.value)}
+                onChange={(val) => setSelectedCategory(val)}
+                title={t("counting.categoryCol", "Category")}
+                options={categories.map((c) => ({
+                  value: c,
+                  label: c === "All" ? `${t("counting.allCategories", "All Categories")} (${products.length})` : c,
+                }))}
                 className="flex-1 min-w-0 sm:w-52 px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-700"
-              >
-                {categories.map((c) => (
-                  <option key={c} value={c}>
-                    {c === "All" ? `${t("counting.allCategories", "All Categories")} (${products.length})` : c}
-                  </option>
-                ))}
-              </select>
+              />
             </div>
 
             <button
@@ -839,21 +839,23 @@ export default function StockCountingPage() {
                             <label className="block text-xs font-bold text-slate-600 mb-1">
                               {t("counting.justificationCol", "Justification Reason")}
                             </label>
-                            <select
+                            <PortalSelect
                               disabled={isLocked || isBusy}
                               value={rowReasons[p.id] || ""}
-                              onChange={(e) =>
-                                setRowReasons((prev) => ({ ...prev, [p.id]: e.target.value }))
+                              title={t("counting.justificationCol", "Justification Reason")}
+                              placeholder={t("counting.selectReasonShort", "-- Select reason --")}
+                              searchable={false}
+                              menuMinWidth={240}
+                              align="right"
+                              onChange={(val) =>
+                                setRowReasons((prev) => ({ ...prev, [p.id]: val }))
                               }
-                              className="w-full px-2.5 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
-                            >
-                              <option value="">{t("counting.selectReasonShort", "-- Select reason --")}</option>
-                              {displayReasons.map((dr) => (
-                                <option key={dr.key} value={dr.key}>
-                                  {dr.label}
-                                </option>
-                              ))}
-                            </select>
+                              options={[
+                                { value: "", label: t("counting.selectReasonShort", "-- Select reason --") },
+                                ...displayReasons.map((dr) => ({ value: dr.key, label: dr.label })),
+                              ]}
+                              className="w-full px-3 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-700"
+                            />
                           </div>
                         </div>
                       ) : (
@@ -1188,21 +1190,23 @@ export default function StockCountingPage() {
                           </td>
                           {countMode === "DISPLAY" && (
                             <td className="py-2.5 px-4">
-                              <select
+                              <PortalSelect
                                 disabled={isLocked || isBusy}
                                 value={rowReasons[p.id] || ""}
-                                onChange={(e) =>
-                                  setRowReasons((prev) => ({ ...prev, [p.id]: e.target.value }))
+                                title={t("counting.justificationCol", "Justification Reason")}
+                                placeholder={t("counting.selectReasonShort", "-- Select reason --")}
+                                searchable={false}
+                                menuMinWidth={240}
+                                align="right"
+                                onChange={(val) =>
+                                  setRowReasons((prev) => ({ ...prev, [p.id]: val }))
                                 }
+                                options={[
+                                  { value: "", label: t("counting.selectReasonShort", "-- Select reason --") },
+                                  ...displayReasons.map((dr) => ({ value: dr.key, label: dr.label })),
+                                ]}
                                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-[11px] font-semibold text-slate-700"
-                              >
-                                <option value="">{t("counting.selectReasonShort", "-- Select reason --")}</option>
-                                {displayReasons.map((dr) => (
-                                  <option key={dr.key} value={dr.key}>
-                                    {dr.label}
-                                  </option>
-                                ))}
-                              </select>
+                              />
                             </td>
                           )}
                           <td className="py-2.5 px-4 text-right">

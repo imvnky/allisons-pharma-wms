@@ -2,6 +2,7 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import PortalSelect from "../components/PortalSelect";
 import {
   Terminal,
   Download,
@@ -317,30 +318,40 @@ export default function ApiLogsPage() {
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs">
             <span className="font-bold text-slate-500">Level:</span>
-            <select
+            <PortalSelect
               value={levelFilter}
-              onChange={(e) => setLevelFilter(e.target.value)}
+              onChange={(val) => setLevelFilter(val)}
+              searchable={false}
+              menuMinWidth={130}
+              align="right"
+              title="Log Level"
+              options={[
+                { value: "ALL", label: "All Levels" },
+                { value: "INFO", label: "INFO" },
+                { value: "WARNING", label: "WARNING" },
+                { value: "ERROR", label: "ERROR" },
+              ]}
               className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-            >
-              <option value="ALL">All Levels</option>
-              <option value="INFO">INFO</option>
-              <option value="WARNING">WARNING</option>
-              <option value="ERROR">ERROR</option>
-            </select>
+            />
           </div>
 
           <div className="flex items-center gap-1.5 text-xs">
             <span className="font-bold text-slate-500">Limit:</span>
-            <select
+            <PortalSelect
               value={limit}
-              onChange={(e) => setLimit(parseInt(e.target.value, 10))}
+              onChange={(val) => setLimit(parseInt(val, 10))}
+              searchable={false}
+              menuMinWidth={120}
+              align="right"
+              title="Rows Limit"
+              options={[
+                { value: 15, label: "15 rows" },
+                { value: 25, label: "25 rows" },
+                { value: 50, label: "50 rows" },
+                { value: 100, label: "100 rows" },
+              ]}
               className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-            >
-              <option value="15">15 rows</option>
-              <option value="25">25 rows</option>
-              <option value="50">50 rows</option>
-              <option value="100">100 rows</option>
-            </select>
+            />
           </div>
         </div>
       </div>

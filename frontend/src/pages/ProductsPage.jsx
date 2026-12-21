@@ -5,6 +5,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import ProductFormModal, { MAIN_PRODUCT_CATEGORIES } from "../components/ProductFormModal";
 import BulkAliasUploadModal from "../components/BulkAliasUploadModal";
+import PortalSelect from "../components/PortalSelect";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import {
   Boxes,
@@ -254,26 +255,28 @@ export default function ProductsPage() {
             <Filter className="w-3.5 h-3.5" />
             <span>{t("products.categoryLabel", "Category:")}</span>
           </span>
-          <select
+          <PortalSelect
             value={selectedCategory}
-            onChange={(e) => setSelectedCategory(e.target.value)}
-            className="px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
-          >
-            <option value="All">
-              {t("products.allCategories", "All Categories")} ({products.length})
-            </option>
-            {MAIN_PRODUCT_CATEGORIES.map((c) => {
-              const label =
-                c === "Promotional Articles"
-                  ? t("products.promoArticlesFull", "Promotional Articles")
-                  : t("products.medicinesFull", "Medicines");
-              return (
-                <option key={c} value={c}>
-                  {label} ({products.filter((p) => (p.product_type || "Medicines") === c).length})
-                </option>
-              );
-            })}
-          </select>
+            onChange={(val) => setSelectedCategory(val)}
+            searchable={false}
+            menuMinWidth={210}
+            align="right"
+            title={t("products.categoryLabel", "Category")}
+            options={[
+              { value: "All", label: `${t("products.allCategories", "All Categories")} (${products.length})` },
+              ...MAIN_PRODUCT_CATEGORIES.map((c) => {
+                const label =
+                  c === "Promotional Articles"
+                    ? t("products.promoArticlesFull", "Promotional Articles")
+                    : t("products.medicinesFull", "Medicines");
+                return {
+                  value: c,
+                  label: `${label} (${products.filter((p) => (p.product_type || "Medicines") === c).length})`,
+                };
+              }),
+            ]}
+            className="flex-1 sm:flex-none px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-800"
+          />
         </div>
       </div>
 

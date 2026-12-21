@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
+import PortalSelect from "../components/PortalSelect";
 import {
   ShieldCheck,
   Users,
@@ -145,6 +146,10 @@ export default function RolesManagerPage() {
     try {
       const national = isNationalRole(editRoleId);
       const parsedWh = editWarehouseId ? parseInt(editWarehouseId, 10) : null;
+      if (!national && !parsedWh) {
+        toast.error(t("roles.selectWarehouseReq", "Please select a Warehouse Scope for this role."));
+        return;
+      }
       await apiRequest(`/admin/users/${editingUser.id}`, "PUT", {
         full_name: editFullName.trim(),
         email: editEmail.trim(),
@@ -249,6 +254,10 @@ export default function RolesManagerPage() {
     try {
       const national = isNationalRole(newUserRole);
       const parsedWh = newUserWarehouse ? parseInt(newUserWarehouse, 10) : null;
+      if (!national && !parsedWh) {
+        toast.error(t("roles.selectWarehouseReq", "Please select a Warehouse Scope for this role."));
+        return;
+      }
       await apiRequest("/admin/users", "POST", {
         username: newUsername.trim(),
         email: newEmail.trim(),
@@ -717,10 +726,12 @@ export default function RolesManagerPage() {
 
               <div>
                 <label className="block text-slate-700 font-bold mb-1">{t("roles.colRole", "Role")}</label>
-                <select
+                <PortalSelect
                   value={newUserRole}
-                  onChange={(e) => {
-                    const nextRole = e.target.value;
+                  searchable={false}
+                  title={t("roles.colRole", "Role")}
+                  onChange={(val) => {
+                    const nextRole = String(val);
                     setNewUserRole(nextRole);
                     if (isNationalRole(nextRole)) {
                       setNewUserWarehouse("");
@@ -728,31 +739,28 @@ export default function RolesManagerPage() {
                       setNewUserWarehouse(String(warehouses[0].id));
                     }
                   }}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
-                >
-                  {availableRoles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                  options={availableRoles.map((r) => ({ value: r.id, label: r.name }))}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-800"
+                />
               </div>
 
               <div>
                 <label className="block text-slate-700 font-bold mb-1">{t("roles.colScope", "Warehouse Scope")}</label>
-                <select
+                <PortalSelect
                   value={newUserWarehouse}
                   required={!isNationalRole(newUserRole)}
-                  onChange={(e) => setNewUserWarehouse(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
-                >
-                  {isNationalRole(newUserRole) && <option value="">National HQ (All Angola)</option>}
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} {w.city ? `(${w.city})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  searchable={false}
+                  title={t("roles.colScope", "Warehouse Scope")}
+                  onChange={(val) => setNewUserWarehouse(String(val))}
+                  options={[
+                    ...(isNationalRole(newUserRole) ? [{ value: "", label: "National HQ (All Angola)" }] : []),
+                    ...warehouses.map((w) => ({
+                      value: w.id,
+                      label: `${w.name} ${w.city ? `(${w.city})` : ""}`.trim(),
+                    })),
+                  ]}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-800"
+                />
               </div>
 
               <div>
@@ -841,10 +849,12 @@ export default function RolesManagerPage() {
 
               <div>
                 <label className="block text-slate-700 font-bold mb-1">{t("roles.colRole", "Role")}</label>
-                <select
+                <PortalSelect
                   value={editRoleId}
-                  onChange={(e) => {
-                    const nextRole = e.target.value;
+                  searchable={false}
+                  title={t("roles.colRole", "Role")}
+                  onChange={(val) => {
+                    const nextRole = String(val);
                     setEditRoleId(nextRole);
                     if (isNationalRole(nextRole)) {
                       setEditWarehouseId("");
@@ -852,31 +862,28 @@ export default function RolesManagerPage() {
                       setEditWarehouseId(String(warehouses[0].id));
                     }
                   }}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
-                >
-                  {availableRoles.map((r) => (
-                    <option key={r.id} value={r.id}>
-                      {r.name}
-                    </option>
-                  ))}
-                </select>
+                  options={availableRoles.map((r) => ({ value: r.id, label: r.name }))}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-800"
+                />
               </div>
 
               <div>
                 <label className="block text-slate-700 font-bold mb-1">{t("roles.colScope", "Warehouse Scope")}</label>
-                <select
+                <PortalSelect
                   value={editWarehouseId}
                   required={!isNationalRole(editRoleId)}
-                  onChange={(e) => setEditWarehouseId(e.target.value)}
-                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold"
-                >
-                  {isNationalRole(editRoleId) && <option value="">National HQ (All Angola)</option>}
-                  {warehouses.map((w) => (
-                    <option key={w.id} value={w.id}>
-                      {w.name} {w.city ? `(${w.city})` : ""}
-                    </option>
-                  ))}
-                </select>
+                  searchable={false}
+                  title={t("roles.colScope", "Warehouse Scope")}
+                  onChange={(val) => setEditWarehouseId(String(val))}
+                  options={[
+                    ...(isNationalRole(editRoleId) ? [{ value: "", label: "National HQ (All Angola)" }] : []),
+                    ...warehouses.map((w) => ({
+                      value: w.id,
+                      label: `${w.name} ${w.city ? `(${w.city})` : ""}`.trim(),
+                    })),
+                  ]}
+                  className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-800"
+                />
               </div>
 
               <div className="flex items-center justify-end gap-2 pt-3 border-t border-slate-100">

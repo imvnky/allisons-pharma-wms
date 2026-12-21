@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import PortalSelect from "./PortalSelect";
 
 const URGENCY_STYLES = {
   EXPIRED: "bg-rose-100 text-rose-800 border-rose-300",
@@ -95,39 +96,43 @@ export function MonthYearInput({
         disabled ? "bg-slate-100 opacity-75" : ""
       } ${borderCls} ${className}`}
     >
-      <select
-        aria-label="Expiry Month"
+      <PortalSelect
+        ariaLabel="Expiry Month"
+        title="Expiry Month (MM)"
         disabled={disabled}
         value={selMonth}
-        onChange={(e) => handleMonthChange(e.target.value)}
-        className={`bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed ${
-          expand ? "flex-1 text-center" : ""
+        searchable={false}
+        menuMinWidth={110}
+        onChange={(val) => handleMonthChange(val)}
+        placeholder="MM"
+        chevronClassName="w-3 h-3 text-slate-400 shrink-0"
+        options={[
+          { value: "", label: "MM" },
+          ...EXPIRY_MONTHS.map((m) => ({ value: m, label: m })),
+        ]}
+        className={`bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 ${
+          expand ? "flex-1 justify-center" : ""
         }`}
-      >
-        <option value="">MM</option>
-        {EXPIRY_MONTHS.map((m) => (
-          <option key={m} value={m}>
-            {m}
-          </option>
-        ))}
-      </select>
+      />
       <span className="text-slate-400 font-bold shrink-0">/</span>
-      <select
-        aria-label="Expiry Year"
+      <PortalSelect
+        ariaLabel="Expiry Year"
+        title="Expiry Year (YYYY)"
         disabled={disabled}
         value={selYear}
-        onChange={(e) => handleYearChange(e.target.value)}
-        className={`bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed ${
-          expand ? "flex-1 text-center" : ""
+        searchable={false}
+        menuMinWidth={120}
+        onChange={(val) => handleYearChange(val)}
+        placeholder="YYYY"
+        chevronClassName="w-3 h-3 text-slate-400 shrink-0"
+        options={[
+          { value: "", label: "YYYY" },
+          ...years.map((y) => ({ value: y, label: y })),
+        ]}
+        className={`bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 ${
+          expand ? "flex-1 justify-center" : ""
         }`}
-      >
-        <option value="">YYYY</option>
-        {years.map((y) => (
-          <option key={y} value={y}>
-            {y}
-          </option>
-        ))}
-      </select>
+      />
     </div>
   );
 }

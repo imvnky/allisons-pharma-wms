@@ -1,6 +1,7 @@
 import React, { useState, useEffect } from "react";
 import { apiRequest, API_BASE_URL } from "../services/api";
 import { useDialog } from "../context/DialogContext";
+import PortalSelect from "./PortalSelect";
 import {
   FileSpreadsheet,
   Upload,
@@ -267,22 +268,21 @@ export default function SalesExcelUploadModal({
                         {r.quantity.toLocaleString()}
                       </td>
                       <td className="py-2 px-3">
-                        <select
+                        <PortalSelect
                           value={r.matched_product_id || ""}
-                          onChange={(e) => handleMapProduct(idx, e.target.value)}
+                          onChange={(val) => handleMapProduct(idx, val)}
+                          searchable={true}
+                          menuMinWidth={280}
+                          options={[
+                            { value: "", label: "-- Skip / Unmapped --" },
+                            ...catalogProducts.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
+                          ]}
                           className={`w-full px-2 py-1 rounded-lg border text-[11px] font-medium ${
                             r.matched_product_id
                               ? "border-slate-200 bg-white text-slate-800"
                               : "border-amber-300 bg-amber-50 text-amber-900 font-bold"
                           }`}
-                        >
-                          <option value="">-- Skip / Unmapped --</option>
-                          {catalogProducts.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.sku})
-                            </option>
-                          ))}
-                        </select>
+                        />
                       </td>
                       <td className="py-2 px-3 text-center">
                         {r.matched_product_id ? (

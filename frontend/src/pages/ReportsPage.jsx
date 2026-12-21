@@ -5,6 +5,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import PortalSelect from "../components/PortalSelect";
 import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate, formatExpiryMonthYear } from "../components/FefoExpiryBadges";
 import {
   FileBarChart2,
@@ -464,18 +465,22 @@ export default function ReportsPage() {
                 <div className="flex items-center gap-2">
                   <Calendar className="w-3.5 h-3.5 text-indigo-600" />
                   <span className="font-bold text-slate-600">{t("reports.yearLabel", "Year:")}</span>
-                  <select
+                  <PortalSelect
                     value={physYearFilter}
-                    onChange={(e) => setPhysYearFilter(e.target.value)}
+                    onChange={(val) => setPhysYearFilter(val)}
+                    searchable={false}
+                    menuMinWidth={120}
+                    align="right"
+                    title={t("reports.yearLabel", "Year")}
+                    options={[
+                      { value: "ALL", label: t("common.all", "All") },
+                      ...(physData?.available_years || [currentYear]).map((yr) => ({
+                        value: yr,
+                        label: String(yr),
+                      })),
+                    ]}
                     className="px-3 py-1.5 border border-slate-200 rounded-xl bg-white font-bold text-slate-800 text-xs"
-                  >
-                    <option value="ALL">{t("common.all", "All")}</option>
-                    {(physData?.available_years || [currentYear]).map((yr) => (
-                      <option key={yr} value={yr}>
-                        {yr}
-                      </option>
-                    ))}
-                  </select>
+                  />
                 </div>
               </div>
 
@@ -583,17 +588,18 @@ export default function ReportsPage() {
                   <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200">
                     <Calendar className="w-3.5 h-3.5 text-indigo-600" />
                     <span className="font-bold text-slate-600">{t("reports.yearLabel", "Year:")}</span>
-                    <select
+                    <PortalSelect
                       value={netYear}
-                      onChange={(e) => setNetYear(parseInt(e.target.value, 10))}
-                      className="font-mono font-black text-slate-900 bg-transparent focus:outline-none cursor-pointer"
-                    >
-                      {(netData?.available_years || [currentYear]).map((yr) => (
-                        <option key={yr} value={yr}>
-                          {yr}
-                        </option>
-                      ))}
-                    </select>
+                      onChange={(val) => setNetYear(parseInt(val, 10))}
+                      searchable={false}
+                      menuMinWidth={110}
+                      title={t("reports.yearLabel", "Year")}
+                      options={(netData?.available_years || [currentYear]).map((yr) => ({
+                        value: yr,
+                        label: String(yr),
+                      }))}
+                      className="font-mono font-black text-slate-900 bg-transparent px-1 py-0.5 focus:ring-0"
+                    />
                   </div>
 
                   <div className="relative">

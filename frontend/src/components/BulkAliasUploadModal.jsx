@@ -3,6 +3,7 @@ import { createPortal } from "react-dom";
 import { apiRequest, API_BASE_URL } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
+import PortalSelect from "./PortalSelect";
 import {
   FileSpreadsheet,
   Upload,
@@ -328,18 +329,18 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                             </div>
                           </div>
                         ) : (
-                          <select
+                          <PortalSelect
                             value={r.matched_product_id || ""}
-                            onChange={(e) => handleMapProduct(idx, e.target.value)}
+                            onChange={(val) => handleMapProduct(idx, val)}
+                            searchable={true}
+                            menuMinWidth={280}
+                            title={t("common.selectOption", "Select Product")}
+                            options={[
+                              { value: "", label: "-- Select Product --" },
+                              ...products.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
+                            ]}
                             className="w-full px-2 py-1 border border-amber-300 rounded-lg bg-white text-[11px] font-semibold text-slate-800"
-                          >
-                            <option value="">-- Select Product --</option>
-                            {products.map((p) => (
-                              <option key={p.id} value={p.id}>
-                                {p.name} ({p.sku})
-                              </option>
-                            ))}
-                          </select>
+                          />
                         )}
                       </td>
                       <td className="py-2 px-3">

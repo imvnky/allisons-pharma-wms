@@ -92,7 +92,9 @@ export const translations = {
       "remove": "Remove",
       "reason": "Reason",
       "total": "Total",
-      "refresh": "Refresh Live Metrics"
+      "refresh": "Refresh Live Metrics",
+      "noResults": "No matching options",
+      "selectOption": "Select an option"
     },
     "nav": {
       "menuTitle": "Navigation",
@@ -916,6 +918,7 @@ export const translations = {
       "password": "Password",
       "enableBtn": "Enable",
       "disableBtn": "Disable",
+      "selectWarehouseReq": "Please select a Warehouse Scope for this role.",
       "editBtn": "Edit",
       "emergencyResetBtn": "Emergency Reset",
       "activeBadge": "Active",
@@ -1165,7 +1168,9 @@ export const translations = {
       "remove": "Remover",
       "reason": "Motivo",
       "total": "Total",
-      "refresh": "Atualizar Métricas ao Vivo"
+      "refresh": "Atualizar Métricas ao Vivo",
+      "noResults": "Sem opções correspondentes",
+      "selectOption": "Selecionar uma opção"
     },
     "nav": {
       "menuTitle": "Navegação",
@@ -1989,6 +1994,7 @@ export const translations = {
       "password": "Palavra-passe",
       "enableBtn": "Ativar",
       "disableBtn": "Desativar",
+      "selectWarehouseReq": "Selecione um Armazém para esta função.",
       "editBtn": "Editar",
       "emergencyResetBtn": "Reposição de Emergência",
       "activeBadge": "Ativo",
