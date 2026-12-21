@@ -87,9 +87,11 @@ export function MonthYearInput({
       ? "border-amber-300 focus-within:border-indigo-500"
       : "border-slate-200 focus-within:border-indigo-500";
 
+  const expand = className.includes("w-full");
+
   return (
     <div
-      className={`inline-flex items-center gap-1 px-1.5 py-1 rounded-lg border bg-white text-[11px] font-mono ${
+      className={`inline-flex items-center gap-1 px-2 lg:px-1.5 py-2 lg:py-1 rounded-xl lg:rounded-lg border bg-white text-xs lg:text-[11px] font-mono ${
         disabled ? "bg-slate-100 opacity-75" : ""
       } ${borderCls} ${className}`}
     >
@@ -98,7 +100,9 @@ export function MonthYearInput({
         disabled={disabled}
         value={selMonth}
         onChange={(e) => handleMonthChange(e.target.value)}
-        className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed"
+        className={`bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed ${
+          expand ? "flex-1 text-center" : ""
+        }`}
       >
         <option value="">MM</option>
         {EXPIRY_MONTHS.map((m) => (
@@ -107,13 +111,15 @@ export function MonthYearInput({
           </option>
         ))}
       </select>
-      <span className="text-slate-400 font-bold">/</span>
+      <span className="text-slate-400 font-bold shrink-0">/</span>
       <select
         aria-label="Expiry Year"
         disabled={disabled}
         value={selYear}
         onChange={(e) => handleYearChange(e.target.value)}
-        className="bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed"
+        className={`bg-transparent font-bold text-slate-800 focus:outline-none cursor-pointer disabled:cursor-not-allowed ${
+          expand ? "flex-1 text-center" : ""
+        }`}
       >
         <option value="">YYYY</option>
         {years.map((y) => (

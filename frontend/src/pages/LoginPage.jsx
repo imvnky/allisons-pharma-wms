@@ -21,7 +21,7 @@ import {
 
 export default function LoginPage() {
   const { login } = useAuth();
-  const { t } = useLanguage();
+  const { language, setLanguage, t } = useLanguage();
   const [username, setUsername] = useState("");
   const [password, setPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
@@ -99,7 +99,18 @@ export default function LoginPage() {
   }
 
   return (
-    <div className="min-h-screen bg-[#F8FAFC] flex flex-col justify-center py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+    <div className="min-h-[100dvh] bg-[#F8FAFC] flex flex-col justify-center py-10 sm:py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
+      {/* Top-Right Language Switcher */}
+      <div className="absolute top-4 right-4 z-20">
+        <button
+          type="button"
+          onClick={() => setLanguage(language === "pt" ? "en" : "pt")}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 shadow-2xs text-xs font-bold text-slate-700 cursor-pointer"
+        >
+          <span>{language === "pt" ? "🇦🇴" : "🇬🇧"}</span>
+          <span>{language === "pt" ? "PT" : "EN"}</span>
+        </button>
+      </div>
       {/* Background Decorative Blur Orbs */}
       <div className="absolute top-0 -left-20 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
       <div className="absolute bottom-0 -right-20 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none"></div>
@@ -206,14 +217,18 @@ export default function LoginPage() {
                   defaultChecked
                   className="w-3.5 h-3.5 text-indigo-600 rounded-sm border-slate-300 focus:ring-indigo-500"
                 />
-                <span className="text-xs text-slate-600 font-medium">Keep me signed in</span>
+                <span className="text-xs text-slate-600 font-medium">
+                  {t("login.keepMeSignedIn", "Keep me signed in")}
+                </span>
               </label>
               <button
                 type="button"
                 onClick={() => setShowHelper(!showHelper)}
                 className="text-xs text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
               >
-                {showHelper ? "Hide accounts" : "Need credentials hint?"}
+                {showHelper
+                  ? t("login.hideAccounts", "Hide accounts")
+                  : t("login.needHint", "Need credentials hint?")}
               </button>
             </div>
 
@@ -221,7 +236,7 @@ export default function LoginPage() {
               <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-700 space-y-2 animate-fadeIn">
                 <div className="font-bold text-slate-900 flex items-center gap-1.5 text-[11px]">
                   <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Standard Initial Accounts:</span>
+                  <span>{t("login.standardAccounts", "Standard Initial Accounts:")}</span>
                 </div>
                 <div className="grid grid-cols-2 gap-1.5 text-[11px]">
                   <button
@@ -268,7 +283,7 @@ export default function LoginPage() {
               {loading ? (
                 <>
                   <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>Authenticating...</span>
+                  <span>{t("login.authenticating", "Authenticating...")}</span>
                 </>
               ) : (
                 <>
@@ -283,11 +298,11 @@ export default function LoginPage() {
           <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
             <div className="flex items-center gap-1.5">
               <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
-              <span>Dynamic RBAC Guarded</span>
+              <span>{t("login.rbacGuarded", "Dynamic RBAC Guarded")}</span>
             </div>
             <div className="flex items-center gap-1.5">
               <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-              <span>3 Angola Warehouses</span>
+              <span>{t("login.threeWarehouses", "3 Angola Warehouses")}</span>
             </div>
           </div>
         </div>

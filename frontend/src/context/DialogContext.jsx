@@ -188,7 +188,7 @@ export function DialogProvider({ children }) {
         createPortal(
           <div
             aria-live="polite"
-            className="fixed top-4 right-4 z-[10010] flex flex-col gap-2.5 max-w-sm w-full pointer-events-none px-3 sm:px-0"
+            className="fixed top-4 inset-x-3 sm:inset-x-auto sm:right-4 z-[10010] flex flex-col gap-2.5 sm:max-w-sm sm:w-full pointer-events-none"
           >
             {toasts.map((item) => {
               const st = TONE_STYLES[item.tone] || TONE_STYLES.primary;

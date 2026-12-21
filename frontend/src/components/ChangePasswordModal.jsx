@@ -23,15 +23,15 @@ export default function ChangePasswordModal({ isOpen, forced = false, onClose })
     setSuccessMsg("");
 
     if (!currentPassword || !newPassword) {
-      setError("Please fill in your current and new password.");
+      setError(t("login.fillBothPasswords", "Please fill in your current and new password."));
       return;
     }
     if (newPassword.trim().length < 6) {
-      setError("New password must be at least 6 characters.");
+      setError(t("login.minPwdLengthError", "New password must be at least 6 characters."));
       return;
     }
     if (newPassword !== confirmPassword) {
-      setError("New password and confirmation do not match.");
+      setError(t("login.pwdMismatchError", "New password and confirmation do not match."));
       return;
     }
 
@@ -45,21 +45,21 @@ export default function ChangePasswordModal({ isOpen, forced = false, onClose })
       setCurrentPassword("");
       setNewPassword("");
       setConfirmPassword("");
-      setSuccessMsg(res.message || "Password updated successfully.");
+      setSuccessMsg(res.message || t("login.pwdUpdatedSuccess", "Password updated successfully."));
       setTimeout(() => {
         setSuccessMsg("");
         if (onClose) onClose();
       }, 900);
     } catch (err) {
-      setError(err.message || "Failed to update password.");
+      setError(err.message || t("login.pwdUpdateFailed", "Failed to update password."));
     } finally {
       setSubmitting(false);
     }
   }
 
   return (
-    <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-      <div className="bento-card max-w-md w-full p-6 space-y-4">
+    <div className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs flex items-center justify-center p-3 sm:p-4 z-50">
+      <div className="bento-card max-w-md w-full p-4 sm:p-6 space-y-4 max-h-[90dvh] overflow-y-auto">
         <div className="flex items-center justify-between border-b border-slate-100 pb-3">
           <div className="flex items-center gap-2">
             <KeyRound className="w-4 h-4 text-indigo-600" />
