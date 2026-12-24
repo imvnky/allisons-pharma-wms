@@ -13,35 +13,60 @@ import {
   CheckCircle2,
   Send,
   Info,
-  X
+  X,
+  Lock,
+  History
 } from "lucide-react";
 
 export default function ReconciliationPage() {
-  const { user, activeWarehouse } = useAuth();
+  const { user, activeWarehouse, canAccessTile } = useAuth();
   const { language, t } = useLanguage();
   const { toast } = useDialog();
   const isPt = language === "pt";
-  const [selectedDate, setSelectedDate] = useState(new Date().toISOString().split("T")[0]);
+  const todayStr = new Date().toISOString().split("T")[0];
+  const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
+  const canViewHistory =
+    isSuperAdmin ||
+    (typeof canAccessTile === "function" && canAccessTile("DAILY_BOOK_HISTORY"));
+
+  // Yellow box: operational / sales upload date (locked to today for non-SuperAdmin)
+  const [selectedDate, setSelectedDate] = useState(todayStr);
+  // Red box: optional read-only historical view date (permission-gated)
+  const [historyDate, setHistoryDate] = useState("");
   const [sheetData, setSheetData] = useState(null);
   const [search, setSearch] = useState("");
   const [finalizeModal, setFinalizeModal] = useState(false);
   const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
   const [loading, setLoading] = useState(false);
 
+  const effectiveDate = isSuperAdmin ? selectedDate : todayStr;
+  const isHistoryMode = Boolean(canViewHistory && historyDate);
+  const queryDate = isHistoryMode ? historyDate : effectiveDate;
   const isConsolidated = sheetData?.is_consolidated || activeWarehouse?.id === "ALL";
+  const isAlreadyUploadedToday = Boolean(sheetData?.daily_sales_uploaded);
+
+  useEffect(() => {
+    if (!isSuperAdmin && selectedDate !== todayStr) {
+      setSelectedDate(todayStr);
+    }
+  }, [isSuperAdmin, todayStr]);
 
   useEffect(() => {
     loadSheet();
-  }, [selectedDate, activeWarehouse?.id]);
+  }, [queryDate, isHistoryMode, activeWarehouse?.id]);
 
   function loadSheet() {
     setLoading(true);
     const whId = activeWarehouse?.id || (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) ? "ALL" : 1);
-    apiRequest(`/reconciliation/sheet?target_date=${selectedDate}&warehouse_id=${whId}`)
+    const histQs = isHistoryMode ? "&history_mode=true" : "";
+    apiRequest(`/reconciliation/sheet?target_date=${queryDate}&warehouse_id=${whId}${histQs}`)
       .then((data) => {
         setSheetData(data);
       })
-      .catch((err) => console.log("Load sheet err:", err))
+      .catch((err) => {
+        console.log("Load sheet err:", err);
+        toast.error(err.message || "Failed to load sheet");
+      })
       .finally(() => setLoading(false));
   }
 
@@ -67,30 +92,36 @@ export default function ReconciliationPage() {
   });
 
   const totalOpening = records.reduce((acc, r) => acc + (r.opening_stock || 0), 0);
-  const totalArrivals = records.reduce((acc, r) => acc + (r.arrivals_qty || 0), 0);
+  const totalSeaArrivals = records.reduce((acc, r) => acc + (r.sea_arrivals_qty || 0), 0);
+  const totalAirArrivals = records.reduce((acc, r) => acc + (r.air_arrivals_qty || 0), 0);
+  const totalInternalArrivals = records.reduce((acc, r) => acc + (r.internal_arrivals_qty || 0), 0);
   const totalTransfers = records.reduce((acc, r) => acc + (r.transfers_qty || 0), 0);
   const totalSales = records.reduce((acc, r) => acc + (r.sales_qty || 0), 0);
   const totalApprox = records.reduce((acc, r) => acc + (r.required_stock || 0), 0);
 
   return (
     <div className="p-6 lg:p-8 flex flex-col gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
-      {/* Top Header & Historical Date Picker */}
+      {/* Top Header & Operational Upload Date Picker */}
       <div className="shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
-          <div className="flex items-center gap-2.5">
+          <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
               <FileSpreadsheet className="w-5 h-5 text-indigo-600" />
-              <span>{isPt ? "Resumo Diário Aproximado de Stock" : "Daily Approx Stock Summary"}</span>
+              <span>{t("reconciliation.title", isPt ? "Stock Contabilístico Diário" : "Daily Book Stock")}</span>
             </h1>
             <span
               className={`text-[10px] font-bold px-2.5 py-0.5 rounded-full border ${
                 sheetData?.session?.status === "INVENTORY_DONE"
                   ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                  : sheetData?.session?.status === "NO_RECORD"
+                  ? "bg-slate-100 text-slate-600 border-slate-200"
                   : "bg-indigo-50 text-indigo-800 border-indigo-200"
               }`}
             >
               {sheetData?.session?.status === "INVENTORY_DONE"
                 ? t("dashboard.inventoryReconciled", "Inventory Reconciled")
+                : sheetData?.session?.status === "NO_RECORD"
+                ? isPt ? "Sem Registo" : "No Session Record"
                 : t("dashboard.auditInProgress", "Audit In Progress")}
             </span>
             {sheetData?.session?.monthly_reset_cycle && (
@@ -114,31 +145,63 @@ export default function ReconciliationPage() {
             {activeWarehouse?.code === "ALL"
               ? t("allWarehousesConsolidated", "All Warehouses (Consolidated)")
               : activeWarehouse?.name || "Mulemba"}{" "}
-            • {t("reconciliation.approxSubtitle", "7 Core Ledger Columns • Daily Approx Stock Formula & Sales Excel Sync")}
+            • {t("reconciliation.approxSubtitle", "Daily Book Stock Ledger • Sea, Air & Internal Arrivals Separation & Sales Excel Sync")}
           </p>
         </div>
 
-        <div className="flex items-center gap-2.5">
-          {/* Date Picker Pill */}
-          <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-white border border-slate-200 text-xs font-semibold text-slate-700 shadow-2xs">
-            <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+        <div className="flex flex-wrap items-center gap-2.5">
+          {/* Operational / Sales Upload Date Pill (Yellow Box: locked to today for non-SuperAdmin) */}
+          <div
+            title={
+              !isSuperAdmin
+                ? t("reconciliation.dateLockedHint", "Locked to today's operational date")
+                : isHistoryMode
+                ? (isPt ? "Limpe a Vista Histórica para alterar a data operacional" : "Clear Historical View filter to change operational date")
+                : undefined
+            }
+            className={`flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-semibold shadow-2xs ${
+              !isSuperAdmin || isHistoryMode
+                ? "bg-slate-100 border-slate-200 text-slate-600 cursor-not-allowed"
+                : "bg-white border-slate-200 text-slate-700"
+            }`}
+          >
+            {!isSuperAdmin ? (
+              <Lock className="w-3.5 h-3.5 text-slate-500" />
+            ) : (
+              <Calendar className="w-3.5 h-3.5 text-indigo-600" />
+            )}
             <input
               type="date"
-              value={selectedDate}
+              disabled={!isSuperAdmin || isHistoryMode}
+              value={effectiveDate}
               onChange={(e) => setSelectedDate(e.target.value)}
-              className="text-xs font-bold text-slate-800 focus:outline-none cursor-pointer"
+              className="text-xs font-bold text-slate-800 focus:outline-none bg-transparent disabled:cursor-not-allowed disabled:text-slate-600"
             />
           </div>
 
-          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && !isConsolidated && (
-            <button
-              onClick={() => setShowSalesUploadModal(true)}
-              className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-            >
-              <FileSpreadsheet className="w-3.5 h-3.5" />
-              <span>{isPt ? "Carregar Vendas Diárias (Excel)" : "Upload Daily Sales Excel"}</span>
-            </button>
-          )}
+          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") &&
+            !isConsolidated &&
+            !isHistoryMode && (
+              !isSuperAdmin && isAlreadyUploadedToday ? (
+                <button
+                  type="button"
+                  disabled
+                  title={isPt ? "As vendas diárias de hoje já foram carregadas. Apenas o Super Admin pode recarregar." : "Today's daily sales sheet has already been uploaded. Re-uploading is restricted to Super Admin."}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-not-allowed opacity-90"
+                >
+                  <CheckCircle2 className="w-3.5 h-3.5" />
+                  <span>{t("reconciliation.uploadedTodayBtn", "Daily Sales Uploaded")}</span>
+                </button>
+              ) : (
+                <button
+                  onClick={() => setShowSalesUploadModal(true)}
+                  className="px-3.5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+                >
+                  <FileSpreadsheet className="w-3.5 h-3.5" />
+                  <span>{isPt ? "Carregar Vendas Diárias (Excel)" : "Upload Daily Sales Excel"}</span>
+                </button>
+              )
+            )}
 
           <button
             onClick={() => window.print()}
@@ -148,17 +211,70 @@ export default function ReconciliationPage() {
             <span>{isPt ? "Imprimir / PDF" : t("common.printPdf", "Print / PDF")}</span>
           </button>
 
-          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") && !isConsolidated && (
-            <button
-              onClick={() => setFinalizeModal(true)}
-              className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
-            >
-              <Send className="w-3.5 h-3.5" />
-              <span>{t("reconciliation.finalizeBtn", "Finalize & Submit to HQ")}</span>
-            </button>
-          )}
+          {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") &&
+            !isConsolidated &&
+            !isHistoryMode && (
+              <button
+                onClick={() => setFinalizeModal(true)}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{t("reconciliation.finalizeBtn", "Finalize & Submit to HQ")}</span>
+              </button>
+            )}
         </div>
       </div>
+
+      {/* Historical View Read-Only Banner + Sales Upload Details */}
+      {isHistoryMode && (
+        <div className="shrink-0 p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-2 font-bold">
+              <History className="w-4 h-4 text-indigo-600 shrink-0" />
+              <span>{t("reconciliation.historyReadOnlyBanner", "Historical Read-Only View — Viewing archived Daily Book Stock & sales upload details. Upload and finalization are locked.")}</span>
+            </div>
+            <button
+              type="button"
+              onClick={() => setHistoryDate("")}
+              className="px-3 py-1 rounded-lg bg-white border border-indigo-300 text-indigo-700 hover:bg-indigo-100 font-bold text-[11px] cursor-pointer"
+            >
+              {t("reconciliation.returnToToday", "Back to Today")}
+            </button>
+          </div>
+          {!isConsolidated && (
+            <div className="flex flex-wrap items-center gap-4 text-[11px] text-slate-700 bg-white/80 px-3 py-2 rounded-xl border border-indigo-100">
+              {sheetData?.daily_sales_log ? (
+                <>
+                  <span><strong>{isPt ? "Ficheiro de Vendas:" : "Sales File:"}</strong> {sheetData.daily_sales_log.filename}</span>
+                  <span><strong>{isPt ? "Carregado por:" : "Uploaded by:"}</strong> {sheetData.daily_sales_log.uploaded_by} ({sheetData.daily_sales_log.created_at})</span>
+                  <span><strong>{isPt ? "Unidades Vendidas:" : "Units Sold:"}</strong> {sheetData.daily_sales_log.total_units_sold?.toLocaleString()}</span>
+                  <span><strong>{isPt ? "Linhas Correspondidas:" : "Matched Rows:"}</strong> {sheetData.daily_sales_log.matched_rows} / {sheetData.daily_sales_log.total_rows}</span>
+                  <span><strong>{isPt ? "Valor:" : "Amount:"}</strong> ${Number(sheetData.daily_sales_log.total_sales_amount || 0).toLocaleString(undefined, { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</span>
+                </>
+              ) : (
+                <span className="text-slate-500 italic">{isPt ? "Nenhum ficheiro de vendas diárias foi carregado nesta data." : "No Daily Sales Excel file was uploaded on this date."}</span>
+              )}
+            </div>
+          )}
+          {isConsolidated && Array.isArray(sheetData?.daily_sales_logs) && (
+            <div className="flex flex-wrap gap-2 text-[11px]">
+              {sheetData.daily_sales_logs.map((wl) => (
+                <span
+                  key={wl.warehouse_id}
+                  className={`px-2.5 py-1 rounded-lg border font-semibold ${
+                    wl.uploaded ? "bg-emerald-50 text-emerald-800 border-emerald-200" : "bg-white text-slate-500 border-slate-200"
+                  }`}
+                >
+                  {wl.warehouse_name.split(" ")[0]}:{" "}
+                  {wl.uploaded && wl.log
+                    ? `${wl.log.filename} (${wl.log.total_units_sold?.toLocaleString()} unid.)`
+                    : isPt ? "Sem upload" : "Not uploaded"}
+                </span>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Consolidated Scope Notice */}
       {isConsolidated && (
@@ -178,7 +294,7 @@ export default function ReconciliationPage() {
           <span>{t("reconciliation.formulaTitle", "Core Mathematical Formula:")}</span>
         </div>
         <div className="flex flex-wrap items-center gap-4 text-[11px] font-mono text-indigo-900 font-bold">
-          <div>{t("reconciliation.formulaApprox", "Approx = Opening + Arrivals - Transfers - Sales")}</div>
+          <div>{t("reconciliation.formulaApprox", "Book Stock = Opening + Sea Arrival + Air Arrival + Internal WH Arrivals - Transfers - Sales")}</div>
         </div>
       </div>
 
@@ -214,13 +330,15 @@ export default function ReconciliationPage() {
           <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
             {t("reconciliation.netMovementsCard", "Daily Movements")}
           </div>
-          <div className="text-sm font-black mt-1.5 flex items-center gap-2 font-mono">
-            <span className="text-emerald-700">+{totalArrivals.toLocaleString()}</span>
+          <div className="text-xs font-black mt-1.5 flex flex-wrap items-center gap-1.5 font-mono">
+            <span className="text-emerald-700" title="Sea">S:+{totalSeaArrivals.toLocaleString()}</span>
+            <span className="text-sky-700" title="Air">A:+{totalAirArrivals.toLocaleString()}</span>
+            <span className="text-teal-700" title="Internal WH">I:+{totalInternalArrivals.toLocaleString()}</span>
             <span className="text-slate-300">/</span>
             <span className="text-amber-700">-{totalTransfers.toLocaleString()}</span>
           </div>
           <div className="text-[10px] text-slate-500 mt-1">
-            {t("reconciliation.colArrivals", "Arrivals")} / {t("reconciliation.colTransfers", "Transfers")}
+            {t("reconciliation.colArrivals", "Arrivals")} (S/A/I) / {t("reconciliation.colTransfers", "Transfers Out")}
           </div>
         </div>
 
@@ -238,7 +356,7 @@ export default function ReconciliationPage() {
 
         <div className="bento-card p-4">
           <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
-            {t("reconciliation.approxStockCard", "Approx Stock Balance")}
+            {t("reconciliation.approxStockCard", "Book Stock Balance")}
           </div>
           <div className="text-lg font-black text-indigo-700 mt-1">
             {totalApprox.toLocaleString()} <span className="text-xs font-semibold text-slate-400">{t("common.units", "units")}</span>
@@ -261,30 +379,60 @@ export default function ReconciliationPage() {
             className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 placeholder:text-slate-400"
           />
         </div>
-        <div className="text-xs text-slate-500 font-semibold">
-          {filteredRecords.length} / {records.length} {t("common.skus", "SKUs")}
+        <div className="flex flex-wrap items-center gap-3">
+          {canViewHistory && (
+            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+              <History className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+              <span className="text-[11px] font-bold text-slate-600">
+                {t("reconciliation.historyFilterLabel", "Historical View:")}
+              </span>
+              <input
+                type="date"
+                max={todayStr}
+                value={historyDate}
+                onChange={(e) => setHistoryDate(e.target.value)}
+                title={t("reconciliation.historyFilterLabel", "Historical View")}
+                className="text-xs font-mono font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+              />
+              {historyDate && (
+                <button
+                  type="button"
+                  onClick={() => setHistoryDate("")}
+                  title={t("reconciliation.returnToToday", "Back to Today")}
+                  className="p-0.5 rounded hover:bg-slate-200 text-slate-500 cursor-pointer"
+                >
+                  <X className="w-3 h-3" />
+                </button>
+              )}
+            </div>
+          )}
+          <div className="text-xs text-slate-500 font-semibold">
+            {filteredRecords.length} / {records.length} {t("common.skus", "SKUs")}
+          </div>
         </div>
       </div>
 
-      {/* 7 Core Columns Daily Approx Summary Table */}
+      {/* Daily Book Stock Table */}
       <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
         <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/90 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="p-3 sticky left-0 bg-slate-50 z-20 w-32">{t("reconciliation.colSku", "1. SKU")}</th>
-                <th className="p-3 min-w-52">{t("reconciliation.colDescription", "2. Description & Pack")}</th>
-                <th className="p-3 text-right">{t("reconciliation.colOpening", "3. Opening")}</th>
-                <th className="p-3 text-right text-emerald-700 bg-emerald-50/50">{t("reconciliation.colArrivals", "4. Arrivals")}</th>
-                <th className="p-3 text-right text-amber-700 bg-amber-50/50">{t("reconciliation.colTransfers", "5. Transfers")}</th>
+                <th className="p-3 sticky left-0 bg-slate-50 z-20 w-32">{t("reconciliation.colSku", "SKU")}</th>
+                <th className="p-3 min-w-52">{t("reconciliation.colDescription", "Description & Pack")}</th>
+                <th className="p-3 text-right">{t("reconciliation.colOpening", "Opening")}</th>
+                <th className="p-3 text-right text-emerald-700 bg-emerald-50/50">{t("reconciliation.colSeaArrival", "Sea Arrival")}</th>
+                <th className="p-3 text-right text-sky-700 bg-sky-50/50">{t("reconciliation.colAirArrival", "Air Arrival")}</th>
+                <th className="p-3 text-right text-teal-700 bg-teal-50/50">{t("reconciliation.colInternalArrival", "Internal WH Arrivals")}</th>
+                <th className="p-3 text-right text-amber-700 bg-amber-50/50">{t("reconciliation.colTransfers", "Transfers Out")}</th>
                 <th className="p-3 text-right bg-indigo-50/70 text-indigo-900 font-black">
-                  {t("reconciliation.colSalesReadOnly", "6. Sales")}
+                  {t("reconciliation.colSalesReadOnly", "Sales")}
                 </th>
                 <th className="p-3 text-right bg-slate-100/90 font-black text-slate-900">
-                  {t("reconciliation.colApprox", "7. Approx")}
+                  {t("reconciliation.colApprox", "Book Stock")}
                 </th>
                 <th className="p-3 min-w-[165px]">
-                  {t("reconciliation.colExpiryFefo", "8. Expiry (FEFO)")}
+                  {t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}
                 </th>
               </tr>
             </thead>
@@ -292,14 +440,17 @@ export default function ReconciliationPage() {
               {filteredRecords.map((r) => {
                 const packSize = r.units_per_carton || 1;
                 const transfersOut = r.transfers_qty || 0;
+                const seaQty = r.sea_arrivals_qty || 0;
+                const airQty = r.air_arrivals_qty || 0;
+                const internalQty = r.internal_arrivals_qty || 0;
                 return (
                   <tr key={r.record_id} className="hover:bg-slate-50/80 transition-colors">
-                    {/* 1. SKU */}
+                    {/* SKU */}
                     <td className="p-3 font-mono font-bold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-100">
                       {r.sku}
                     </td>
 
-                    {/* 2. Description & Pack */}
+                    {/* Description & Pack */}
                     <td className="p-3">
                       <div className="font-bold text-slate-900">{r.product_name}</div>
                       <div className="text-[10px] text-slate-400">
@@ -307,27 +458,37 @@ export default function ReconciliationPage() {
                       </div>
                     </td>
 
-                    {/* 3. Opening */}
+                    {/* Opening */}
                     <td className="p-3 text-right font-mono text-slate-600">
                       {(r.opening_stock || 0).toLocaleString()}
                     </td>
 
-                    {/* 4. Arrivals */}
+                    {/* Sea Arrival */}
                     <td className="p-3 text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
-                      {r.arrivals_qty > 0 ? `+${r.arrivals_qty.toLocaleString()}` : "0"}
+                      {seaQty > 0 ? `+${seaQty.toLocaleString()}` : "0"}
                     </td>
 
-                    {/* 5. Transfers */}
+                    {/* Air Arrival */}
+                    <td className="p-3 text-right font-mono font-bold text-sky-700 bg-sky-50/30">
+                      {airQty > 0 ? `+${airQty.toLocaleString()}` : "0"}
+                    </td>
+
+                    {/* Internal WH Arrivals */}
+                    <td className="p-3 text-right font-mono font-bold text-teal-700 bg-teal-50/30">
+                      {internalQty > 0 ? `+${internalQty.toLocaleString()}` : "0"}
+                    </td>
+
+                    {/* Transfers */}
                     <td className="p-3 text-right font-mono font-bold text-amber-700 bg-amber-50/30">
                       {transfersOut > 0 ? `-${transfersOut.toLocaleString()}` : "0"}
                     </td>
 
-                    {/* 6. Sales (Read-only, updated via Daily Sales Excel) */}
+                    {/* Sales (Read-only, updated via Daily Sales Excel) */}
                     <td className="p-3 text-right font-mono font-bold text-indigo-800 bg-indigo-50/30">
                       {(r.sales_qty || 0).toLocaleString()}
                     </td>
 
-                    {/* 7. Approx Total */}
+                    {/* Book Stock Total */}
                     <td className="p-3 text-right font-mono font-black text-slate-900 bg-slate-50/80">
                       {(r.required_stock || 0).toLocaleString()}
                     </td>
@@ -360,7 +521,7 @@ export default function ReconciliationPage() {
             <p className="text-xs text-slate-600 leading-relaxed">
               Are you sure you want to finalize the reconciliation session for{" "}
               <span className="font-bold text-slate-900">{activeWarehouse?.name}</span> on{" "}
-              <span className="font-bold text-slate-900">{selectedDate}</span>?
+              <span className="font-bold text-slate-900">{effectiveDate}</span>?
               <br />
               <br />
               This will freeze today's figures, transfer closing balances into tomorrow's opening stock,
@@ -390,7 +551,7 @@ export default function ReconciliationPage() {
         mode="DAILY"
         warehouseId={activeWarehouse?.id || 1}
         warehouseName={activeWarehouse?.name || "Mulemba"}
-        targetDate={selectedDate}
+        targetDate={effectiveDate}
         onSuccess={() => loadSheet()}
       />
     </div>

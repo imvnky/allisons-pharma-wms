@@ -124,7 +124,14 @@ def run_migrations():
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_reason VARCHAR(255);
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS sea_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS air_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS internal_arrivals_qty INTEGER NOT NULL DEFAULT 0;
                     UPDATE monthly_inventory_items SET is_rectified = FALSE WHERE is_rectified IS NULL;
+
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS sea_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS air_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS internal_arrivals_qty INTEGER NOT NULL DEFAULT 0;
                 """))
 
             # Isolate user identity/password governance columns in their own committed transaction
@@ -172,10 +179,51 @@ def run_migrations():
 
             Base.metadata.create_all(bind=engine)
             print("Database columns verified and migrated successfully.")
+
+            sess = SessionLocal()
+            try:
+                ensure_feature_tiles(sess)
+            finally:
+                sess.close()
     except Exception as e:
         print(f"[Migration Notice] {e}")
 
     ensure_product_lookups()
+
+
+def ensure_feature_tiles(db: Session):
+    """Idempotently ensures feature tiles such as DAILY_BOOK_HISTORY exist on existing databases."""
+    reconcil_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "RECONCILIATION").first()
+    if reconcil_tile and reconcil_tile.title == "Daily Reconciliation Sheet":
+        reconcil_tile.title = "Daily Book Stock"
+
+    hist_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_HISTORY").first()
+    if not hist_tile:
+        hist_tile = DashboardTile(
+            tile_key="DAILY_BOOK_HISTORY",
+            title="Daily Book Stock - Historical View",
+            route_path="/reconciliation",
+            category="Reconciliation",
+            icon="History",
+            sort_order=5,
+        )
+        db.add(hist_tile)
+        db.flush()
+
+        view_sub = TileSubPermission(
+            tile_id=hist_tile.id,
+            code="VIEW",
+            label="View Historical Daily Sheets & Sales Uploads",
+        )
+        db.add(view_sub)
+        db.flush()
+
+        role_sa = db.query(Role).filter(Role.code == "SUPER_ADMIN").first()
+        if role_sa:
+            db.add(TileRolePermission(tile_id=hist_tile.id, role_id=role_sa.id))
+            db.add(RoleSubPermission(role_id=role_sa.id, sub_permission_id=view_sub.id))
+
+    db.commit()
 
 
 def ensure_product_lookups():
@@ -291,7 +339,8 @@ def init_db():
                 {"key": "CARTON_COUNTING", "title": "Carton Counting", "path": "/counting/carton", "cat": "Floor Counting", "icon": "Boxes", "order": 1, "roles": [role_sa, role_sup, role_carton]},
                 {"key": "LOOSE_COUNTING", "title": "Loose Counting", "path": "/counting/loose", "cat": "Floor Counting", "icon": "Box", "order": 2, "roles": [role_sa, role_sup, role_loose]},
                 {"key": "DISPLAY_COUNTING", "title": "Display Counting", "path": "/counting/display", "cat": "Floor Counting", "icon": "Store", "order": 3, "roles": [role_sa, role_sup, role_display]},
-                {"key": "RECONCILIATION", "title": "Daily Reconciliation Sheet", "path": "/reconciliation", "cat": "Reconciliation", "icon": "FileSpreadsheet", "order": 4, "roles": [role_sa, role_hq, role_sup]},
+                {"key": "RECONCILIATION", "title": "Daily Book Stock", "path": "/reconciliation", "cat": "Reconciliation", "icon": "FileSpreadsheet", "order": 4, "roles": [role_sa, role_hq, role_sup]},
+                {"key": "DAILY_BOOK_HISTORY", "title": "Daily Book Stock - Historical View", "path": "/reconciliation", "cat": "Reconciliation", "icon": "History", "order": 5, "roles": [role_sa]},
                 {"key": "SHIPMENTS_ARRIVALS", "title": "Arrivals & Sea Shipments", "path": "/shipments/arrivals", "cat": "Shipments", "icon": "Ship", "order": 5, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "TRANSFERS", "title": "Inter-Warehouse Transfers", "path": "/shipments/transfers", "cat": "Shipments", "icon": "ArrowLeftRight", "order": 6, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "PRODUCT_DIFFERENCES", "title": "Product Differences", "path": "/alerts/differences", "cat": "Alerts & Quality", "icon": "AlertTriangle", "order": 7, "roles": [role_sa, role_hq, role_sup]},

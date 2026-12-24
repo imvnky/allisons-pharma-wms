@@ -41,7 +41,7 @@ export default function Sidebar({ currentView, setCurrentView, isOpen = false, o
       items: [
         { id: "dashboard", label: t("nav.overview", "Dashboard"), icon: LayoutDashboard, visible: !isCountingStaffOnly },
         { id: "counting", label: t("nav.floorCounting", "Floor Counting"), icon: Boxes, visible: isCarton || isLoose || isDisplay },
-        { id: "reconciliation", label: t("nav.dailyApprox", "Daily Approx Summary"), icon: FileSpreadsheet, visible: isSupervisor || isHQ },
+        { id: "reconciliation", label: t("nav.dailyApprox", "Daily Book Stock"), icon: FileSpreadsheet, visible: isSupervisor || isHQ },
         { id: "monthly_inventory", label: t("nav.monthlyInventory", "Monthly Inventory"), icon: ClipboardCheck, visible: isSupervisor || isHQ },
         { id: "reports", label: t("nav.reports", "Reports"), icon: FileBarChart2, visible: isSupervisor || isHQ },
       ],

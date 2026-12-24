@@ -17,7 +17,7 @@ from app.models.entities import (
 )
 from app.schemas.dto import MonthlyItemRectifyRequest
 from app.services.excel_sales_parser import parse_sales_excel
-from app.services.fefo_service import calculate_warehouse_fefo_state
+from app.services.fefo_service import calculate_warehouse_fefo_state, get_separated_arrivals_maps
 from app.api.v1.admin import get_counting_expiry_rules
 
 router = APIRouter(prefix="/inventory-cycles", tags=["Monthly Physical Inventory"])
@@ -129,33 +129,8 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
     if not items:
         return
 
-    # Bulk period-to-date verified arrivals & approved inward transfers
-    arr_map = dict(
-        db.query(ShipmentArrivalItem.product_id, func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0))
-        .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
-        .filter(
-            ShipmentArrival.warehouse_id == wh_id,
-            ShipmentArrival.received_date >= first_day,
-            ShipmentArrival.received_date <= last_day,
-            ShipmentArrival.status == "VERIFIED",
-            ShipmentArrival.is_deleted == False,
-        )
-        .group_by(ShipmentArrivalItem.product_id)
-        .all()
-    )
-    in_trf_map = dict(
-        db.query(TransferItem.product_id, func.coalesce(func.sum(TransferItem.received_qty), 0))
-        .join(Transfer, TransferItem.transfer_id == Transfer.id)
-        .filter(
-            Transfer.to_warehouse_id == wh_id,
-            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) >= first_day,
-            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) <= last_day,
-            Transfer.status == "APPROVED",
-            TransferItem.product_id.isnot(None),
-        )
-        .group_by(TransferItem.product_id)
-        .all()
-    )
+    # Bulk period-to-date verified arrivals separated by Sea / Air / Internal Transfer
+    sea_map, air_map, in_trf_map = get_separated_arrivals_maps(db, wh_id, first_day, last_day)
 
     # Bulk period-to-date outward transfers
     out_trf_map = dict(
@@ -197,11 +172,21 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
     for it in items:
         pid = it.product_id
         prev_tuple = (
-            it.arrivals_qty, it.transfers_qty,
+            it.arrivals_qty,
+            getattr(it, "sea_arrivals_qty", 0),
+            getattr(it, "air_arrivals_qty", 0),
+            getattr(it, "internal_arrivals_qty", 0),
+            it.transfers_qty,
             it.carton_count, it.loose_count, it.display_count,
             it.book_stock, it.physical_stock, it.variance,
         )
-        it.arrivals_qty = int(arr_map.get(pid, 0) or 0) + int(in_trf_map.get(pid, 0) or 0)
+        new_sea = int(sea_map.get(pid, 0) or 0)
+        new_air = int(air_map.get(pid, 0) or 0)
+        new_internal = int(in_trf_map.get(pid, 0) or 0)
+        it.sea_arrivals_qty = new_sea
+        it.air_arrivals_qty = new_air
+        it.internal_arrivals_qty = new_internal
+        it.arrivals_qty = new_sea + new_air + new_internal
         it.transfers_qty = int(out_trf_map.get(pid, 0) or 0)
 
         if not getattr(it, "is_rectified", False):
@@ -212,7 +197,11 @@ def sync_monthly_cycle(db: Session, cycle: MonthlyInventoryCycle):
 
         _recalc_monthly_item(it, it.product)
         next_tuple = (
-            it.arrivals_qty, it.transfers_qty,
+            it.arrivals_qty,
+            it.sea_arrivals_qty,
+            it.air_arrivals_qty,
+            it.internal_arrivals_qty,
+            it.transfers_qty,
             it.carton_count, it.loose_count, it.display_count,
             it.book_stock, it.physical_stock, it.variance,
         )
@@ -562,7 +551,7 @@ def stop_monthly_inventory(
     return {
         "status": "success",
         "stopped_cycles": stopped_codes,
-        "message": f"Monthly Physical Inventory stopped & Daily Approx baseline updated: {', '.join(stopped_codes)}"
+        "message": f"Monthly Physical Inventory stopped & Daily Book Stock baseline updated: {', '.join(stopped_codes)}"
     }
 
 
@@ -629,6 +618,18 @@ def get_monthly_cycle_sheet(
         .filter(MonthlyInventoryItem.cycle_id == cycle.id)
         .order_by(func.lower(Product.name).asc(), Product.sku.asc())
         .all()
+    )
+    needs_arr_split = any(
+        (it.arrivals_qty or 0) > 0
+        and (getattr(it, "sea_arrivals_qty", 0) or 0) == 0
+        and (getattr(it, "air_arrivals_qty", 0) or 0) == 0
+        and (getattr(it, "internal_arrivals_qty", 0) or 0) == 0
+        for it in items
+    )
+    legacy_sea, legacy_air, legacy_in = (
+        get_separated_arrivals_maps(db, cycle.warehouse_id, p_start, p_end)
+        if needs_arr_split
+        else ({}, {}, {})
     )
     rows = []
     for it in items:
@@ -717,6 +718,14 @@ def get_monthly_cycle_sheet(
             and (not l_exp_lots or any(not l.get("expiry_date") and int(l.get("loose") or 0) > 0 for l in l_exp_lots))
         )
 
+        sea_v = getattr(it, "sea_arrivals_qty", 0) or 0
+        air_v = getattr(it, "air_arrivals_qty", 0) or 0
+        in_v = getattr(it, "internal_arrivals_qty", 0) or 0
+        if (it.arrivals_qty or 0) > 0 and sea_v == 0 and air_v == 0 and in_v == 0:
+            sea_v = int(legacy_sea.get(pid, 0) or 0)
+            air_v = int(legacy_air.get(pid, 0) or 0)
+            in_v = int(legacy_in.get(pid, 0) or 0)
+
         rows.append({
             "item_id": it.id,
             "product_id": pid,
@@ -727,6 +736,9 @@ def get_monthly_cycle_sheet(
             "units_per_carton": it.product.units_per_carton,
             "opening_stock": it.opening_stock,
             "arrivals_qty": it.arrivals_qty,
+            "sea_arrivals_qty": sea_v,
+            "air_arrivals_qty": air_v,
+            "internal_arrivals_qty": in_v,
             "transfers_qty": it.transfers_qty,
             "sales_qty": it.sales_qty,
             "carton_count": it.carton_count,

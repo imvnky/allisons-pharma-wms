@@ -194,8 +194,8 @@ export default function OpeningStockSetupPage() {
 
     if (finalizeAndLock) {
       const msg = isPt
-        ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação aplica os saldos ao Resumo Diário e Inventário Mensal e bloqueia novas edições.`
-        : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nBaselines will propagate to Daily Approx Summary and Monthly Inventory and lock against further edits.`;
+        ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação aplica os saldos ao Stock Contabilístico Diário e Inventário Mensal e bloqueia novas edições.`
+        : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nBaselines will propagate to Daily Book Stock and Monthly Inventory and lock against further edits.`;
       const ok = await showConfirm({
         title: isPt ? "Confirmar e Bloquear Estoque Inicial" : "Commit & Lock Initial Opening Stock",
         message: msg,

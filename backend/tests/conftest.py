@@ -12,7 +12,6 @@ from app.models.entities import (
     TileSubPermission, RoleSubPermission, LookupType, LookupValue
 )
 from app.core.security import hash_password, create_access_token
-from app.main import app
 
 # Create in-memory SQLite engine for lightning-fast, isolated testing
 TEST_DATABASE_URL = "sqlite:///:memory:"
@@ -24,9 +23,11 @@ test_engine = create_engine(
 )
 TestingSessionLocal = sessionmaker(autocommit=False, autoflush=False, bind=test_engine)
 
-# Rebind the global engine and SessionLocal so middleware and background calls use test DB
+# Rebind the global engine and SessionLocal BEFORE importing app.main so startup/middleware never touch Postgres
 db_module.engine = test_engine
 db_module.SessionLocal = TestingSessionLocal
+
+from app.main import app
 
 
 def seed_test_database(db):
@@ -97,9 +98,9 @@ def seed_test_database(db):
     db.commit()
 
 
-@pytest.fixture(scope="session", autouse=True)
+@pytest.fixture(scope="function", autouse=True)
 def setup_test_db():
-    """Create all tables once for the test session."""
+    """Create all tables cleanly for each test function."""
     Base.metadata.create_all(bind=test_engine)
     session = TestingSessionLocal()
     seed_test_database(session)
@@ -118,7 +119,8 @@ def db_session():
     yield session
 
     session.close()
-    transaction.rollback()
+    if transaction.is_active:
+        transaction.rollback()
     connection.close()
 
 

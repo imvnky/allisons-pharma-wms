@@ -146,7 +146,9 @@ export default function ReportsPage() {
             "Categoria",
             "Unid./Cx",
             "Abertura",
-            "Entradas Mês",
+            "Chegada Mar",
+            "Chegada Ar",
+            "Entradas Internas",
             "Saídas Mês",
             "Vendas Mês",
             "Razão",
@@ -165,7 +167,9 @@ export default function ReportsPage() {
             "Category",
             "Units/Ctn",
             "Opening",
-            "Month In",
+            "Sea Arrival",
+            "Air Arrival",
+            "Internal WH Arrivals",
             "Month Out",
             "Monthly Sales",
             "Book Stock",
@@ -208,7 +212,9 @@ export default function ReportsPage() {
             { v: it.category || "", s: S.CELL_LEFT },
             { v: Number(it.units_per_carton) || 1, s: S.CELL_RIGHT },
             { v: Number(it.opening_stock) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.arrivals_qty) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.sea_arrivals_qty) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.air_arrivals_qty) || 0, s: S.CELL_RIGHT },
+            { v: Number(it.internal_arrivals_qty) || 0, s: S.CELL_RIGHT },
             { v: Number(it.transfers_qty) || 0, s: S.CELL_RIGHT },
             { v: Number(it.sales_qty) || 0, s: S.CELL_RIGHT },
             { v: Number(it.book_stock) || 0, s: S.CELL_RIGHT },
@@ -238,7 +244,7 @@ export default function ReportsPage() {
       exportToXlsx(filename, [
         {
           name: sheet.cycle?.cycle_month || "Physical",
-          colWidths: [16, 32, 18, 10, 12, 12, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 24],
+          colWidths: [16, 32, 18, 10, 12, 12, 12, 18, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 24],
           richRows
         }
       ]);
@@ -746,9 +752,11 @@ export default function ReportsPage() {
                 <thead className="sticky top-0 bg-slate-100 z-10">
                   <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
                     <th className="py-2.5 px-3">{t("products.cols.productName", "Product")}</th>
-                    <th className="py-2.5 px-3 text-right">Opening</th>
-                    <th className="py-2.5 px-3 text-right">In</th>
-                    <th className="py-2.5 px-3 text-right">Out</th>
+                    <th className="py-2.5 px-3 text-right">{isPt ? "Inicial" : "Opening"}</th>
+                    <th className="py-2.5 px-3 text-right text-emerald-700">{isPt ? "Mar" : "Sea Arrival"}</th>
+                    <th className="py-2.5 px-3 text-right text-sky-700">{isPt ? "Ar" : "Air Arrival"}</th>
+                    <th className="py-2.5 px-3 text-right text-teal-700">{isPt ? "Ent. Internas" : "Internal WH"}</th>
+                    <th className="py-2.5 px-3 text-right">{isPt ? "Saídas" : "Out"}</th>
                     <th className="py-2.5 px-3 text-right">Sales</th>
                     <th className="py-2.5 px-3 text-right">Book</th>
                     <th className="py-2.5 px-3 text-center">Cartons</th>
@@ -775,7 +783,9 @@ export default function ReportsPage() {
                         <div className="text-[10px] font-mono text-slate-400">{it.sku}</div>
                       </td>
                       <td className="py-2 px-3 text-right font-mono">{(it.opening_stock || 0).toLocaleString()}</td>
-                      <td className="py-2 px-3 text-right font-mono text-emerald-700">+{(it.arrivals_qty || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono text-emerald-700">+{(it.sea_arrivals_qty || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono text-sky-700">+{(it.air_arrivals_qty || 0).toLocaleString()}</td>
+                      <td className="py-2 px-3 text-right font-mono text-teal-700">+{(it.internal_arrivals_qty || 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono text-amber-700">-{(it.transfers_qty || 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono text-indigo-700">{(it.sales_qty || 0).toLocaleString()}</td>
                       <td className="py-2 px-3 text-right font-mono font-bold">{(it.book_stock || 0).toLocaleString()}</td>

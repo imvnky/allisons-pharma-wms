@@ -88,11 +88,9 @@ export function MonthYearInput({
       ? "border-amber-300 focus-within:border-indigo-500"
       : "border-slate-200 focus-within:border-indigo-500";
 
-  const expand = className.includes("w-full");
-
   return (
     <div
-      className={`inline-flex items-center gap-1 px-2 lg:px-1.5 py-2 lg:py-1 rounded-xl lg:rounded-lg border bg-white text-xs lg:text-[11px] font-mono ${
+      className={`inline-flex items-center gap-0.5 px-1.5 py-1.5 lg:py-1 rounded-xl lg:rounded-lg border bg-white text-xs lg:text-[11px] font-mono whitespace-nowrap ${
         disabled ? "bg-slate-100 opacity-75" : ""
       } ${borderCls} ${className}`}
     >
@@ -102,17 +100,15 @@ export function MonthYearInput({
         disabled={disabled}
         value={selMonth}
         searchable={false}
-        menuMinWidth={110}
+        menuMinWidth={100}
         onChange={(val) => handleMonthChange(val)}
         placeholder="MM"
-        chevronClassName="w-3 h-3 text-slate-400 shrink-0"
+        chevronClassName="w-2.5 h-2.5 text-slate-400 shrink-0"
         options={[
           { value: "", label: "MM" },
           ...EXPIRY_MONTHS.map((m) => ({ value: m, label: m })),
         ]}
-        className={`bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 ${
-          expand ? "flex-1 justify-center" : ""
-        }`}
+        className="bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 min-w-[44px] justify-center shrink-0"
       />
       <span className="text-slate-400 font-bold shrink-0">/</span>
       <PortalSelect
@@ -121,17 +117,15 @@ export function MonthYearInput({
         disabled={disabled}
         value={selYear}
         searchable={false}
-        menuMinWidth={120}
+        menuMinWidth={112}
         onChange={(val) => handleYearChange(val)}
         placeholder="YYYY"
-        chevronClassName="w-3 h-3 text-slate-400 shrink-0"
+        chevronClassName="w-2.5 h-2.5 text-slate-400 shrink-0"
         options={[
           { value: "", label: "YYYY" },
           ...years.map((y) => ({ value: y, label: y })),
         ]}
-        className={`bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 ${
-          expand ? "flex-1 justify-center" : ""
-        }`}
+        className="bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 min-w-[64px] justify-center shrink-0"
       />
     </div>
   );

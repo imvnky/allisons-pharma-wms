@@ -172,6 +172,16 @@ class TransferCreate(BaseModel):
     notes: Optional[str] = None
     items: List[Dict[str, Any]] # product_id, batch_number, carton_packing, cartons_dispatched, dispatched_qty, item_category, custom_item_name
 
+
+class TransferUpdate(BaseModel):
+    to_warehouse_id: int
+    transfer_date: Optional[date] = None
+    lot_size: Optional[str] = None
+    driver_name: Optional[str] = None
+    vehicle_plate: Optional[str] = None
+    notes: Optional[str] = None
+    items: List[Dict[str, Any]]
+
 class LookupValueCreate(BaseModel):
     lookup_type_code: str
     key: str

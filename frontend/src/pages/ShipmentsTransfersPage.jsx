@@ -55,12 +55,20 @@ const createEmptyArrivalLine = () => ({
 
 const createEmptyTransferLine = () => ({
   product_id: "",
+  product_name: "",
   sku: "",
   product_packaging: "",
   carton_packing: "",
   cartons_dispatched: 1,
   dispatched_qty: 0
 });
+
+const formatFreightMode = (freightType, arrivalType) => {
+  const f = String(freightType || "").toUpperCase();
+  const a = String(arrivalType || "").toUpperCase();
+  if (f === "AIRLOT" || a === "AIR_FREIGHT") return "Air";
+  return "SEA";
+};
 
 const createEmptyGiftLine = () => ({
   mode: "custom", // 'catalog' | 'custom'
@@ -137,7 +145,8 @@ export default function ShipmentsTransfersPage() {
   const [supplierName, setSupplierName] = useState("");
   const [arrivalLines, setArrivalLines] = useState([createEmptyArrivalLine()]);
 
-  // --- Transfer Form State (Full-Page Create View) ---
+  // --- Transfer Form State (Full-Page Create / Edit View) ---
+  const [editingTransfer, setEditingTransfer] = useState(null);
   const [destWarehouseId, setDestWarehouseId] = useState(2);
   const [transferNumber, setTransferNumber] = useState("");
   const [transferDate, setTransferDate] = useState(new Date().toISOString().split("T")[0]);
@@ -173,13 +182,20 @@ export default function ShipmentsTransfersPage() {
   }, [activeWarehouse?.id, tab]);
 
   useEffect(() => {
-    if (viewMode === "create-transfer") {
-      const srcWhId = scopedFormWhId || warehouseOptions[0]?.id || 1;
-      apiRequest(`/shipments/warehouse-lots?warehouse_id=${srcWhId}`)
+    if (viewMode === "create-transfer" || viewMode === "edit-transfer") {
+      const srcWhId =
+        viewMode === "edit-transfer" && editingTransfer?.from_warehouse_id
+          ? editingTransfer.from_warehouse_id
+          : scopedFormWhId || warehouseOptions[0]?.id || 1;
+      const exclQs =
+        viewMode === "edit-transfer" && editingTransfer?.id
+          ? `&exclude_transfer_id=${editingTransfer.id}`
+          : "";
+      apiRequest(`/shipments/warehouse-lots?warehouse_id=${srcWhId}${exclQs}`)
         .then((res) => setWarehouseLots(res?.lots_by_product || {}))
         .catch(() => setWarehouseLots({}));
     }
-  }, [viewMode, scopedFormWhId]);
+  }, [viewMode, scopedFormWhId, editingTransfer?.from_warehouse_id, editingTransfer?.id]);
 
   async function loadActiveProducts() {
     try {
@@ -364,6 +380,7 @@ export default function ShipmentsTransfersPage() {
 
   function openCreateTransferPage() {
     const todayStr = new Date().toISOString().split("T")[0];
+    setEditingTransfer(null);
     setTransferDate(todayStr);
     setTransferLotSize("");
     setDriverName("");
@@ -378,6 +395,67 @@ export default function ShipmentsTransfersPage() {
     fetchNextTransferNumber(todayStr);
     loadActiveProducts();
     apiRequest(`/shipments/warehouse-lots?warehouse_id=${srcWhId}`)
+      .then((res) => setWarehouseLots(res?.lots_by_product || {}))
+      .catch(() => setWarehouseLots({}));
+  }
+
+  async function openEditTransferPage(trf) {
+    if (!trf || trf.status !== "IN_TRANSIT") return;
+    const userWhId = user?.warehouse?.id ?? user?.warehouse_id;
+    const canEdit =
+      isSuperAdmin ||
+      (user?.role?.code === "SUPERVISOR" && trf.from_warehouse_id === userWhId);
+    if (!canEdit) return;
+
+    setEditingTransfer(trf);
+    setTransferNumber(trf.transfer_number || "");
+    setTransferDate(trf.transfer_date || new Date().toISOString().split("T")[0]);
+    setDestWarehouseId(trf.to_warehouse_id);
+    setTransferLotSize(trf.lot_size || "");
+    setDriverName(trf.driver_name || "");
+    setVehiclePlate(trf.vehicle_plate || "");
+    setTransferNotes(trf.notes || "");
+
+    const catalogList = products.length > 0 ? products : await loadActiveProducts();
+
+    // Regroup FEFO-split lines back by product_id cleanly
+    const groupedMeds = new Map();
+    for (const it of trf.items || []) {
+      const pid = it.product_id;
+      if (!pid) continue;
+      const prod = catalogList.find((p) => p.id === pid);
+      const packing = parseInt(it.carton_packing, 10) || parseInt(prod?.units_per_carton, 10) || 1;
+      const ctns = parseInt(it.cartons_dispatched, 10) || 0;
+      const units = parseInt(it.dispatched_qty, 10) || ctns * packing;
+      if (groupedMeds.has(pid)) {
+        const prev = groupedMeds.get(pid);
+        prev.cartons_dispatched += ctns;
+        prev.dispatched_qty += units;
+      } else {
+        groupedMeds.set(pid, {
+          product_id: pid,
+          product_name: it.product_name || prod?.name || "",
+          sku: it.sku || prod?.sku || "",
+          product_packaging: prod?.product_packaging || "",
+          carton_packing: packing,
+          cartons_dispatched: ctns,
+          dispatched_qty: units,
+        });
+      }
+    }
+    const medLines = Array.from(groupedMeds.values());
+    setTransferLines(medLines.length > 0 ? medLines : [createEmptyTransferLine()]);
+
+    const mappedGifts = (trf.gift_items || []).map((g) => ({
+      mode: g.product_id ? "catalog" : "custom",
+      product_id: g.product_id || "",
+      custom_item_name: g.custom_item_name || g.product_name || "",
+      cartons_dispatched: parseInt(g.cartons_dispatched, 10) || 1,
+    }));
+    setGiftLines(mappedGifts);
+
+    setViewMode("edit-transfer");
+    apiRequest(`/shipments/warehouse-lots?warehouse_id=${trf.from_warehouse_id}&exclude_transfer_id=${trf.id}`)
       .then((res) => setWarehouseLots(res?.lots_by_product || {}))
       .catch(() => setWarehouseLots({}));
   }
@@ -481,6 +559,7 @@ export default function ShipmentsTransfersPage() {
       updated[index] = {
         ...updated[index],
         product_id: prod.id,
+        product_name: prod.name,
         sku: prod.sku,
         product_packaging: prod.product_packaging || "",
         carton_packing: packing,
@@ -888,10 +967,10 @@ export default function ShipmentsTransfersPage() {
         })
       ];
 
+      const isEditTransfer = viewMode === "edit-transfer" && Boolean(editingTransfer);
       const payload = {
-        warehouse_id: scopedFormWhId,
+        ...(isEditTransfer ? {} : { warehouse_id: scopedFormWhId, transfer_number: transferNumber.trim() }),
         to_warehouse_id: parseInt(destWarehouseId, 10),
-        transfer_number: transferNumber.trim(),
         transfer_date: transferDate,
         lot_size: transferLotSize.trim(),
         driver_name: driverName.trim(),
@@ -900,10 +979,25 @@ export default function ShipmentsTransfersPage() {
         items: itemsPayload
       };
 
-      const res = await apiRequest("/shipments/transfers", "POST", payload);
+      const res = isEditTransfer
+        ? await apiRequest(`/shipments/transfers/${editingTransfer.id}`, "PUT", payload)
+        : await apiRequest("/shipments/transfers", "POST", payload);
+
+      setEditingTransfer(null);
       setViewMode("hub");
       setTab("transfers");
       await loadData();
+
+      if (isEditTransfer) {
+        toast.success(
+          res.message ||
+            (isPt
+              ? `Transferência ${res.transfer_number || transferNumber} atualizada com sucesso!`
+              : `Transfer ${res.transfer_number || transferNumber} updated successfully!`)
+        );
+        if (res.transfer) setViewTransferModal(res.transfer);
+        return;
+      }
 
       const destWh = warehouseOptions.find((w) => w.id === parseInt(destWarehouseId, 10));
       const newlyCreated = {
@@ -1047,7 +1141,7 @@ export default function ShipmentsTransfersPage() {
           "Fatura N.º",
           "Contentor / Lote Aéreo",
           "Modo",
-          "BL / AWB e Produto",
+          "Produtos",
           "SKU",
           "Embalagem",
           "T. Cx.",
@@ -1063,7 +1157,7 @@ export default function ShipmentsTransfersPage() {
           "Invoice No",
           "Container / Airlot No",
           "Freight Mode",
-          "BL No & Product",
+          "Products",
           "SKU",
           "PKG",
           "T.Ctns",
@@ -1131,7 +1225,7 @@ export default function ShipmentsTransfersPage() {
           cells: [
             { v: idx === 0 ? (arr.invoice_number || "") : "", s: S.CELL_LEFT },
             { v: idx === 0 ? (arr.container_number || "") : "", s: S.CELL_LEFT },
-            { v: idx === 0 ? (arr.freight_type || arr.arrival_type || "") : "", s: S.CELL_CENTER },
+            { v: idx === 0 ? formatFreightMode(arr.freight_type, arr.arrival_type) : "", s: S.CELL_CENTER },
             { v: it.product_name || "", s: S.CELL_LEFT },
             { v: it.sku || "", s: S.CELL_CENTER },
             { v: pkgText, s: S.CELL_CENTER },
@@ -1663,13 +1757,15 @@ export default function ShipmentsTransfersPage() {
                         </td>
                         <td className="py-3 px-4">
                           <div className="flex items-center gap-1.5">
-                            {a.freight_type === "AIRLOT" ? (
-                              <span className="p-1 rounded-md bg-sky-50 text-sky-700 border border-sky-200">
+                            {formatFreightMode(a.freight_type, a.arrival_type) === "Air" ? (
+                              <span className="p-1 rounded-md bg-sky-50 text-sky-700 border border-sky-200 inline-flex items-center gap-1 text-[10px] font-bold">
                                 <Plane className="w-3 h-3" />
+                                <span>Air</span>
                               </span>
                             ) : (
-                              <span className="p-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200">
+                              <span className="p-1 rounded-md bg-emerald-50 text-emerald-700 border border-emerald-200 inline-flex items-center gap-1 text-[10px] font-bold">
                                 <Ship className="w-3 h-3" />
+                                <span>SEA</span>
                               </span>
                             )}
                             <span className={`font-mono text-slate-900 font-semibold ${isDeleted ? "line-through" : ""}`}>
@@ -1957,6 +2053,19 @@ export default function ShipmentsTransfersPage() {
                           >
                             <FileSpreadsheet className="w-3.5 h-3.5" />
                           </button>
+                          {trf.status === "IN_TRANSIT" &&
+                            (isSuperAdmin ||
+                              (user?.role?.code === "SUPERVISOR" &&
+                                trf.from_warehouse_id === (user?.warehouse?.id ?? user?.warehouse_id))) && (
+                              <button
+                                type="button"
+                                onClick={() => openEditTransferPage(trf)}
+                                className="p-1.5 rounded-lg border border-amber-200 text-amber-700 bg-amber-50 hover:bg-amber-100 cursor-pointer"
+                                title={t("shipments.editTransferBtn", isPt ? "Editar Transferência" : "Edit Transfer")}
+                              >
+                                <Edit2 className="w-3.5 h-3.5" />
+                              </button>
+                            )}
                           {(trf.is_incoming || (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) && (isAllScope || trf.to_warehouse_id === activeWarehouse?.id))) &&
                             trf.status === "IN_TRANSIT" && (
                             <button
@@ -2157,7 +2266,7 @@ export default function ShipmentsTransfersPage() {
                         }`}
                     >
                       <Ship className="w-3.5 h-3.5" />
-                      <span>{t("shipments.modalArrival.containerSea", "Container (Sea)")}</span>
+                      <span>SEA</span>
                     </button>
                     <button
                       type="button"
@@ -2168,7 +2277,7 @@ export default function ShipmentsTransfersPage() {
                         }`}
                     >
                       <Plane className="w-3.5 h-3.5" />
-                      <span>{t("shipments.modalArrival.airlotAir", "Airlot (Air)")}</span>
+                      <span>Air</span>
                     </button>
                   </div>
                 </div>
@@ -2246,7 +2355,7 @@ export default function ShipmentsTransfersPage() {
                 <table className="w-full text-left text-[11px] border-collapse min-w-[1260px]">
                   <thead className="bg-slate-100 text-slate-700 font-bold uppercase tracking-wider text-[10px]">
                     <tr>
-                      <th className="py-2.5 px-3 min-w-[360px] lg:min-w-[420px]">
+                      <th className="py-2.5 px-3 min-w-[300px] lg:min-w-[340px]">
                         {t("products.cols.name", "Product")} <span className="text-rose-500">*</span>
                       </th>
                       <th className="py-2.5 px-2.5 min-w-[165px]">{t("shipments.modalArrival.productSpecs", "SKU & Packaging (Locked)")}</th>
@@ -2265,7 +2374,7 @@ export default function ShipmentsTransfersPage() {
                       <th className="py-2.5 px-2 min-w-[115px]">
                         {t("alerts.colsExpiry.batchNo", "Lot / Batch")} <span className="text-rose-500">*</span>
                       </th>
-                      <th className="py-2.5 px-2 min-w-[130px]">
+                      <th className="py-2.5 px-2 min-w-[178px]">
                         {t("alerts.colsExpiry.expiryDate", "Expiry")} <span className="text-rose-500">*</span>
                       </th>
                       <th className="py-2.5 px-2 min-w-[140px]">{t("common.remarks", "Remarks")}</th>
@@ -2279,7 +2388,7 @@ export default function ShipmentsTransfersPage() {
 
                       return (
                         <tr key={idx} className="hover:bg-slate-50/50 align-top">
-                          <td className="py-2 px-3 min-w-[360px] lg:min-w-[420px]">
+                          <td className="py-2 px-3 min-w-[300px] lg:min-w-[340px]">
                             <ProductSearchSelect
                               products={products}
                               value={line.product_id}
@@ -2376,7 +2485,7 @@ export default function ShipmentsTransfersPage() {
                               </span>
                             )}
                           </td>
-                          <td className="py-2 px-2 min-w-[130px]">
+                          <td className="py-2 px-2 min-w-[178px]">
                             {isMedicine ? (
                               <MonthYearInput
                                 value={line.expiry_date}
@@ -2626,15 +2735,18 @@ export default function ShipmentsTransfersPage() {
         </div>
       )}
 
-      {/* ================= FULL PAGE VIEW: CREATE TRANSFER ================= */}
-      {viewMode === "create-transfer" && (
+      {/* ================= FULL PAGE VIEW: CREATE / EDIT TRANSFER ================= */}
+      {(viewMode === "create-transfer" || viewMode === "edit-transfer") && (
         <div className="flex flex-col gap-5 lg:flex-1 lg:min-h-0 animate-fadeIn">
           {/* Top Full-Page Header */}
           <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
             <div className="space-y-1">
               <button
                 type="button"
-                onClick={() => setViewMode("hub")}
+                onClick={() => {
+                  setEditingTransfer(null);
+                  setViewMode("hub");
+                }}
                 className="inline-flex items-center gap-1.5 text-xs font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
               >
                 <ArrowLeft className="w-3.5 h-3.5" />
@@ -2643,10 +2755,16 @@ export default function ShipmentsTransfersPage() {
               <div className="flex items-center gap-2.5 flex-wrap">
                 <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
                   <ArrowLeftRight className="w-5 h-5 text-indigo-600" />
-                  <span>{t("shipments.modalTransfer.title", "Dispatch Inter-Warehouse Transfer")}</span>
+                  <span>
+                    {viewMode === "edit-transfer"
+                      ? t("shipments.modalTransfer.editTitle", isPt ? "Editar Transferência Inter-Armazéns" : "Edit Inter-Warehouse Transfer")
+                      : t("shipments.modalTransfer.title", "Dispatch Inter-Warehouse Transfer")}
+                  </span>
                 </h1>
                 <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 text-indigo-700 text-[10px] font-bold border border-indigo-200">
-                  {editingArrival?.warehouse_name || scopedFormWhName}
+                  {viewMode === "edit-transfer"
+                    ? editingTransfer?.from_warehouse_name || scopedFormWhName
+                    : editingArrival?.warehouse_name || scopedFormWhName}
                 </span>
                 {transferNumber && (
                   <span className="px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[11px] font-mono font-bold border border-indigo-200">
@@ -2694,7 +2812,7 @@ export default function ShipmentsTransfersPage() {
                     searchable={false}
                     title={t("shipments.modalTransfer.destWarehouse", "Destination Warehouse")}
                     options={warehouseOptions
-                      .filter((w) => w.id !== scopedFormWhId)
+                      .filter((w) => w.id !== (viewMode === "edit-transfer" && editingTransfer ? editingTransfer.from_warehouse_id : scopedFormWhId))
                       .map((w) => ({ value: w.id, label: w.name }))}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-semibold text-slate-800"
                   />
@@ -2711,7 +2829,9 @@ export default function ShipmentsTransfersPage() {
                     onChange={(e) => {
                       const val = e.target.value;
                       setTransferDate(val);
-                      fetchNextTransferNumber(val);
+                      if (viewMode !== "edit-transfer") {
+                        fetchNextTransferNumber(val);
+                      }
                     }}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono text-xs font-semibold"
                   />
@@ -2834,6 +2954,7 @@ export default function ShipmentsTransfersPage() {
                           <ProductSearchSelect
                             products={products}
                             value={line.product_id}
+                            fallbackLabel={line.product_name ? `${line.product_name} (${line.sku})` : ""}
                             onChange={(prod) => handleSelectTransferProduct(idx, prod)}
                           />
                         </td>
@@ -2925,6 +3046,7 @@ export default function ShipmentsTransfersPage() {
                       <ProductSearchSelect
                         products={products}
                         value={line.product_id}
+                        fallbackLabel={line.product_name ? `${line.product_name} (${line.sku})` : ""}
                         onChange={(prod) => handleSelectTransferProduct(idx, prod)}
                       />
                     </div>
@@ -3117,7 +3239,10 @@ export default function ShipmentsTransfersPage() {
             <div className="flex items-center justify-end gap-3 pt-2">
               <button
                 type="button"
-                onClick={() => setViewMode("hub")}
+                onClick={() => {
+                  setEditingTransfer(null);
+                  setViewMode("hub");
+                }}
                 className="px-4 py-2.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
                 {t("common.cancel", "Cancel")}
@@ -3127,7 +3252,11 @@ export default function ShipmentsTransfersPage() {
                 className="px-6 py-2.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
               >
                 <Check className="w-4 h-4" />
-                <span>{t("shipments.modalTransfer.dispatchBtn", "Dispatch Transfer & Generate Paper")}</span>
+                <span>
+                  {viewMode === "edit-transfer"
+                    ? t("shipments.modalTransfer.saveEditBtn", isPt ? "Guardar Alterações" : "Save Transfer Changes")
+                    : t("shipments.modalTransfer.dispatchBtn", "Dispatch Transfer & Generate Paper")}
+                </span>
               </button>
             </div>
           </form>
@@ -3608,7 +3737,7 @@ export default function ShipmentsTransfersPage() {
               <div>
                 <span className="text-slate-500 font-bold block">{isPt ? "Modo e N.º:" : "Mode & Number:"}</span>
                 <span className="font-mono font-bold text-indigo-700">
-                  {viewArrivalModal.freight_type}: {viewArrivalModal.container_number}
+                  {formatFreightMode(viewArrivalModal.freight_type, viewArrivalModal.arrival_type)}: {viewArrivalModal.container_number}
                 </span>
               </div>
               <div>

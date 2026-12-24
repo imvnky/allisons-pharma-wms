@@ -225,6 +225,9 @@ def get_consolidated_physical_inventory_sheet(
                 "units_per_carton": it.get("units_per_carton", 1),
                 "opening_stock": 0,
                 "arrivals_qty": 0,
+                "sea_arrivals_qty": 0,
+                "air_arrivals_qty": 0,
+                "internal_arrivals_qty": 0,
                 "transfers_qty": 0,
                 "sales_qty": 0,
                 "book_stock": 0,
@@ -240,6 +243,9 @@ def get_consolidated_physical_inventory_sheet(
             })
             row["opening_stock"] += int(it.get("opening_stock") or 0)
             row["arrivals_qty"] += int(it.get("arrivals_qty") or 0)
+            row["sea_arrivals_qty"] += int(it.get("sea_arrivals_qty") or 0)
+            row["air_arrivals_qty"] += int(it.get("air_arrivals_qty") or 0)
+            row["internal_arrivals_qty"] += int(it.get("internal_arrivals_qty") or 0)
             row["transfers_qty"] += int(it.get("transfers_qty") or 0)
             row["sales_qty"] += int(it.get("sales_qty") or 0)
             row["book_stock"] += int(it.get("book_stock") or 0)
@@ -331,6 +337,9 @@ def get_warehouse_physical_inventory_reports(
                 "sku_count": 0,
                 "total_opening": 0,
                 "total_in": 0,
+                "total_sea_in": 0,
+                "total_air_in": 0,
+                "total_internal_in": 0,
                 "total_out": 0,
                 "total_sales": 0,
                 "total_book_stock": 0,
@@ -345,6 +354,9 @@ def get_warehouse_physical_inventory_reports(
             bucket["sku_count"] = max(bucket["sku_count"], len(items))
             bucket["total_opening"] += sum(i.opening_stock for i in items)
             bucket["total_in"] += sum(i.arrivals_qty for i in items)
+            bucket["total_sea_in"] += sum(getattr(i, "sea_arrivals_qty", 0) or 0 for i in items)
+            bucket["total_air_in"] += sum(getattr(i, "air_arrivals_qty", 0) or 0 for i in items)
+            bucket["total_internal_in"] += sum(getattr(i, "internal_arrivals_qty", 0) or 0 for i in items)
             bucket["total_out"] += sum(i.transfers_qty for i in items)
             bucket["total_sales"] += sum(i.sales_qty for i in items)
             bucket["total_book_stock"] += sum(i.book_stock for i in items)
@@ -418,6 +430,9 @@ def get_warehouse_physical_inventory_reports(
             "sku_count": len(items),
             "total_opening": sum(i.opening_stock for i in items),
             "total_in": sum(i.arrivals_qty for i in items),
+            "total_sea_in": sum(getattr(i, "sea_arrivals_qty", 0) or 0 for i in items),
+            "total_air_in": sum(getattr(i, "air_arrivals_qty", 0) or 0 for i in items),
+            "total_internal_in": sum(getattr(i, "internal_arrivals_qty", 0) or 0 for i in items),
             "total_out": sum(i.transfers_qty for i in items),
             "total_sales": sum(i.sales_qty for i in items),
             "total_book_stock": sum(i.book_stock for i in items),

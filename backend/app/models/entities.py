@@ -177,6 +177,9 @@ class DailyReconciliationRecord(Base):
     
     opening_stock = Column(Integer, default=0, nullable=False)
     arrivals_qty = Column(Integer, default=0, nullable=False)
+    sea_arrivals_qty = Column(Integer, default=0, nullable=False)
+    air_arrivals_qty = Column(Integer, default=0, nullable=False)
+    internal_arrivals_qty = Column(Integer, default=0, nullable=False)
     transfers_qty = Column(Integer, default=0, nullable=False)
     sales_qty = Column(Integer, default=0, nullable=False) # Entered manually by Supervisor
     
@@ -405,6 +408,9 @@ class MonthlyInventoryItem(Base):
 
     opening_stock = Column(Integer, default=0, nullable=False)
     arrivals_qty = Column(Integer, default=0, nullable=False)
+    sea_arrivals_qty = Column(Integer, default=0, nullable=False)
+    air_arrivals_qty = Column(Integer, default=0, nullable=False)
+    internal_arrivals_qty = Column(Integer, default=0, nullable=False)
     transfers_qty = Column(Integer, default=0, nullable=False)
     sales_qty = Column(Integer, default=0, nullable=False)
 

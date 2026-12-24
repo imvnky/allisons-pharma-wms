@@ -1,7 +1,7 @@
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Any
 from sqlalchemy.orm import Session
-from sqlalchemy import func
+from sqlalchemy import func, or_, not_
 
 from app.models.entities import (
     Product,
@@ -42,6 +42,7 @@ def calculate_warehouse_fefo_state(
     include_depleted: bool = False,
     include_undated: bool = False,
     fallback_transfer_expiry: bool = False,
+    exclude_transfer_id: Optional[int] = None,
 ) -> Dict[int, List[Dict[str, Any]]]:
     """
     Computes remaining active stock lots per product in a warehouse using strict
@@ -101,6 +102,8 @@ def calculate_warehouse_fefo_state(
         out_trf_q = out_trf_q.filter(
             func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) <= as_of_date
         )
+    if exclude_transfer_id is not None:
+        out_trf_q = out_trf_q.filter(Transfer.id != exclude_transfer_id)
     outward_trf_by_product = dict(out_trf_q.group_by(TransferItem.product_id).all())
 
     # Pre-load Opening Stock & Split Opening Lots for this warehouse (only after initial lock)
@@ -607,3 +610,71 @@ def get_counting_carryover_expiries(
             }
 
     return result
+
+
+def get_separated_arrivals_maps(
+    db: Session,
+    warehouse_id: int,
+    start_date: date,
+    end_date: Optional[date] = None,
+):
+    """
+    Returns (sea_map, air_map, internal_map) of received units per product_id
+    for a warehouse on a single date (end_date=None) or inclusive date range.
+    """
+    is_air_expr = or_(
+        func.coalesce(ShipmentArrival.freight_type, "") == "AIRLOT",
+        func.coalesce(ShipmentArrival.arrival_type, "") == "AIR_FREIGHT",
+    )
+    arr_filters = [
+        ShipmentArrival.warehouse_id == warehouse_id,
+        ShipmentArrival.status == "VERIFIED",
+        ShipmentArrival.is_deleted == False,
+    ]
+    trf_date_expr = func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at))
+    trf_filters = [
+        Transfer.to_warehouse_id == warehouse_id,
+        Transfer.status == "APPROVED",
+        TransferItem.product_id.isnot(None),
+    ]
+    if end_date is not None:
+        arr_filters.extend([
+            ShipmentArrival.received_date >= start_date,
+            ShipmentArrival.received_date <= end_date,
+        ])
+        trf_filters.extend([trf_date_expr >= start_date, trf_date_expr <= end_date])
+    else:
+        arr_filters.append(ShipmentArrival.received_date == start_date)
+        trf_filters.append(trf_date_expr == start_date)
+
+    sea_map = dict(
+        db.query(
+            ShipmentArrivalItem.product_id,
+            func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0),
+        )
+        .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
+        .filter(*arr_filters, not_(is_air_expr))
+        .group_by(ShipmentArrivalItem.product_id)
+        .all()
+    )
+    air_map = dict(
+        db.query(
+            ShipmentArrivalItem.product_id,
+            func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0),
+        )
+        .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
+        .filter(*arr_filters, is_air_expr)
+        .group_by(ShipmentArrivalItem.product_id)
+        .all()
+    )
+    internal_map = dict(
+        db.query(
+            TransferItem.product_id,
+            func.coalesce(func.sum(TransferItem.received_qty), 0),
+        )
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(*trf_filters)
+        .group_by(TransferItem.product_id)
+        .all()
+    )
+    return sea_map, air_map, internal_map

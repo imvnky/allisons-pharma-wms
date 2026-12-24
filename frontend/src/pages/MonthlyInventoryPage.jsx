@@ -308,7 +308,7 @@ export default function MonthlyInventoryPage() {
         : "";
     const ok = await showConfirm({
       title: isPt ? "Finalizar Inventário Físico Mensal" : "Stop & Finalize Monthly Inventory",
-      message: `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Approx Stock Summary baseline to the verified Physical Stock.${warnNote}`,
+      message: `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Book Stock baseline to the verified Physical Stock.${warnNote}`,
       tone: "danger",
       confirmLabel: isPt ? "Parar e Finalizar" : "Stop & Finalize",
     });
@@ -596,7 +596,9 @@ export default function MonthlyInventoryPage() {
                   <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                     <th className="py-3 px-3">{isPt ? "Produto" : "Product"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Inicial" : "Opening"}</th>
-                    <th className="py-3 px-3 text-right">{isPt ? "Entradas" : "Month In"}</th>
+                    <th className="py-3 px-3 text-right text-emerald-700">{isPt ? "Mar" : "Sea Arrival"}</th>
+                    <th className="py-3 px-3 text-right text-sky-700">{isPt ? "Ar" : "Air Arrival"}</th>
+                    <th className="py-3 px-3 text-right text-teal-700">{isPt ? "Ent. Internas" : "Internal WH Arrivals"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Saídas" : "Month Out"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Vendas Mês" : "Monthly Sales"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Livro (Book)" : "Book Stock"}</th>
@@ -638,7 +640,9 @@ export default function MonthlyInventoryPage() {
                         </div>
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono">{it.opening_stock.toLocaleString()}</td>
-                      <td className="py-2.5 px-3 text-right font-mono text-emerald-700">+{it.arrivals_qty.toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-right font-mono text-emerald-700">+{Number(it.sea_arrivals_qty || 0).toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-right font-mono text-sky-700">+{Number(it.air_arrivals_qty || 0).toLocaleString()}</td>
+                      <td className="py-2.5 px-3 text-right font-mono text-teal-700">+{Number(it.internal_arrivals_qty || 0).toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono text-amber-700">-{it.transfers_qty.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold text-indigo-700">{it.sales_qty.toLocaleString()}</td>
                       <td className="py-2.5 px-3 text-right font-mono font-bold">{it.book_stock.toLocaleString()}</td>
