@@ -308,26 +308,39 @@ export default function HQMasterPage() {
                     <div className="space-y-2 text-xs">
                       <div className="flex justify-between text-slate-600">
                         <span>{t("hq.cartonCounting", "Carton Counting:")}</span>
-                        <span className="font-bold text-slate-900">{wh.carton_completed ? "100% Done" : "In Progress"}</span>
+                        <span className="font-bold text-slate-900">
+                          {wh.carton_completed ? t("hq.done100", "100% Done") : t("hq.inProgress", "In Progress")}
+                        </span>
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>{t("hq.looseCounting", "Loose Counting:")}</span>
-                        <span className="font-bold text-slate-900">{wh.loose_completed ? "100% Done" : "In Progress"}</span>
+                        <span className="font-bold text-slate-900">
+                          {wh.loose_completed ? t("hq.done100", "100% Done") : t("hq.inProgress", "In Progress")}
+                        </span>
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>{t("hq.displayCounter", "Display Counter:")}</span>
-                        <span className="font-bold text-slate-900">{wh.display_completed ? "Verified" : "Pending"}</span>
+                        <span className="font-bold text-slate-900">
+                          {wh.display_completed ? t("hq.verified", "Verified") : t("hq.pending", "Pending")}
+                        </span>
                       </div>
                       <div className="flex justify-between text-slate-600 border-t border-slate-100 pt-2 font-semibold">
                         <span>{t("hq.skusAudited", "Total SKUs Audited:")}</span>
-                        <span className="font-bold text-indigo-700">{wh.counted_skus} / {wh.total_skus} Items</span>
+                        <span className="font-bold text-indigo-700">
+                          {wh.counted_skus} / {wh.total_skus} {isPt ? "Artigos" : "Items"}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Supervisor: {wh.supervisor_name || "Assigned"}</span>
-                    <span className="font-bold text-slate-700">Audit Cycle #{selectedDate}</span>
+                    <span className="text-slate-400">
+                      {t("hq.supervisor", "Supervisor")}: {wh.supervisor_name || t("hq.assigned", "Assigned")}
+                    </span>
+                    <span className="font-bold text-slate-700">
+                      {t("hq.auditCycle", "Audit Cycle #")}
+                      {selectedDate}
+                    </span>
                   </div>
                 </div>
               );

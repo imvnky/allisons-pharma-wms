@@ -177,7 +177,7 @@ export default function ProductFormModal({
       onSuccess && (await onSuccess(normalizedProduct));
       onClose();
     } catch (err) {
-      toast.error("Error saving product: " + err.message);
+      toast.error(`${t("products.saveError", "Error saving product:")} ${err.message}`);
     } finally {
       setSaving(false);
     }
@@ -394,10 +394,10 @@ export default function ProductFormModal({
               <div>
                 <div className="text-slate-700 font-bold flex items-center gap-1.5">
                   <Link2 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Warehouse Aliases (Local POS Names / Codes)</span>
+                  <span>{t("products.aliasesSectionTitle", "Warehouse Aliases (Local POS Names / Codes)")}</span>
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  Optional: Map warehouse-specific Excel/POS names to this standard product.
+                  {t("products.aliasesSectionSub", "Optional: Map warehouse-specific Excel/POS names to this standard product.")}
                 </div>
               </div>
               <button
@@ -411,7 +411,7 @@ export default function ProductFormModal({
                 className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
-                <span>Add Alias</span>
+                <span>{t("products.addAliasBtn", "Add Alias")}</span>
               </button>
             </div>
 
@@ -435,7 +435,7 @@ export default function ProductFormModal({
                     />
                     <input
                       type="text"
-                      placeholder="Warehouse Product Name"
+                      placeholder={t("products.aliasWhNamePlaceholder", "Warehouse Product Name")}
                       value={al.external_name}
                       onChange={(e) =>
                         setFormAliases((prev) =>
@@ -446,7 +446,7 @@ export default function ProductFormModal({
                     />
                     <input
                       type="text"
-                      placeholder="Code (opt.)"
+                      placeholder={t("products.aliasCodePlaceholder", "Code (opt.)")}
                       value={al.external_code}
                       onChange={(e) =>
                         setFormAliases((prev) =>
@@ -461,7 +461,7 @@ export default function ProductFormModal({
                       type="button"
                       onClick={() => setFormAliases((prev) => prev.filter((_, i) => i !== idx))}
                       className="col-span-1 p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg flex justify-center cursor-pointer"
-                      title="Remove Alias"
+                      title={t("products.removeAliasTooltip", "Remove Alias")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

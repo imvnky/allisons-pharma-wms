@@ -757,15 +757,15 @@ export default function ReportsPage() {
                     <th className="py-2.5 px-3 text-right text-sky-700">{isPt ? "Ar" : "Air Arrival"}</th>
                     <th className="py-2.5 px-3 text-right text-teal-700">{isPt ? "Ent. Internas" : "Internal WH"}</th>
                     <th className="py-2.5 px-3 text-right">{isPt ? "Saídas" : "Out"}</th>
-                    <th className="py-2.5 px-3 text-right">Sales</th>
-                    <th className="py-2.5 px-3 text-right">Book</th>
-                    <th className="py-2.5 px-3 text-center">Cartons</th>
-                    <th className="py-2.5 px-3">Expiry</th>
-                    <th className="py-2.5 px-3 text-center">Loose</th>
-                    <th className="py-2.5 px-3">Expiry</th>
-                    <th className="py-2.5 px-3 text-center">Display</th>
-                    <th className="py-2.5 px-3 text-right">Physical</th>
-                    <th className="py-2.5 px-3 text-right">Variance</th>
+                    <th className="py-2.5 px-3 text-right">{isPt ? "Vendas" : "Sales"}</th>
+                    <th className="py-2.5 px-3 text-right">{t("reports.colBookTotal", "Book")}</th>
+                    <th className="py-2.5 px-3 text-center">{isPt ? "Caixas" : "Cartons"}</th>
+                    <th className="py-2.5 px-3">{isPt ? "Validade" : "Expiry"}</th>
+                    <th className="py-2.5 px-3 text-center">{isPt ? "Solto" : "Loose"}</th>
+                    <th className="py-2.5 px-3">{isPt ? "Validade" : "Expiry"}</th>
+                    <th className="py-2.5 px-3 text-center">{isPt ? "Vitrine" : "Display"}</th>
+                    <th className="py-2.5 px-3 text-right">{t("reports.colPhysicalTotal", "Physical")}</th>
+                    <th className="py-2.5 px-3 text-right">{t("common.variance", "Variance")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -776,7 +776,7 @@ export default function ReportsPage() {
                           <span className="font-bold text-slate-900">{it.product_name}</span>
                           {it.is_rectified && (
                             <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-black">
-                              Rectified by: {it.rectified_by_name || "Admin"}
+                              {t("monthly.rectifiedByPrefix", "Rectified by:")} {it.rectified_by_name || "Admin"}
                             </span>
                           )}
                         </div>
@@ -794,7 +794,7 @@ export default function ReportsPage() {
                         {(it.carton_expiry_lots || []).length > 0
                           ? it.carton_expiry_lots.map((l, idx) => (
                               <div key={idx} className="whitespace-nowrap">
-                                {formatExpiryMonthYear(l.expiry_date)} ({l.cartons ?? 0} ctn)
+                                {formatExpiryMonthYear(l.expiry_date)} ({l.cartons ?? 0} {isPt ? "cx" : "ctn"})
                               </div>
                             ))
                           : "—"}
@@ -804,7 +804,7 @@ export default function ReportsPage() {
                         {(it.loose_expiry_lots || []).length > 0
                           ? it.loose_expiry_lots.map((l, idx) => (
                               <div key={idx} className="whitespace-nowrap">
-                                {formatExpiryMonthYear(l.expiry_date)} ({l.loose ?? 0} pcs)
+                                {formatExpiryMonthYear(l.expiry_date)} ({l.loose ?? 0} {isPt ? "un" : "pcs"})
                               </div>
                             ))
                           : "—"}

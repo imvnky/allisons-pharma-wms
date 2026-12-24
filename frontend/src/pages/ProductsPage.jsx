@@ -143,21 +143,27 @@ export default function ProductsPage() {
           { name: prod.name }
         );
     const ok = await showConfirm({
-      title: prod.is_active ? "Discontinue Product" : "Re-enable Product",
+      title: prod.is_active
+        ? t("products.discontinueTitle", "Discontinue Product")
+        : t("products.enableTitle", "Re-enable Product"),
       message: confirmKey,
       tone: prod.is_active ? "danger" : "success",
-      confirmLabel: prod.is_active ? "Discontinue" : "Enable",
+      confirmLabel: prod.is_active
+        ? t("products.discontinueBtn", "Discontinue")
+        : t("products.enableBtn", "Enable"),
     });
     if (!ok) return;
 
     try {
       await apiRequest(`/products/${prod.id}/status?is_active=${!prod.is_active}`, "PATCH");
       toast.success(
-        prod.is_active ? `'${prod.name}' discontinued.` : `'${prod.name}' re-enabled.`
+        prod.is_active
+          ? t("products.discontinuedSuccess", `'{name}' discontinued.`, { name: prod.name })
+          : t("products.enabledSuccess", `'{name}' re-enabled.`, { name: prod.name })
       );
       loadProducts();
     } catch (err) {
-      toast.error("Error changing status: " + err.message);
+      toast.error(`${t("products.statusChangeError", "Error changing status:")} ${err.message}`);
     }
   }
 
@@ -350,10 +356,15 @@ export default function ProductsPage() {
                             type="button"
                             onClick={() => setViewAliasesProduct(p)}
                             className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-slate-100 hover:bg-indigo-50 text-slate-600 hover:text-indigo-700 border border-slate-200 text-[10px] font-semibold cursor-pointer transition-colors"
-                            title="View warehouse aliases for this product"
+                            title={t("products.viewAliasesTooltip", "View warehouse aliases for this product")}
                           >
                             <Link2 className="w-2.5 h-2.5" />
-                            <span>{p.alias_count} {p.alias_count === 1 ? "Alias" : "Aliases"}</span>
+                            <span>
+                              {p.alias_count}{" "}
+                              {p.alias_count === 1
+                                ? t("products.aliasSingular", "Alias")
+                                : t("products.aliasPlural", "Aliases")}
+                            </span>
                           </button>
                         )}
                       </td>
@@ -460,10 +471,14 @@ export default function ProductsPage() {
               <div>
                 <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                   <Link2 className="w-4 h-4 text-indigo-600" />
-                  <span>Warehouse Aliases — {viewAliasesProduct.name}</span>
+                  <span>
+                    {t("products.viewAliasesTitle", `Warehouse Aliases — ${viewAliasesProduct.name}`, {
+                      name: viewAliasesProduct.name,
+                    })}
+                  </span>
                 </h3>
                 <p className="text-[11px] text-slate-500 font-mono mt-0.5">
-                  Standard Code: {viewAliasesProduct.sku}
+                  {t("products.standardCodeLabel", "Standard Code:")} {viewAliasesProduct.sku}
                 </p>
               </div>
               <button
@@ -483,7 +498,8 @@ export default function ProductsPage() {
                   <div>
                     <div className="font-bold text-slate-900">{al.external_name || "—"}</div>
                     <div className="text-[10px] text-slate-500 mt-0.5">
-                      Warehouse: <strong className="text-indigo-700">{al.warehouse_name}</strong>
+                      {t("products.warehouseLabel", "Warehouse:")}{" "}
+                      <strong className="text-indigo-700">{al.warehouse_name}</strong>
                     </div>
                   </div>
                   {al.external_code && (
@@ -506,7 +522,7 @@ export default function ProductsPage() {
                   }}
                   className="px-3.5 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold cursor-pointer"
                 >
-                  Edit Aliases
+                  {t("products.editAliasesBtn", "Edit Aliases")}
                 </button>
               )}
               <button
@@ -514,7 +530,7 @@ export default function ProductsPage() {
                 onClick={() => setViewAliasesProduct(null)}
                 className="px-3.5 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
               >
-                Close
+                {t("products.closeBtn", "Close")}
               </button>
             </div>
           </div>

@@ -455,7 +455,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
             {/* Quick Sample Queries Pill Bar */}
             <div className="px-4 py-2 border-b border-slate-100 bg-white flex items-center gap-2 overflow-x-auto text-[11px]">
               <span className="text-slate-400 font-bold uppercase shrink-0">{t("tracking.try", "Try:")}</span>
-              {["TR-2026-", "01/26", "CNT-2026-", "REQ-", "ALIS-ALAIZE", "ALIS-ALBENTEL"].map((sample) => (
+              {["01/26", "CNT-2026-", "REQ-", "ALIS-ALAIZE", "ALIS-ALBENTEL"].map((sample) => (
                 <button
                   key={sample}
                   onClick={() => setTrackerQuery(sample)}
@@ -532,7 +532,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
                   <p className="font-bold text-slate-700">
                     {t("tracking.noResults", `No matching activities found for "${trackerQuery}"`, { query: trackerQuery })}
                   </p>
-                  <p>{t("tracking.noResultsSub", "Try searching by Transfer Note (TR-2026-), Arrival (01/26), Request ID (REQ-), or Medicine SKU.")}</p>
+                  <p>{t("tracking.noResultsSub", "Try searching by Transfer Note / Arrival (01/26), Request ID (REQ-), or Medicine SKU.")}</p>
                 </div>
               ) : (
                 <div className="py-12 text-center text-xs text-slate-400 space-y-2">

@@ -268,11 +268,19 @@ export default function MonthlyInventoryPage() {
       return;
     }
     const derivedMonth = (periodEndDate || periodStartDate || new Date().toISOString().slice(0, 10)).slice(0, 7);
-    const scopeLabel = warehouseId ? "this warehouse" : "ALL warehouses";
+    const scopeLabel = warehouseId
+      ? isPt
+        ? "este armazém"
+        : "this warehouse"
+      : isPt
+      ? "TODOS os armazéns"
+      : "ALL warehouses";
     const rangeLabel = periodStartDate && periodEndDate ? ` (${periodStartDate} → ${periodEndDate})` : "";
     const ok = await showConfirm({
       title: isPt ? "Iniciar Inventário Físico Mensal" : "Start Monthly Physical Inventory",
-      message: `Start Monthly Physical Inventory for ${scopeLabel} (${derivedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`,
+      message: isPt
+        ? `Iniciar o Inventário Físico Mensal para ${scopeLabel} (${derivedMonth})${rangeLabel}?\n\nEsta ação irá desbloquear a Contagem no Terreno para o pessoal do armazém.`
+        : `Start Monthly Physical Inventory for ${scopeLabel} (${derivedMonth})${rangeLabel}?\n\nThis will unlock Floor Counting for warehouse staff.`,
       tone: "success",
       confirmLabel: isPt ? "Iniciar Inventário" : "Start Inventory",
     });
@@ -287,28 +295,41 @@ export default function MonthlyInventoryPage() {
         period_start_date: periodStartDate || null,
         period_end_date: periodEndDate || null,
       });
-      toast.success(res.message || "Monthly Physical Inventory started!");
+      toast.success(
+        res.message ||
+          (isPt ? "Inventário Físico Mensal iniciado!" : "Monthly Physical Inventory started!")
+      );
       await loadStatus();
     } catch (err) {
-      toast.error("Failed to start inventory: " + err.message);
+      toast.error((isPt ? "Falha ao iniciar inventário: " : "Failed to start inventory: ") + err.message);
     } finally {
       setToggling(false);
     }
   }
 
   async function handleStopInventory(warehouseId = null, stopAll = false) {
-    const scopeLabel = stopAll ? "ALL active warehouses" : "this warehouse";
+    const scopeLabel = stopAll
+      ? isPt
+        ? "TODOS os armazéns ativos"
+        : "ALL active warehouses"
+      : isPt
+      ? "este armazém"
+      : "this warehouse";
     const missingCnt =
       sheetData && (stopAll || !warehouseId || sheetData.cycle?.warehouse_id === warehouseId)
         ? sheetData.missing_expiry_count || 0
         : 0;
     const warnNote =
       missingCnt > 0
-        ? `\n\nWarning: ${missingCnt} counted medicine(s) on the active sheet still have Missing Expiry dates (you can assign them via Rectify now or later).`
+        ? isPt
+          ? `\n\nAviso: ${missingCnt} medicamento(s) contado(s) na folha ativa ainda têm Validade em Falta (pode atribuir via Retificar agora ou mais tarde).`
+          : `\n\nWarning: ${missingCnt} counted medicine(s) on the active sheet still have Missing Expiry dates (you can assign them via Rectify now or later).`
         : "";
     const ok = await showConfirm({
       title: isPt ? "Finalizar Inventário Físico Mensal" : "Stop & Finalize Monthly Inventory",
-      message: `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Book Stock baseline to the verified Physical Stock.${warnNote}`,
+      message: isPt
+        ? `Parar e finalizar o Inventário Físico Mensal para ${scopeLabel}?\n\nEsta ação irá bloquear a Contagem no Terreno e redefinir o Stock Contabilístico Diário para o Estoque Físico verificado.${warnNote}`
+        : `Stop & Finalize Monthly Physical Inventory for ${scopeLabel}?\n\nThis will lock Floor Counting and reset the Daily Book Stock baseline to the verified Physical Stock.${warnNote}`,
       tone: "danger",
       confirmLabel: isPt ? "Parar e Finalizar" : "Stop & Finalize",
     });
@@ -321,11 +342,16 @@ export default function MonthlyInventoryPage() {
         warehouse_id: warehouseId,
         stop_all: stopAll,
       });
-      toast.success(res.message || "Monthly Physical Inventory stopped & finalized!");
+      toast.success(
+        res.message ||
+          (isPt
+            ? "Inventário Físico Mensal parado e finalizado!"
+            : "Monthly Physical Inventory stopped & finalized!")
+      );
       await loadStatus();
       if (selectedCycleId) loadCycleSheet(selectedCycleId);
     } catch (err) {
-      toast.error("Failed to stop inventory: " + err.message);
+      toast.error((isPt ? "Falha ao parar inventário: " : "Failed to stop inventory: ") + err.message);
     } finally {
       setToggling(false);
     }
@@ -548,7 +574,9 @@ export default function MonthlyInventoryPage() {
                 {sheetData.cycle.monthly_sales_uploaded ? (
                   <span className="text-emerald-700 font-bold">{sheetData.cycle.monthly_sales_filename}</span>
                 ) : (
-                  <span className="text-amber-700 font-semibold">Not uploaded yet</span>
+                  <span className="text-amber-700 font-semibold">
+                    {isPt ? "Ainda não carregado" : "Not uploaded yet"}
+                  </span>
                 )}
               </p>
             </div>
@@ -910,7 +938,7 @@ export default function MonthlyInventoryPage() {
                   <input
                     type="number"
                     min="0"
-                    placeholder="Cartons"
+                    placeholder={isPt ? "Caixas" : "Cartons"}
                     value={lt.cartons}
                     onChange={(e) => {
                       const val = Math.max(0, parseInt(e.target.value, 10) || 0);
@@ -958,7 +986,9 @@ export default function MonthlyInventoryPage() {
                 </button>
               </div>
               {rectLooseLots.length === 0 ? (
-                <div className="text-[11px] text-slate-400">No loose expiry lots added.</div>
+                <div className="text-[11px] text-slate-400">
+                  {isPt ? "Nenhum lote de validade solta adicionado." : "No loose expiry lots added."}
+                </div>
               ) : (
                 rectLooseLots.map((lt, idx) => (
                   <div key={idx} className="flex items-center gap-2">
@@ -977,7 +1007,7 @@ export default function MonthlyInventoryPage() {
                     <input
                       type="number"
                       min="0"
-                      placeholder="Loose pcs"
+                      placeholder={isPt ? "Unid. soltas" : "Loose pcs"}
                       value={lt.loose}
                       onChange={(e) => {
                         const val = Math.max(0, parseInt(e.target.value, 10) || 0);
@@ -1037,7 +1067,7 @@ export default function MonthlyInventoryPage() {
 
             <div className="flex items-center justify-between pt-2 border-t border-slate-100">
               <div className="text-[11px] font-mono text-slate-600">
-                New Physical:{" "}
+                {isPt ? "Novo Físico:" : "New Physical:"}{" "}
                 <strong className="text-indigo-700">
                   {(
                     (parseInt(rectCartons, 10) || 0) * (rectifyItem.units_per_carton || 1) +

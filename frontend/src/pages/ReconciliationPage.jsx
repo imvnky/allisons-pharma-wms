@@ -65,7 +65,7 @@ export default function ReconciliationPage() {
       })
       .catch((err) => {
         console.log("Load sheet err:", err);
-        toast.error(err.message || "Failed to load sheet");
+        toast.error(err.message || t("reconciliation.loadSheetError", "Failed to load sheet"));
       })
       .finally(() => setLoading(false));
   }
@@ -74,11 +74,11 @@ export default function ReconciliationPage() {
     if (!sheetData?.session?.id) return;
     try {
       await apiRequest(`/reconciliation/finalize?session_id=${sheetData.session.id}`, "POST");
-      toast.success("Inventory finalized and submitted to HQ successfully!");
+      toast.success(t("reconciliation.finalizeSuccess", "Daily Book Stock finalized and submitted to HQ successfully!"));
       setFinalizeModal(false);
       loadSheet();
     } catch (err) {
-      toast.error("Finalize failed: " + err.message);
+      toast.error(`${t("reconciliation.finalizeFailed", "Finalize failed:")} ${err.message}`);
     }
   }
 
@@ -519,13 +519,11 @@ export default function ReconciliationPage() {
               </button>
             </div>
             <p className="text-xs text-slate-600 leading-relaxed">
-              Are you sure you want to finalize the reconciliation session for{" "}
-              <span className="font-bold text-slate-900">{activeWarehouse?.name}</span> on{" "}
-              <span className="font-bold text-slate-900">{effectiveDate}</span>?
-              <br />
-              <br />
-              This will freeze today's figures, transfer closing balances into tomorrow's opening stock,
-              and transmit the consolidated audit report to Alisons National HQ.
+              {t(
+                "reconciliation.finalizeModal.descPrompt",
+                "Are you sure you want to finalize the Daily Book Stock session for {warehouse} on {date}? This will freeze today's figures, transfer closing balances into tomorrow's opening stock, and transmit the consolidated audit report to Alisons National HQ.",
+                { warehouse: activeWarehouse?.name || "", date: effectiveDate }
+              )}
             </p>
             <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
               <button

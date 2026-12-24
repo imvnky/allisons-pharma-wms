@@ -820,7 +820,7 @@ export default function ShipmentsTransfersPage() {
               title: isPt ? "Substituição de Sessão Finalizada" : "Finalized Session Override",
               message: `${err.message}\n\n${t(
                 "shipments.audit.confirmFinalizedPrompt",
-                "Do you want to proceed with Super-Admin Finalized Override and recalculate daily reconciliation?"
+                "Do you want to proceed with Super-Admin Finalized Override and recalculate Daily Book Stock?"
               )}`,
               tone: "warning",
               confirmLabel: isPt ? "Prosseguir" : "Proceed Override",
@@ -884,7 +884,7 @@ export default function ShipmentsTransfersPage() {
             title: isPt ? "Substituição de Sessão Finalizada" : "Finalized Session Override",
             message: `${err.message}\n\n${t(
               "shipments.audit.confirmFinalizedPrompt",
-              "Do you want to proceed with Super-Admin Finalized Override and recalculate daily reconciliation?"
+              "Do you want to proceed with Super-Admin Finalized Override and recalculate Daily Book Stock?"
             )}`,
             tone: "danger",
             confirmLabel: isPt ? "Prosseguir" : "Proceed Override",
@@ -2163,7 +2163,7 @@ export default function ShipmentsTransfersPage() {
                       <span>
                         {t(
                           "shipments.audit.finalizedWarning",
-                          `Notice: Daily Reconciliation for ${editImpact.received_date} is already FINALIZED. Saving changes will recalculate that day's Arrivals / Required / Difference columns.`
+                          `Notice: Daily Book Stock for ${editImpact.received_date} is already FINALIZED. Saving changes will recalculate that day's Arrivals / Book Stock / Difference columns.`
                         )}
                       </span>
                     </div>
@@ -2174,7 +2174,7 @@ export default function ShipmentsTransfersPage() {
                         onChange={(e) => setConfirmFinalizedOverride(e.target.checked)}
                         className="rounded border-rose-300 text-rose-600"
                       />
-                      <span>{t("shipments.audit.confirmOverrideCheck", "I confirm Super-Admin override to recalculate finalized Daily Reconciliation")}</span>
+                      <span>{t("shipments.audit.confirmOverrideCheck", "I confirm Super-Admin override to recalculate finalized Daily Book Stock")}</span>
                     </label>
                   </div>
                 )}
@@ -3876,7 +3876,7 @@ export default function ShipmentsTransfersPage() {
                     <span>
                       {t(
                         "shipments.audit.finalizedWarningDelete",
-                        `Notice: Daily Reconciliation for ${deleteImpact.received_date} is FINALIZED. Deleting this arrival will reverse Arrivals stock and recalculate Required / Difference columns.`
+                        `Notice: Daily Book Stock for ${deleteImpact.received_date} is FINALIZED. Deleting this arrival will reverse Arrivals stock and recalculate Book Stock / Difference columns.`
                       )}
                     </span>
                   </div>
@@ -3887,7 +3887,7 @@ export default function ShipmentsTransfersPage() {
                       onChange={(e) => setConfirmFinalizedOverride(e.target.checked)}
                       className="rounded border-rose-300 text-rose-600"
                     />
-                    <span>{t("shipments.audit.confirmOverrideCheck", "I confirm Super-Admin override to recalculate finalized Daily Reconciliation")}</span>
+                    <span>{t("shipments.audit.confirmOverrideCheck", "I confirm Super-Admin override to recalculate finalized Daily Book Stock")}</span>
                   </label>
                 </div>
               )}

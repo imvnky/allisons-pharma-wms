@@ -160,19 +160,26 @@ export default function RolesManagerPage() {
       setEditingUser(null);
       loadData();
     } catch (err) {
-      toast.error("Error updating user: " + err.message);
+      toast.error(`${t("roles.updateUserError", "Error updating user:")} ${err.message}`);
     }
   }
 
   async function handleToggleUserStatus(u) {
     const nextActive = !u.is_active;
     const msg = nextActive
-      ? `Re-enable access for '${u.full_name}' (${u.username})?`
-      : `Disable access for '${u.full_name}' (${u.username})? Active sessions will be logged out immediately and historical audit records remain intact.`;
+      ? t("roles.enableUserConfirm", `Re-enable access for '${u.full_name}' (${u.username})?`, {
+          name: u.full_name,
+          username: u.username,
+        })
+      : t(
+          "roles.disableUserConfirm",
+          `Disable access for '${u.full_name}' (${u.username})? Active sessions will be logged out immediately and historical audit records remain intact.`,
+          { name: u.full_name, username: u.username }
+        );
     let reason = "";
     if (nextActive) {
       const ok = await showConfirm({
-        title: "Enable User Account",
+        title: t("roles.enableUserTitle", "Enable User Account"),
         message: msg,
         tone: "success",
         confirmLabel: t("roles.enableBtn", "Enable"),
@@ -180,13 +187,13 @@ export default function RolesManagerPage() {
       if (!ok) return;
     } else {
       const res = await showConfirm({
-        title: "Disable User Account",
+        title: t("roles.disableUserTitle", "Disable User Account"),
         message: msg,
         tone: "danger",
         confirmLabel: t("roles.disableBtn", "Disable"),
         withInput: true,
         inputLabel: t("roles.reasonOptional", "Audit Reason (Optional)"),
-        inputPlaceholder: `e.g. Staff resigned or role reassigned`,
+        inputPlaceholder: t("roles.disableReasonPlaceholder", "e.g. Staff resigned or role reassigned"),
       });
       if (!res?.confirmed) return;
       reason = res.value || "";
@@ -197,11 +204,13 @@ export default function RolesManagerPage() {
         reason,
       });
       toast.success(
-        nextActive ? `User '${u.username}' enabled.` : `User '${u.username}' disabled.`
+        nextActive
+          ? t("roles.userEnabledToast", `User '${u.username}' enabled.`, { username: u.username })
+          : t("roles.userDisabledToast", `User '${u.username}' disabled.`, { username: u.username })
       );
       loadData();
     } catch (err) {
-      toast.error("Error updating user status: " + err.message);
+      toast.error(`${t("roles.userStatusError", "Error updating user status:")} ${err.message}`);
     }
   }
 
@@ -212,9 +221,9 @@ export default function RolesManagerPage() {
     try {
       const updated = await apiRequest("/admin/counting-expiry-rules", "PUT", { [key]: nextVal });
       setExpiryRules(updated);
-      toast.success("Mandatory expiry governance rule updated.");
+      toast.success(t("roles.expiryRuleUpdated", "Mandatory expiry governance rule updated."));
     } catch (err) {
-      toast.error("Error updating expiry governance setting: " + err.message);
+      toast.error(`${t("roles.expiryRuleError", "Error updating expiry governance setting:")} ${err.message}`);
     } finally {
       setSavingRules(false);
     }
@@ -237,18 +246,22 @@ export default function RolesManagerPage() {
     if (!selectedTile) return;
     try {
       await apiRequest(`/admin/tiles/${selectedTile.id}/permissions`, "PUT", selectedRoleIds);
-      toast.success(`Updated permissions for "${selectedTile.title}" successfully!`);
+      toast.success(
+        t("roles.permissionsSaved", `Updated permissions for "${selectedTile.title}" successfully!`, {
+          title: selectedTile.title,
+        })
+      );
       setSelectedTile(null);
       loadData();
     } catch (err) {
-      toast.error("Error saving permissions: " + err.message);
+      toast.error(`${t("roles.permissionsSaveError", "Error saving permissions:")} ${err.message}`);
     }
   }
 
   async function handleCreateUser(e) {
     e.preventDefault();
     if (newUserPassword.trim().length < 6) {
-      toast.error("Initial password must be at least 6 characters.");
+      toast.error(t("roles.minPasswordCreateError", "Initial password must be at least 6 characters."));
       return;
     }
     try {
@@ -266,7 +279,7 @@ export default function RolesManagerPage() {
         role_id: parseInt(newUserRole, 10),
         warehouse_id: national && !parsedWh ? null : parsedWh,
       });
-      toast.success(`User ${newUsername} created successfully!`);
+      toast.success(t("roles.userCreatedToast", `User ${newUsername} created successfully!`, { username: newUsername }));
       setAddUserModal(false);
       setNewUsername("");
       setNewEmail("");
@@ -274,7 +287,7 @@ export default function RolesManagerPage() {
       setNewUserPassword("admin123");
       loadData();
     } catch (err) {
-      toast.error("Error creating user: " + err.message);
+      toast.error(`${t("roles.userCreateError", "Error creating user:")} ${err.message}`);
     }
   }
 
@@ -282,7 +295,7 @@ export default function RolesManagerPage() {
     e.preventDefault();
     if (!activeUserToReset) return;
     if (newPassword.trim().length < 6) {
-      toast.error("Password must be at least 6 characters long.");
+      toast.error(t("roles.minPasswordResetError", "Password must be at least 6 characters long."));
       return;
     }
     try {
@@ -293,8 +306,14 @@ export default function RolesManagerPage() {
       });
       toast.success(
         forceChangeOnLogin
-          ? `Emergency password reset for ${activeUserToReset.username} succeeded. They must set a new password on next login.`
-          : `Password for ${activeUserToReset.username} reset successfully!`
+          ? t(
+              "roles.emergencyResetDoneForce",
+              `Emergency password reset for ${activeUserToReset.username} succeeded. They must set a new password on next login.`,
+              { username: activeUserToReset.username }
+            )
+          : t("roles.emergencyResetDone", `Password for ${activeUserToReset.username} reset successfully!`, {
+              username: activeUserToReset.username,
+            })
       );
       setResetPassModal(false);
       setNewPassword("");
@@ -302,7 +321,7 @@ export default function RolesManagerPage() {
       setForceChangeOnLogin(true);
       loadData();
     } catch (err) {
-      toast.error("Error resetting password: " + err.message);
+      toast.error(`${t("roles.resetPasswordError", "Error resetting password:")} ${err.message}`);
     }
   }
 
@@ -318,7 +337,7 @@ export default function RolesManagerPage() {
             </h1>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Dynamic tile-based permission matrix and warehouse user provisioning. Zero hardcoded roles.
+            {t("roles.subtitle", "Dynamic tile-based permission matrix and warehouse user provisioning.")}
           </p>
         </div>
 
@@ -359,7 +378,10 @@ export default function RolesManagerPage() {
                   : "bg-amber-50 text-amber-800 border-amber-300"
               }`}
             >
-              Carton Floor: {expiryRules.mandatory_expiry_carton ? "Mandatory ON" : "Optional OFF"}
+              {t("roles.cartonMandatoryLabel", "Carton Floor:")}{" "}
+              {expiryRules.mandatory_expiry_carton
+                ? t("roles.mandatoryOn", "Mandatory ON")
+                : t("roles.optionalOff", "Optional OFF")}
             </button>
             <button
               type="button"
@@ -371,7 +393,10 @@ export default function RolesManagerPage() {
                   : "bg-amber-50 text-amber-800 border-amber-300"
               }`}
             >
-              Loose Units: {expiryRules.mandatory_expiry_loose ? "Mandatory ON" : "Optional OFF"}
+              {t("roles.looseMandatoryLabel", "Loose Units:")}{" "}
+              {expiryRules.mandatory_expiry_loose
+                ? t("roles.mandatoryOn", "Mandatory ON")
+                : t("roles.optionalOff", "Optional OFF")}
             </button>
           </div>
         </div>
@@ -389,7 +414,7 @@ export default function RolesManagerPage() {
             }`}
           >
             <Layers className="w-3.5 h-3.5" />
-            <span>Tiles & Permission Matrix ({tilesData.length})</span>
+            <span>{t("roles.tilesTab", "Tiles & Permission Matrix")} ({tilesData.length})</span>
           </button>
           <button
             onClick={() => setTab("users")}
@@ -400,7 +425,7 @@ export default function RolesManagerPage() {
             }`}
           >
             <Users className="w-3.5 h-3.5" />
-            <span>Warehouse User Directory ({usersList.length})</span>
+            <span>{t("roles.usersTab", "Warehouse User Directory")} ({usersList.length})</span>
           </button>
         </div>
       </div>
@@ -430,7 +455,9 @@ export default function RolesManagerPage() {
                 </div>
 
                 <div className="space-y-1.5 pt-1">
-                  <div className="text-[10px] font-bold text-slate-400 uppercase">Assigned Roles</div>
+                  <div className="text-[10px] font-bold text-slate-400 uppercase">
+                    {t("roles.assignedRoles", "Assigned Roles")}
+                  </div>
                   <div className="flex flex-wrap gap-1">
                     {tile.assigned_roles?.map((r, i) => (
                       <span
@@ -450,7 +477,7 @@ export default function RolesManagerPage() {
                   className="w-full py-2 px-3 rounded-xl bg-slate-50 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-bold text-xs flex items-center justify-center gap-1.5 border border-slate-200 hover:border-indigo-200 transition-colors cursor-pointer"
                 >
                   <Edit3 className="w-3.5 h-3.5" />
-                  <span>Configure Access Roles</span>
+                  <span>{t("roles.configureRolesBtn", "Configure Access Roles")}</span>
                 </button>
               </div>
             </div>
@@ -465,7 +492,7 @@ export default function RolesManagerPage() {
           <div className="shrink-0 p-4 border-b border-slate-100 flex flex-wrap items-center justify-between gap-2 bg-slate-50/50">
             <div>
               <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                Staff & Supervisor Identity Directory
+                {t("roles.directoryTitle", "Staff & Supervisor Identity Directory")}
               </h2>
               <p className="text-[11px] text-slate-500 mt-0.5">
                 {t(
@@ -541,7 +568,7 @@ export default function RolesManagerPage() {
                         </span>
                       </td>
                       <td className="py-3 px-4 font-semibold text-slate-800">
-                        {u.warehouse?.name || "National HQ (All Angola)"}
+                        {u.warehouse?.name || t("roles.nationalHqLabel", "National HQ (All Angola)")}
                       </td>
                       <td className="py-3 px-4 text-center">
                         {u.is_active ? (
@@ -560,7 +587,7 @@ export default function RolesManagerPage() {
                             type="button"
                             onClick={() => openEditUserModal(u)}
                             className="px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-bold text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            title="Edit profile & email"
+                            title={t("roles.editProfileTooltip", "Edit profile & email")}
                           >
                             <UserCog className="w-3 h-3" />
                             <span>{t("roles.editBtn", "Edit")}</span>
@@ -576,7 +603,7 @@ export default function RolesManagerPage() {
                               setResetPassModal(true);
                             }}
                             className="px-2.5 py-1 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] inline-flex items-center gap-1 transition-colors cursor-pointer"
-                            title="Super Admin Emergency Password Reset"
+                            title={t("roles.emergencyResetTooltip", "Super Admin Emergency Password Reset")}
                           >
                             <KeyRound className="w-3 h-3" />
                             <span>{t("roles.emergencyResetBtn", "Emergency Reset")}</span>
@@ -587,10 +614,10 @@ export default function RolesManagerPage() {
                             onClick={() => handleToggleUserStatus(u)}
                             title={
                               isSelf
-                                ? "Cannot disable your own active Super Admin account"
+                                ? t("roles.selfDisableTooltip", "Cannot disable your own active Super Admin account")
                                 : u.is_active
-                                ? "Disable user access"
-                                : "Re-enable user access"
+                                ? t("roles.disableTooltip", "Disable user access")
+                                : t("roles.enableTooltip", "Re-enable user access")
                             }
                             className={`px-2.5 py-1 rounded-lg font-bold text-[11px] inline-flex items-center gap-1 border transition-colors cursor-pointer disabled:opacity-40 disabled:cursor-not-allowed ${
                               u.is_active
@@ -622,7 +649,9 @@ export default function RolesManagerPage() {
           <div className="bento-card max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Authorize Roles for Tile</h3>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {t("roles.authorizeTileTitle", "Authorize Roles for Tile")}
+                </h3>
                 <div className="text-[11px] text-indigo-600 font-bold mt-0.5">{selectedTile.title}</div>
               </div>
               <button onClick={() => setSelectedTile(null)} className="text-slate-400 hover:text-slate-600">
@@ -655,13 +684,13 @@ export default function RolesManagerPage() {
                 onClick={() => setSelectedTile(null)}
                 className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
               >
-                Cancel
+                {t("common.cancel", "Cancel")}
               </button>
               <button
                 onClick={handleSaveTilePermissions}
                 className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
               >
-                Save Permissions
+                {t("roles.savePermissionsBtn", "Save Permissions")}
               </button>
             </div>
           </div>
@@ -753,7 +782,9 @@ export default function RolesManagerPage() {
                   title={t("roles.colScope", "Warehouse Scope")}
                   onChange={(val) => setNewUserWarehouse(String(val))}
                   options={[
-                    ...(isNationalRole(newUserRole) ? [{ value: "", label: "National HQ (All Angola)" }] : []),
+                    ...(isNationalRole(newUserRole)
+                      ? [{ value: "", label: t("roles.nationalHqLabel", "National HQ (All Angola)") }]
+                      : []),
                     ...warehouses.map((w) => ({
                       value: w.id,
                       label: `${w.name} ${w.city ? `(${w.city})` : ""}`.trim(),
@@ -876,7 +907,9 @@ export default function RolesManagerPage() {
                   title={t("roles.colScope", "Warehouse Scope")}
                   onChange={(val) => setEditWarehouseId(String(val))}
                   options={[
-                    ...(isNationalRole(editRoleId) ? [{ value: "", label: "National HQ (All Angola)" }] : []),
+                    ...(isNationalRole(editRoleId)
+                      ? [{ value: "", label: t("roles.nationalHqLabel", "National HQ (All Angola)") }]
+                      : []),
                     ...warehouses.map((w) => ({
                       value: w.id,
                       label: `${w.name} ${w.city ? `(${w.city})` : ""}`.trim(),
@@ -922,7 +955,7 @@ export default function RolesManagerPage() {
 
             <form onSubmit={handleResetPassword} className="space-y-3 text-xs">
               <p className="text-slate-600">
-                Set an emergency password for{" "}
+                {t("roles.emergencyResetNote", "Set an emergency password for")}{" "}
                 <span className="font-bold text-slate-900">{activeUserToReset?.full_name}</span> (
                 <span className="font-mono text-indigo-700">{activeUserToReset?.username}</span>):
               </p>
@@ -956,7 +989,7 @@ export default function RolesManagerPage() {
                       type="button"
                       onClick={copyEmergencyPassword}
                       className="px-2.5 py-2 rounded-xl border border-slate-200 bg-slate-50 hover:bg-slate-100 text-slate-700 shrink-0 cursor-pointer"
-                      title="Copy password"
+                      title={t("roles.copyPasswordTooltip", "Copy password")}
                     >
                       {copiedTempPwd ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
                     </button>
