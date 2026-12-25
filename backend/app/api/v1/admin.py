@@ -235,6 +235,9 @@ def list_users(current_user: User = Depends(get_current_user), db: Session = Dep
     ]
 
 
+COUNTING_ROLE_CODES = {"CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"}
+
+
 @router.post("/users")
 def create_user(
     payload: UserCreate,
@@ -243,25 +246,32 @@ def create_user(
 ):
     check_super_admin(current_user)
     username_clean = (payload.username or "").strip()
-    full_name_clean = (payload.full_name or "").strip()
-    email_clean = payload.email.strip().lower()
+    full_name_raw = (payload.full_name or "").strip()
+    email_clean = payload.email.strip().lower() if payload.email else None
     password_clean = payload.password or ""
 
     if not username_clean or re.search(r"\s", username_clean):
         raise HTTPException(status_code=400, detail="Username is required and cannot contain spaces.")
-    if not full_name_clean:
-        raise HTTPException(status_code=400, detail="Full name is required.")
     if len(password_clean.strip()) < 6:
         raise HTTPException(status_code=400, detail="Initial password must be at least 6 characters.")
 
     if db.query(User).filter(func.lower(User.username) == username_clean.lower()).first():
         raise HTTPException(status_code=400, detail="Username already exists.")
-    if db.query(User).filter(func.lower(User.email) == email_clean).first():
-        raise HTTPException(status_code=400, detail="Email address is already assigned to another user.")
 
     role = db.query(Role).filter(Role.id == payload.role_id).first()
     if not role:
         raise HTTPException(status_code=404, detail="Selected role not found.")
+
+    is_counting_role = role.code in COUNTING_ROLE_CODES
+    if not is_counting_role and not email_clean:
+        raise HTTPException(status_code=400, detail="Email address is required for management roles.")
+    if not is_counting_role and not full_name_raw:
+        raise HTTPException(status_code=400, detail="Full name is required for management roles.")
+
+    full_name_clean = full_name_raw or username_clean
+
+    if email_clean and db.query(User).filter(func.lower(User.email) == email_clean).first():
+        raise HTTPException(status_code=400, detail="Email address is already assigned to another user.")
 
     wh_id = payload.warehouse_id
     if role.code in ["SUPER_ADMIN", "HQ_ADMIN"]:
@@ -290,12 +300,18 @@ def create_user(
         file_name="admin.py",
         method_name="create_user",
         activity_title="Provisioned New User",
-        message=f"Super Admin '{current_user.full_name}' created user '{username_clean}' ({email_clean}) with role '{role.name}'.",
+        message=f"Super Admin '{current_user.full_name}' created user '{username_clean}' ({email_clean or 'no email'}) with role '{role.name}'.",
         status_code=200,
     ))
     db.commit()
     db.refresh(new_user)
-    return {"status": "success", "user_id": new_user.id, "username": new_user.username, "email": new_user.email}
+    return {
+        "status": "success",
+        "user_id": new_user.id,
+        "username": new_user.username,
+        "full_name": new_user.full_name,
+        "email": new_user.email,
+    }
 
 
 @router.put("/users/{user_id}")
@@ -310,18 +326,25 @@ def update_user(
     if not target:
         raise HTTPException(status_code=404, detail="User not found.")
 
-    full_name_clean = (payload.full_name or "").strip()
-    if not full_name_clean:
-        raise HTTPException(status_code=400, detail="Full name is required.")
-
-    email_clean = payload.email.strip().lower()
-    dup_email = db.query(User).filter(func.lower(User.email) == email_clean, User.id != user_id).first()
-    if dup_email:
-        raise HTTPException(status_code=400, detail="Email address is already assigned to another user.")
-
     new_role = db.query(Role).filter(Role.id == payload.role_id).first()
     if not new_role:
         raise HTTPException(status_code=404, detail="Selected role not found.")
+
+    full_name_raw = (payload.full_name or "").strip()
+    email_clean = payload.email.strip().lower() if payload.email else None
+    is_counting_role = new_role.code in COUNTING_ROLE_CODES
+
+    if not is_counting_role and not email_clean:
+        raise HTTPException(status_code=400, detail="Email address is required for management roles.")
+    if not is_counting_role and not full_name_raw:
+        raise HTTPException(status_code=400, detail="Full name is required for management roles.")
+
+    full_name_clean = full_name_raw or target.username
+
+    if email_clean:
+        dup_email = db.query(User).filter(func.lower(User.email) == email_clean, User.id != user_id).first()
+        if dup_email:
+            raise HTTPException(status_code=400, detail="Email address is already assigned to another user.")
 
     if target.role and target.role.code == "SUPER_ADMIN" and new_role.code != "SUPER_ADMIN":
         if target.id == current_user.id:
@@ -349,7 +372,7 @@ def update_user(
         file_name="admin.py",
         method_name="update_user",
         activity_title="Updated User Profile",
-        message=f"Super Admin '{current_user.full_name}' updated '{target.username}' ({email_clean}, role '{new_role.name}').",
+        message=f"Super Admin '{current_user.full_name}' updated '{target.username}' ({email_clean or 'no email'}, role '{new_role.name}').",
         status_code=200,
     ))
     db.commit()

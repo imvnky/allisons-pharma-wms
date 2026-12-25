@@ -61,7 +61,7 @@ export default function RolesManagerPage() {
   const [newFullName, setNewFullName] = useState("");
   const [newUserRole, setNewUserRole] = useState(3);
   const [newUserWarehouse, setNewUserWarehouse] = useState(1);
-  const [newUserPassword, setNewUserPassword] = useState("admin123");
+  const [newUserPassword, setNewUserPassword] = useState("");
   const [expiryRules, setExpiryRules] = useState({ mandatory_expiry_carton: true, mandatory_expiry_loose: true });
   const [savingRules, setSavingRules] = useState(false);
 
@@ -101,6 +101,11 @@ export default function RolesManagerPage() {
     return r?.code === "SUPER_ADMIN" || r?.code === "HQ_ADMIN";
   }
 
+  function isCountingRole(roleId) {
+    const r = availableRoles.find((item) => String(item.id) === String(roleId));
+    return ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(r?.code);
+  }
+
   function generateStrongTempPassword() {
     const chars = "ABCDEFGHJKLMNPQRSTUVWXYZabcdefghijkmnopqrstuvwxyz23456789@#$";
     const arr = new Uint32Array(10);
@@ -121,7 +126,7 @@ export default function RolesManagerPage() {
     setNewUsername("");
     setNewEmail("");
     setNewFullName("");
-    setNewUserPassword("admin123");
+    setNewUserPassword("");
     if (availableRoles.length > 0 && !availableRoles.some((r) => String(r.id) === String(newUserRole))) {
       setNewUserRole(availableRoles[0].id);
     }
@@ -145,14 +150,15 @@ export default function RolesManagerPage() {
     if (!editingUser) return;
     try {
       const national = isNationalRole(editRoleId);
+      const counting = isCountingRole(editRoleId);
       const parsedWh = editWarehouseId ? parseInt(editWarehouseId, 10) : null;
       if (!national && !parsedWh) {
         toast.error(t("roles.selectWarehouseReq", "Please select a Warehouse Scope for this role."));
         return;
       }
       await apiRequest(`/admin/users/${editingUser.id}`, "PUT", {
-        full_name: editFullName.trim(),
-        email: editEmail.trim(),
+        full_name: editFullName.trim() || (counting ? editingUser.username : ""),
+        email: editEmail.trim() || null,
         role_id: parseInt(editRoleId, 10),
         warehouse_id: national ? parsedWh : parsedWh,
       });
@@ -266,6 +272,7 @@ export default function RolesManagerPage() {
     }
     try {
       const national = isNationalRole(newUserRole);
+      const counting = isCountingRole(newUserRole);
       const parsedWh = newUserWarehouse ? parseInt(newUserWarehouse, 10) : null;
       if (!national && !parsedWh) {
         toast.error(t("roles.selectWarehouseReq", "Please select a Warehouse Scope for this role."));
@@ -273,8 +280,8 @@ export default function RolesManagerPage() {
       }
       await apiRequest("/admin/users", "POST", {
         username: newUsername.trim(),
-        email: newEmail.trim(),
-        full_name: newFullName.trim(),
+        email: newEmail.trim() || null,
+        full_name: newFullName.trim() || (counting ? newUsername.trim() : ""),
         password: newUserPassword,
         role_id: parseInt(newUserRole, 10),
         warehouse_id: national && !parsedWh ? null : parsedWh,
@@ -284,7 +291,7 @@ export default function RolesManagerPage() {
       setNewUsername("");
       setNewEmail("");
       setNewFullName("");
-      setNewUserPassword("admin123");
+      setNewUserPassword("");
       loadData();
     } catch (err) {
       toast.error(`${t("roles.userCreateError", "Error creating user:")} ${err.message}`);
@@ -556,6 +563,10 @@ export default function RolesManagerPage() {
                       <td className="py-3 px-4">
                         {u.email ? (
                           <span className="text-slate-700 font-medium">{u.email}</span>
+                        ) : ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(u.role?.code) ? (
+                          <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-semibold">
+                            {t("roles.optionalEmailNotSet", "Optional / Not set")}
+                          </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-md bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-bold">
                             {t("roles.missingEmail", "Missing Email")}
@@ -725,11 +736,22 @@ export default function RolesManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">{t("roles.fullName", "Full Name")}</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("roles.fullName", "Full Name")}{" "}
+                  {isCountingRole(newUserRole) ? (
+                    <span className="text-slate-400 font-normal">({t("roles.optionalLabel", "Optional")})</span>
+                  ) : (
+                    <span className="text-rose-500">*</span>
+                  )}
+                </label>
                 <input
                   type="text"
-                  required
-                  placeholder="e.g. Mateus Fernandes"
+                  required={!isCountingRole(newUserRole)}
+                  placeholder={
+                    isCountingRole(newUserRole)
+                      ? t("roles.fullNameOptionalHint", "Optional (defaults to username)")
+                      : "e.g. Mateus Fernandes"
+                  }
                   value={newFullName}
                   onChange={(e) => setNewFullName(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
@@ -738,14 +760,23 @@ export default function RolesManagerPage() {
 
               <div>
                 <label className="block text-slate-700 font-bold mb-1">
-                  {t("roles.email", "Email Address")} <span className="text-rose-500">*</span>
+                  {t("roles.email", "Email Address")}{" "}
+                  {isCountingRole(newUserRole) ? (
+                    <span className="text-slate-400 font-normal">({t("roles.optionalLabel", "Optional")})</span>
+                  ) : (
+                    <span className="text-rose-500">*</span>
+                  )}
                 </label>
                 <div className="relative">
                   <Mail className="w-3.5 h-3.5 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
                   <input
                     type="email"
-                    required
-                    placeholder="e.g. mateus.f@amaldina.com"
+                    required={!isCountingRole(newUserRole)}
+                    placeholder={
+                      isCountingRole(newUserRole)
+                        ? t("roles.emailOptionalPlaceholder", "Optional for counting staff")
+                        : "e.g. mateus.f@amaldina.com"
+                    }
                     value={newEmail}
                     onChange={(e) => setNewEmail(e.target.value)}
                     className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
@@ -802,6 +833,7 @@ export default function RolesManagerPage() {
                   type="text"
                   required
                   minLength={6}
+                  placeholder={t("roles.initialPasswordPlaceholder", "Enter password (min 6 chars)")}
                   value={newUserPassword}
                   onChange={(e) => setNewUserPassword(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-mono font-bold"
@@ -854,10 +886,17 @@ export default function RolesManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">{t("roles.fullName", "Full Name")}</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("roles.fullName", "Full Name")}{" "}
+                  {isCountingRole(editRoleId) ? (
+                    <span className="text-slate-400 font-normal">({t("roles.optionalLabel", "Optional")})</span>
+                  ) : (
+                    <span className="text-rose-500">*</span>
+                  )}
+                </label>
                 <input
                   type="text"
-                  required
+                  required={!isCountingRole(editRoleId)}
                   value={editFullName}
                   onChange={(e) => setEditFullName(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
@@ -866,12 +905,21 @@ export default function RolesManagerPage() {
 
               <div>
                 <label className="block text-slate-700 font-bold mb-1">
-                  {t("roles.email", "Email Address")} <span className="text-rose-500">*</span>
+                  {t("roles.email", "Email Address")}{" "}
+                  {isCountingRole(editRoleId) ? (
+                    <span className="text-slate-400 font-normal">({t("roles.optionalLabel", "Optional")})</span>
+                  ) : (
+                    <span className="text-rose-500">*</span>
+                  )}
                 </label>
                 <input
                   type="email"
-                  required
-                  placeholder="user@amaldina.com"
+                  required={!isCountingRole(editRoleId)}
+                  placeholder={
+                    isCountingRole(editRoleId)
+                      ? t("roles.emailOptionalPlaceholder", "Optional for counting staff")
+                      : "user@amaldina.com"
+                  }
                   value={editEmail}
                   onChange={(e) => setEditEmail(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"

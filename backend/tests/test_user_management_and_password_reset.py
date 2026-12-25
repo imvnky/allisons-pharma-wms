@@ -7,25 +7,63 @@ from tests.conftest import make_auth_headers
 
 def test_user_email_required_and_disable_enable_governance(client, db_session):
     sa = db_session.query(User).filter_by(username="admin.test").first()
+    sup_role = db_session.query(Role).filter_by(code="SUPERVISOR").first()
     staff_role = db_session.query(Role).filter_by(code="LOOSE_STAFF").first()
+    carton_role = db_session.query(Role).filter_by(code="CARTON_STAFF").first()
     mulemba = db_session.query(Warehouse).filter_by(code="MULEMBA").first()
     sa_headers = make_auth_headers(sa.username, sa.role.code, sa.id, None)
 
-    # 1. Provision without email fails validation
-    bad_res = client.post(
+    # 1. Management roles (SUPERVISOR) still require email
+    bad_sup_res = client.post(
         "/api/v1/admin/users",
         headers=sa_headers,
         json={
-            "username": "no.email.user",
-            "full_name": "No Email Staff",
+            "username": "no.email.sup",
+            "full_name": "No Email Supervisor",
+            "password": "password123",
+            "role_id": sup_role.id,
+            "warehouse_id": mulemba.id,
+        },
+    )
+    assert bad_sup_res.status_code == 400
+
+    # 2. Counting Staff can be created with username and password ONLY (no email, no full_name)
+    cs_res1 = client.post(
+        "/api/v1/admin/users",
+        headers=sa_headers,
+        json={
+            "username": "floor.counter1",
             "password": "password123",
             "role_id": staff_role.id,
             "warehouse_id": mulemba.id,
         },
     )
-    assert bad_res.status_code == 422
+    assert cs_res1.status_code == 200, cs_res1.text
+    assert cs_res1.json()["email"] is None
+    assert cs_res1.json()["full_name"] == "floor.counter1"
 
-    # 2. Provision with mandatory email succeeds
+    # Second Counting Staff without email also succeeds cleanly (NULLs do not collide)
+    cs_res2 = client.post(
+        "/api/v1/admin/users",
+        headers=sa_headers,
+        json={
+            "username": "floor.counter2",
+            "email": "",
+            "full_name": "",
+            "password": "password123",
+            "role_id": carton_role.id,
+            "warehouse_id": mulemba.id,
+        },
+    )
+    assert cs_res2.status_code == 200, cs_res2.text
+    assert cs_res2.json()["email"] is None
+
+    # Counting staff created without email can log in with username & password
+    cs_login = client.post("/api/v1/auth/login", json={"username": "floor.counter1", "password": "password123"})
+    assert cs_login.status_code == 200
+    assert cs_login.json()["user"]["email"] is None
+
+    # 3. Provision Counting Staff with optional email also succeeds & normalizes lowercase
     ok_res = client.post(
         "/api/v1/admin/users",
         headers=sa_headers,
@@ -42,7 +80,7 @@ def test_user_email_required_and_disable_enable_governance(client, db_session):
     created_id = ok_res.json()["user_id"]
     assert ok_res.json()["email"] == "mateus.f@amaldina.com"
 
-    # 3. Duplicate email rejected cleanly
+    # 4. Duplicate email rejected cleanly
     dup_res = client.post(
         "/api/v1/admin/users",
         headers=sa_headers,

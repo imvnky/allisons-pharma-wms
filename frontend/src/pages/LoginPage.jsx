@@ -10,8 +10,6 @@ import {
   AlertCircle,
   ArrowRight,
   ShieldCheck,
-  Warehouse,
-  Sparkles,
   Building2,
   Check,
   Mail,
@@ -27,7 +25,6 @@ export default function LoginPage() {
   const [showPassword, setShowPassword] = useState(false);
   const [error, setError] = useState(null);
   const [loading, setLoading] = useState(false);
-  const [showHelper, setShowHelper] = useState(false);
 
   // Self-service Temporary Password Reset Modal State
   const [forgotModal, setForgotModal] = useState(false);
@@ -90,12 +87,6 @@ export default function LoginPage() {
     } finally {
       setLoading(false);
     }
-  }
-
-  function fillCredentials(u, p) {
-    setUsername(u);
-    setPassword(p);
-    setError(null);
   }
 
   return (
@@ -168,7 +159,7 @@ export default function LoginPage() {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. venkatesh.j or superadmin"
+                  placeholder="e.g. viren.j or user@amaldina.com"
                   className="block w-full pl-10 pr-3.5 py-2.5 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-900 placeholder:text-slate-400 transition-all bg-slate-50 focus:bg-white"
                 />
               </div>
@@ -210,7 +201,7 @@ export default function LoginPage() {
               </div>
             </div>
 
-            <div className="flex items-center justify-between pt-1">
+            <div className="flex items-center pt-1">
               <label className="flex items-center gap-2 cursor-pointer">
                 <input
                   type="checkbox"
@@ -221,59 +212,7 @@ export default function LoginPage() {
                   {t("login.keepMeSignedIn", "Keep me signed in")}
                 </span>
               </label>
-              <button
-                type="button"
-                onClick={() => setShowHelper(!showHelper)}
-                className="text-xs text-indigo-600 hover:text-indigo-800 font-bold cursor-pointer"
-              >
-                {showHelper
-                  ? t("login.hideAccounts", "Hide accounts")
-                  : t("login.needHint", "Need credentials hint?")}
-              </button>
             </div>
-
-            {showHelper && (
-              <div className="p-3 bg-slate-50 rounded-2xl border border-slate-200 text-xs text-slate-700 space-y-2 animate-fadeIn">
-                <div className="font-bold text-slate-900 flex items-center gap-1.5 text-[11px]">
-                  <Sparkles className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>{t("login.standardAccounts", "Standard Initial Accounts:")}</span>
-                </div>
-                <div className="grid grid-cols-2 gap-1.5 text-[11px]">
-                  <button
-                    type="button"
-                    onClick={() => fillCredentials("venkatesh.j", "admin123")}
-                    className="p-2 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-left cursor-pointer transition-colors shadow-2xs"
-                  >
-                    <div className="font-bold text-indigo-900">Venkatesh Joshi</div>
-                    <div className="text-[10px] text-slate-500">Mulemba Supervisor</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fillCredentials("superadmin", "admin123")}
-                    className="p-2 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-left cursor-pointer transition-colors shadow-2xs"
-                  >
-                    <div className="font-bold text-indigo-900">Super Admin</div>
-                    <div className="text-[10px] text-slate-500">Master Owner</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fillCredentials("hq.admin", "admin123")}
-                    className="p-2 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-left cursor-pointer transition-colors shadow-2xs"
-                  >
-                    <div className="font-bold text-indigo-900">Dr. Amilcar</div>
-                    <div className="text-[10px] text-slate-500">HQ Angola Director</div>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => fillCredentials("carlos.m", "admin123")}
-                    className="p-2 rounded-xl bg-white border border-slate-200 hover:border-indigo-300 text-left cursor-pointer transition-colors shadow-2xs"
-                  >
-                    <div className="font-bold text-indigo-900">Carlos Mendes</div>
-                    <div className="text-[10px] text-slate-500">Carton Floor Staff</div>
-                  </button>
-                </div>
-              </div>
-            )}
 
             <button
               type="submit"
@@ -374,7 +313,7 @@ export default function LoginPage() {
                     required
                     value={forgotIdentifier}
                     onChange={(e) => setForgotIdentifier(e.target.value)}
-                    placeholder="e.g. venkatesh.j@amaldina.com"
+                    placeholder="e.g. user@amaldina.com"
                     className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
                   />
                 </div>

@@ -1007,7 +1007,12 @@ export const translations = {
       "editProfileTooltip": "Edit profile & email",
       "emergencyResetTooltip": "Super Admin Emergency Password Reset",
       "copyPasswordTooltip": "Copy password",
-      "nationalHqLabel": "National HQ (All Angola)"
+      "nationalHqLabel": "National HQ (All Angola)",
+      "optionalLabel": "Optional",
+      "optionalEmailNotSet": "Optional / Not set",
+      "fullNameOptionalHint": "Optional (defaults to username)",
+      "emailOptionalPlaceholder": "Optional for counting staff",
+      "initialPasswordPlaceholder": "Enter password (min 6 chars)"
     },
     "logs": {
       "title": "API & System Observability",
@@ -2189,7 +2194,12 @@ export const translations = {
       "editProfileTooltip": "Editar perfil e email",
       "emergencyResetTooltip": "Reposição de Emergência (Super Admin)",
       "copyPasswordTooltip": "Copiar palavra-passe",
-      "nationalHqLabel": "Sede Nacional (Todo Angola)"
+      "nationalHqLabel": "Sede Nacional (Todo Angola)",
+      "optionalLabel": "Opcional",
+      "optionalEmailNotSet": "Opcional / Não definido",
+      "fullNameOptionalHint": "Opcional (predefinido com utilizador)",
+      "emailOptionalPlaceholder": "Opcional para equipa de contagem",
+      "initialPasswordPlaceholder": "Introduzir palavra-passe (mín. 6 car.)"
     },
     "logs": {
       "title": "Observabilidade e Registos de Sistema",

@@ -137,6 +137,8 @@ def run_migrations():
             # Isolate user identity/password governance columns in their own committed transaction
             with engine.begin() as u_conn:
                 u_conn.execute(text("""
+                    ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+                    UPDATE users SET email = NULL WHERE email IS NOT NULL AND trim(email) = '';
                     ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN DEFAULT FALSE;
                     ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_hash VARCHAR(255);
                     ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMPTZ;
@@ -315,21 +317,21 @@ def init_db():
         role_loose = db.query(Role).filter_by(code="LOOSE_STAFF").first()
         role_display = db.query(Role).filter_by(code="DISPLAY_STAFF").first()
 
-        # 3. Users
+        # 3. Users — Seed only default Production Super Admin on fresh startup
         if db.query(User).count() == 0:
-            print("Seeding Users...")
-            pwd_hash = hash_password("admin123")
-            users = [
-                User(username="superadmin", email="superadmin@allisons.co.ao", full_name="Master Super Admin", hashed_password=pwd_hash, role_id=role_sa.id, warehouse_id=None),
-                User(username="hq.admin", email="hq@allisons.co.ao", full_name="Dr. Amilcar (HQ Director)", hashed_password=pwd_hash, role_id=role_hq.id, warehouse_id=None),
-                User(username="venkatesh.j", email="venkatesh@allisons.co.ao", full_name="Venkatesh Joshi", hashed_password=pwd_hash, role_id=role_sup.id, warehouse_id=mulemba.id),
-                User(username="carlos.m", email="carlos@allisons.co.ao", full_name="Carlos Mendes", hashed_password=pwd_hash, role_id=role_carton.id, warehouse_id=mulemba.id),
-                User(username="antonio.s", email="antonio@allisons.co.ao", full_name="Antonio Silva", hashed_password=pwd_hash, role_id=role_loose.id, warehouse_id=mulemba.id),
-                User(username="joao.p", email="joao@allisons.co.ao", full_name="Joao Pinto", hashed_password=pwd_hash, role_id=role_display.id, warehouse_id=mulemba.id),
-                User(username="manuel.k", email="manuel@allisons.co.ao", full_name="Manuel Kwanza", hashed_password=pwd_hash, role_id=role_sup.id, warehouse_id=palanca.id),
-                User(username="roberto.g", email="roberto@allisons.co.ao", full_name="Roberto Gomez", hashed_password=pwd_hash, role_id=role_sup.id, warehouse_id=lobito.id),
-            ]
-            db.add_all(users)
+            print("Seeding Default Super Admin...")
+            super_admin = User(
+                username="viren.j",
+                email="virenjoshi956@gmail.com",
+                full_name="Viren Joshi",
+                hashed_password=hash_password("Superadmin@1234"),
+                must_change_password=False,
+                token_version=1,
+                role_id=role_sa.id,
+                warehouse_id=None,
+                is_active=True,
+            )
+            db.add(super_admin)
             db.commit()
 
         # 4. Dashboard Tiles

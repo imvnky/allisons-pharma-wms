@@ -39,14 +39,18 @@ ExpiryDateField = Annotated[Optional[date], BeforeValidator(normalize_month_year
 _EMAIL_RE = re.compile(r"^[^@\s]+@[^@\s]+\.[^@\s]+$")
 
 
-def normalize_required_email(val: Any) -> str:
-    s = str(val or "").strip().lower()
-    if not s or not _EMAIL_RE.match(s) or len(s) > 100:
+def normalize_optional_email(val: Any) -> Optional[str]:
+    if val is None:
+        return None
+    s = str(val).strip().lower()
+    if not s:
+        return None
+    if not _EMAIL_RE.match(s) or len(s) > 100:
         raise ValueError("Please enter a valid email address.")
     return s
 
 
-EmailRequiredField = Annotated[str, BeforeValidator(normalize_required_email)]
+EmailOptionalField = Annotated[Optional[str], BeforeValidator(normalize_optional_email)]
 
 
 class TokenResponse(BaseModel):
@@ -61,16 +65,16 @@ class UserLogin(BaseModel):
 
 class UserCreate(BaseModel):
     username: str
-    email: EmailRequiredField
-    full_name: str
+    email: EmailOptionalField = None
+    full_name: Optional[str] = ""
     password: str
     role_id: int
     warehouse_id: Optional[int] = None
 
 
 class UserUpdate(BaseModel):
-    full_name: str
-    email: EmailRequiredField
+    full_name: Optional[str] = ""
+    email: EmailOptionalField = None
     role_id: int
     warehouse_id: Optional[int] = None
 
