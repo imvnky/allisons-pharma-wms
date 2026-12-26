@@ -438,6 +438,8 @@ def start_monthly_inventory(
     if not started_cycles:
         raise HTTPException(status_code=400, detail="Monthly Physical Inventory is already active for the selected warehouse(s).")
 
+    db.commit()
+
     return {
         "status": "success",
         "started_cycles": started_cycles,

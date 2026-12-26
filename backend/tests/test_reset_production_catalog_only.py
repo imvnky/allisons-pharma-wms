@@ -408,3 +408,132 @@ def test_post_reset_zero_state_all_endpoints_and_all_counting_roles_uat(client, 
         assert subs.status_code == 200
         assert subs.json() == []
 
+
+def test_start_monthly_inventory_commits_on_clean_db_with_per_request_sessions():
+    """
+    Regression test for production clean-start blocker:
+    On a zero-transaction clean DB (0 arrivals, 0 transfers, 0 counts),
+    sync_monthly_cycle() finishes with changed=False and does NOT call db.commit().
+    start_monthly_inventory() MUST commit unconditionally before returning so that
+    subsequent fresh-session requests see ACTIVE cycles and OPEN floor counting.
+    """
+    from fastapi.testclient import TestClient
+    from app.core.database import get_db
+    from app.main import app
+    from tests.conftest import TestingSessionLocal
+
+    # 1. Reset test DB cleanly and commit so fresh per-request sessions see it
+    setup_db = TestingSessionLocal()
+    try:
+        execute_production_catalog_reset(setup_db)
+        setup_db.commit()
+        mulemba_id = setup_db.query(Warehouse).filter_by(code="MULEMBA").first().id
+        palanca_id = setup_db.query(Warehouse).filter_by(code="PALANCA").first().id
+        lobito_id = setup_db.query(Warehouse).filter_by(code="LOBITO").first().id
+        expected_product_count = setup_db.query(Product).count()
+    finally:
+        setup_db.close()
+
+    # 2. Override get_db with true per-request session lifecycle (close = rollback if uncommitted)
+    def production_style_get_db():
+        req_db = TestingSessionLocal()
+        try:
+            yield req_db
+        finally:
+            req_db.close()
+
+    app.dependency_overrides[get_db] = production_style_get_db
+    try:
+        with TestClient(app) as per_req_client:
+            login_res = per_req_client.post(
+                "/api/v1/auth/login",
+                json={"username": DEFAULT_SA_USERNAME, "password": DEFAULT_SA_PASSWORD},
+            )
+            assert login_res.status_code == 200, login_res.text
+            headers = {"Authorization": f"Bearer {login_res.json()['access_token']}"}
+
+            # Start Monthly Inventory for Lobito ONLY on an empty operational DB
+            start_lobito = per_req_client.post(
+                "/api/v1/inventory-cycles/start",
+                headers=headers,
+                json={
+                    "warehouse_id": lobito_id,
+                    "period_start_date": "2026-12-01",
+                    "period_end_date": "2026-12-31",
+                },
+            )
+            assert start_lobito.status_code == 200, start_lobito.text
+            lobito_code = start_lobito.json()["started_cycles"][0]
+            assert lobito_code.startswith("INV-LOBITO-")
+
+            # Fresh HTTP request MUST see Lobito ACTIVE / OPEN in /inventory-cycles/status
+            status_res = per_req_client.get("/api/v1/inventory-cycles/status", headers=headers)
+            assert status_res.status_code == 200, status_res.text
+            status_data = status_res.json()
+            assert status_data["any_active"] is True
+            wh_map = {w["warehouse_id"]: w for w in status_data["warehouses"]}
+            assert wh_map[lobito_id]["is_active"] is True
+            assert wh_map[lobito_id]["active_cycle"]["cycle_code"] == lobito_code
+            assert wh_map[mulemba_id]["is_active"] is False
+            assert wh_map[palanca_id]["is_active"] is False
+            assert any(h["cycle_code"] == lobito_code for h in status_data["history"])
+
+            # Floor counting status: Lobito OPEN, Mulemba still CLOSED
+            lobito_count_st = per_req_client.get(
+                f"/api/v1/counts/cycle-status?warehouse_id={lobito_id}", headers=headers
+            )
+            assert lobito_count_st.status_code == 200
+            assert lobito_count_st.json()["is_open"] is True
+            assert lobito_count_st.json()["cycle_code"] == lobito_code
+
+            mulemba_count_st = per_req_client.get(
+                f"/api/v1/counts/cycle-status?warehouse_id={mulemba_id}", headers=headers
+            )
+            assert mulemba_count_st.status_code == 200
+            assert mulemba_count_st.json()["is_open"] is False
+
+            # Cycle sheet should load cleanly with all catalog SKUs
+            lobito_cycle_id = wh_map[lobito_id]["active_cycle"]["id"]
+            sheet_res = per_req_client.get(
+                f"/api/v1/inventory-cycles/{lobito_cycle_id}/sheet", headers=headers
+            )
+            assert sheet_res.status_code == 200
+            assert len(sheet_res.json()["items"]) == expected_product_count
+
+            # Start All remaining warehouses (Mulemba + Palanca)
+            start_all = per_req_client.post(
+                "/api/v1/inventory-cycles/start",
+                headers=headers,
+                json={
+                    "warehouse_id": None,
+                    "period_start_date": "2026-12-01",
+                    "period_end_date": "2026-12-31",
+                },
+            )
+            assert start_all.status_code == 200, start_all.text
+            assert len(start_all.json()["started_cycles"]) == 2
+
+            status_all = per_req_client.get("/api/v1/inventory-cycles/status", headers=headers).json()
+            assert all(w["is_active"] is True for w in status_all["warehouses"])
+            assert per_req_client.get(
+                f"/api/v1/counts/cycle-status?warehouse_id={mulemba_id}", headers=headers
+            ).json()["is_open"] is True
+
+            # Stopping Lobito commits cleanly too
+            stop_lobito = per_req_client.post(
+                "/api/v1/inventory-cycles/stop",
+                headers=headers,
+                json={"warehouse_id": lobito_id},
+            )
+            assert stop_lobito.status_code == 200, stop_lobito.text
+            after_stop = {
+                w["warehouse_id"]: w["is_active"]
+                for w in per_req_client.get("/api/v1/inventory-cycles/status", headers=headers).json()["warehouses"]
+            }
+            assert after_stop[lobito_id] is False
+            assert after_stop[mulemba_id] is True
+            assert after_stop[palanca_id] is True
+    finally:
+        app.dependency_overrides.clear()
+
+
