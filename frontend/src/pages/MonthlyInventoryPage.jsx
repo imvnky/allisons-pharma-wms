@@ -5,6 +5,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import { formatShortDate, formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
 import {
   ClipboardCheck,
@@ -21,6 +22,7 @@ import {
   Edit3,
   Plus,
   Trash2,
+  ChevronRight,
   X
 } from "lucide-react";
 
@@ -105,6 +107,7 @@ export default function MonthlyInventoryPage() {
   const [rectLooseLots, setRectLooseLots] = useState([]);
   const [rectReason, setRectReason] = useState("");
   const [rectifying, setRectifying] = useState(false);
+  const [selectedDetailIdx, setSelectedDetailIdx] = useState(null);
 
   function openRectifyModal(it) {
     setRectifyItem(it);
@@ -376,8 +379,13 @@ export default function MonthlyInventoryPage() {
       (a.sku || "").localeCompare(b.sku || "")
     );
 
+  const activeMonthlyDetail =
+    selectedDetailIdx !== null && filteredItems[selectedDetailIdx]
+      ? filteredItems[selectedDetailIdx]
+      : null;
+
   return (
-    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Header */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -411,7 +419,7 @@ export default function MonthlyInventoryPage() {
 
         {canManageCycles && (
           <div className="flex flex-wrap items-center gap-2">
-            <div className="flex items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-3 py-1.5 shadow-2xs text-[11px]">
+            <div className="flex flex-wrap items-center gap-1.5 bg-white border border-slate-200 rounded-xl px-2.5 sm:px-3 py-1.5 shadow-2xs text-[11px] max-w-full">
               <Calendar className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
               <span className="font-bold text-slate-500">{isPt ? "Período:" : "Period:"}</span>
               <input
@@ -617,7 +625,89 @@ export default function MonthlyInventoryPage() {
             </div>
           </div>
 
-          <div className="bento-card overflow-hidden">
+          {/* Mobile & Portrait Tablet SKU Cards (< 1024px) */}
+          <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredItems.map((it, idx) => (
+              <div
+                key={it.item_id}
+                onClick={() => setSelectedDetailIdx(idx)}
+                className={`bento-card p-3.5 space-y-2.5 cursor-pointer hover:border-indigo-300 transition-colors ${
+                  it.has_missing_expiry ? "border-amber-300" : ""
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 leading-snug break-words">
+                      {it.product_name}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                      {it.sku} • {it.units_per_carton}/ctn
+                    </div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-xs font-black font-mono border shrink-0 ${
+                      it.variance === 0
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : it.variance < 0
+                        ? "bg-rose-50 text-rose-700 border-rose-200"
+                        : "bg-amber-50 text-amber-700 border-amber-200"
+                    }`}
+                  >
+                    {it.variance > 0 ? `+${it.variance}` : it.variance}
+                  </span>
+                </div>
+
+                {(it.has_missing_expiry || it.is_rectified) && (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    {it.has_missing_expiry && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black inline-flex items-center gap-1">
+                        <AlertTriangle className="w-3 h-3 text-amber-700" />
+                        <span>{t("monthly.missingExpiryBadge", isPt ? "Sem Validade" : "Missing Expiry")}</span>
+                      </span>
+                    )}
+                    {it.is_rectified && (
+                      <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[10px] font-black">
+                        {t("monthly.rectifiedByPrefix", "Rectified by:")} {it.rectified_by_name || "Admin"}
+                      </span>
+                    )}
+                  </div>
+                )}
+
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px]">
+                  <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                    <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">
+                      {isPt ? "Livro" : "Book"}: <strong>{it.book_stock.toLocaleString()}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800">
+                      {isPt ? "Físico" : "Phys"}: <strong>{it.physical_stock.toLocaleString()}</strong>
+                    </span>
+                    <span className="px-2 py-0.5 rounded-lg bg-slate-50 border border-slate-200 text-slate-600">
+                      {it.carton_count}c / {it.loose_count}l / {it.display_count}d
+                    </span>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {canRectifyCycle(sheetData.cycle) && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          openRectifyModal(it);
+                        }}
+                        className="px-2 py-1 rounded-lg border border-amber-200 bg-amber-50 text-amber-800 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit3 className="w-3 h-3" />
+                        <span>{t("monthly.rectifyBtn", "Rectify")}</span>
+                      </button>
+                    )}
+                    <ChevronRight className="w-4 h-4 text-indigo-500" />
+                  </div>
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop 16-column Monthly Sheet Table (>= 1024px) */}
+          <div className="hidden lg:block bento-card overflow-hidden">
             <div className="overflow-auto max-h-[62vh]">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
@@ -815,12 +905,12 @@ export default function MonthlyInventoryPage() {
       {rectifyItem && createPortal(
         <div
           onClick={() => !rectifying && setRectifyItem(null)}
-          className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+          className="fixed inset-0 bg-slate-900/55 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[10004] overflow-y-auto"
         >
           <form
             onClick={(e) => e.stopPropagation()}
             onSubmit={handleSaveRectify}
-            className="bento-card max-w-2xl w-full p-5 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[90vh] overflow-y-auto text-xs"
+            className="bento-card max-w-2xl w-full rounded-t-3xl rounded-b-none sm:rounded-2xl p-4 sm:p-6 space-y-4 shadow-2xl my-auto max-h-[92dvh] sm:max-h-[90vh] overflow-y-auto text-xs pb-safe sm:pb-6"
           >
             <div className="flex items-start justify-between border-b border-slate-100 pb-3">
               <div>
@@ -1098,6 +1188,149 @@ export default function MonthlyInventoryPage() {
         </div>,
         document.body
       )}
+
+      {/* Mobile/Tablet Monthly Sheet SKU Detail Sheet */}
+      <ResponsiveDetailSheet
+        isOpen={Boolean(activeMonthlyDetail)}
+        onClose={() => setSelectedDetailIdx(null)}
+        title={activeMonthlyDetail?.product_name || ""}
+        subtitle={
+          activeMonthlyDetail
+            ? `${activeMonthlyDetail.sku} • ${activeMonthlyDetail.units_per_carton}/ctn`
+            : ""
+        }
+        badge={
+          activeMonthlyDetail ? (
+            <span
+              className={`px-2 py-0.5 rounded-full text-[10px] font-black font-mono border ${
+                activeMonthlyDetail.variance === 0
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                  : activeMonthlyDetail.variance < 0
+                  ? "bg-rose-50 text-rose-700 border-rose-200"
+                  : "bg-amber-50 text-amber-700 border-amber-200"
+              }`}
+            >
+              {isPt ? "Dif" : "Var"}: {activeMonthlyDetail.variance > 0 ? `+${activeMonthlyDetail.variance}` : activeMonthlyDetail.variance}
+            </span>
+          ) : null
+        }
+        onPrev={
+          filteredItems.length > 1
+            ? () => setSelectedDetailIdx((i) => (i - 1 + filteredItems.length) % filteredItems.length)
+            : null
+        }
+        onNext={
+          filteredItems.length > 1
+            ? () => setSelectedDetailIdx((i) => (i + 1) % filteredItems.length)
+            : null
+        }
+        positionLabel={
+          activeMonthlyDetail ? `${selectedDetailIdx + 1} / ${filteredItems.length}` : ""
+        }
+        footer={
+          activeMonthlyDetail && sheetData?.cycle && canRectifyCycle(sheetData.cycle) ? (
+            <div className="flex items-center gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => setSelectedDetailIdx(null)}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold cursor-pointer"
+              >
+                {t("common.close", "Close")}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = activeMonthlyDetail;
+                  setSelectedDetailIdx(null);
+                  openRectifyModal(target);
+                }}
+                className="flex-1 py-2.5 rounded-xl bg-amber-600 hover:bg-amber-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Edit3 className="w-3.5 h-3.5" />
+                <span>{t("monthly.rectifyBtn", "Rectify")}</span>
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {activeMonthlyDetail && (
+          <>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold text-slate-500 uppercase">{isPt ? "Livro" : "Book"}</div>
+                <div className="font-mono font-black text-sm text-slate-900 mt-0.5">
+                  {activeMonthlyDetail.book_stock.toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">{isPt ? "Físico" : "Physical"}</div>
+                <div className="font-mono font-black text-sm text-indigo-900 mt-0.5">
+                  {activeMonthlyDetail.physical_stock.toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold text-slate-500 uppercase">{isPt ? "Inicial" : "Opening"}</div>
+                <div className="font-mono font-black text-sm text-slate-900 mt-0.5">
+                  {activeMonthlyDetail.opening_stock.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div className="text-[11px] font-bold text-emerald-700">{isPt ? "Mar" : "Sea Arrival"}</div>
+                <div className="font-mono font-black text-emerald-800">
+                  +{Number(activeMonthlyDetail.sea_arrivals_qty || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200">
+                <div className="text-[11px] font-bold text-sky-700">{isPt ? "Ar" : "Air Arrival"}</div>
+                <div className="font-mono font-black text-sky-800">
+                  +{Number(activeMonthlyDetail.air_arrivals_qty || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200">
+                <div className="text-[11px] font-bold text-teal-700">{isPt ? "Ent. Internas" : "Internal WH"}</div>
+                <div className="font-mono font-black text-teal-800">
+                  +{Number(activeMonthlyDetail.internal_arrivals_qty || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                <div className="text-[11px] font-bold text-amber-700">{isPt ? "Saídas / Vendas" : "Out / Sales"}</div>
+                <div className="font-mono font-black text-amber-900">
+                  -{activeMonthlyDetail.transfers_qty.toLocaleString()} / {activeMonthlyDetail.sales_qty.toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-2 text-xs">
+              <div className="font-bold text-slate-800">
+                {isPt ? "Contagens Físicas e Validades" : "Physical Counts & Expiry Lots"}
+              </div>
+              <div className="grid grid-cols-3 gap-2 font-mono text-center">
+                <div className="p-2 rounded-lg bg-white border border-slate-200">
+                  <div className="text-[10px] font-sans text-slate-500">{isPt ? "Caixas" : "Cartons"}</div>
+                  <div className="font-black text-slate-900">{activeMonthlyDetail.carton_count}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-white border border-slate-200">
+                  <div className="text-[10px] font-sans text-slate-500">{isPt ? "Soltos" : "Loose"}</div>
+                  <div className="font-black text-slate-900">{activeMonthlyDetail.loose_count}</div>
+                </div>
+                <div className="p-2 rounded-lg bg-white border border-slate-200">
+                  <div className="text-[10px] font-sans text-slate-500">{isPt ? "Vitrine" : "Display"}</div>
+                  <div className="font-black text-slate-900">{activeMonthlyDetail.display_count}</div>
+                </div>
+              </div>
+              <div className="space-y-1.5 pt-1">
+                <div className="text-[11px] font-semibold text-slate-600">{isPt ? "Lotes Caixas:" : "Carton Lots:"}</div>
+                {renderLotExpiryPills(activeMonthlyDetail.carton_expiry_lots, isPt ? "cxs" : "ctns", "cartons")}
+                <div className="text-[11px] font-semibold text-slate-600 pt-1">{isPt ? "Lotes Soltos:" : "Loose Lots:"}</div>
+                {renderLotExpiryPills(activeMonthlyDetail.loose_expiry_lots, isPt ? "un" : "pcs", "loose")}
+              </div>
+            </div>
+          </>
+        )}
+      </ResponsiveDetailSheet>
     </div>
   );
 }

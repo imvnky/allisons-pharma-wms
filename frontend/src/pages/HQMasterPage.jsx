@@ -4,6 +4,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import PortalSelect from "../components/PortalSelect";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate } from "../components/FefoExpiryBadges";
 import {
   Globe,
@@ -16,6 +17,7 @@ import {
   AlertTriangle,
   Building2,
   ArrowUpRight,
+  ChevronRight,
   TrendingUp,
   MapPin,
   Sparkles
@@ -34,6 +36,7 @@ export default function HQMasterPage() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [salesFilter, setSalesFilter] = useState("ALL");
+  const [selectedMasterIdx, setSelectedMasterIdx] = useState(null);
 
   useEffect(() => {
     loadHQData();
@@ -183,7 +186,7 @@ export default function HQMasterPage() {
   const nationalDiff = masterInventory.reduce((acc, i) => acc + (i.net_difference || 0), 0);
 
   return (
-    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -390,7 +393,71 @@ export default function HQMasterPage() {
             </div>
           </div>
 
-          <div className="bento-card overflow-hidden">
+          {/* Mobile & Portrait Tablet Master Stock Cards (< 1024px) */}
+          <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredMaster.map((item, idx) => (
+              <button
+                key={`mob-hq-${item.sku}-${idx}`}
+                type="button"
+                onClick={() => setSelectedMasterIdx(idx)}
+                className="bento-card p-3.5 text-left space-y-2.5 hover:border-indigo-300 cursor-pointer w-full"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 leading-snug break-words">
+                      {item.product_name}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                      {item.sku} • <span className="font-sans">{item.category}</span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] font-bold text-indigo-600 uppercase">Angola</div>
+                    <div className="text-base font-black font-mono text-indigo-700">
+                      {item.total_angola_stock?.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[11px]">
+                  <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                    <div className="text-[9px] font-sans text-slate-500">Mulemba</div>
+                    <div className="font-bold text-slate-800">{item.mulemba_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                    <div className="text-[9px] font-sans text-slate-500">Palanca</div>
+                    <div className="font-bold text-slate-800">{item.palanca_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                    <div className="text-[9px] font-sans text-slate-500">Lobito</div>
+                    <div className="font-bold text-slate-800">{item.lobito_stock?.toLocaleString()}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {t("hq.cols.salesToday", "Sales")}: <strong>{item.total_sales_today?.toLocaleString()}</strong>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold border ${
+                        item.net_difference < 0
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : item.net_difference > 0
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      {item.net_difference > 0 ? `+${item.net_difference}` : item.net_difference}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-indigo-500" />
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden lg:block bento-card overflow-hidden">
             <div className="overflow-auto max-h-[60vh]">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
@@ -454,6 +521,73 @@ export default function HQMasterPage() {
         </div>
       )}
       </div>
+
+      {/* HQ Master Stock Detail Sheet */}
+      {(() => {
+        const activeHq = selectedMasterIdx !== null && filteredMaster[selectedMasterIdx] ? filteredMaster[selectedMasterIdx] : null;
+        return (
+          <ResponsiveDetailSheet
+            isOpen={Boolean(activeHq)}
+            onClose={() => setSelectedMasterIdx(null)}
+            title={activeHq?.product_name || ""}
+            subtitle={activeHq ? `${activeHq.sku} • ${activeHq.category}` : ""}
+            onPrev={
+              filteredMaster.length > 1
+                ? () => setSelectedMasterIdx((i) => (i - 1 + filteredMaster.length) % filteredMaster.length)
+                : null
+            }
+            onNext={
+              filteredMaster.length > 1
+                ? () => setSelectedMasterIdx((i) => (i + 1) % filteredMaster.length)
+                : null
+            }
+            positionLabel={activeHq ? `${selectedMasterIdx + 1} / ${filteredMaster.length}` : ""}
+          >
+            {activeHq && (
+              <>
+                <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-800">
+                    {t("hq.cols.totalAngola", "Total Angola Physical")}
+                  </span>
+                  <span className="text-xl font-black font-mono text-indigo-950">
+                    {activeHq.total_angola_stock?.toLocaleString()}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono text-center">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-sans font-bold text-slate-500">Mulemba</div>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{activeHq.mulemba_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-sans font-bold text-slate-500">Palanca</div>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{activeHq.palanca_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-sans font-bold text-slate-500">Lobito</div>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{activeHq.lobito_stock?.toLocaleString()}</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500">{t("hq.cols.salesToday", "Sales Today")}</div>
+                    <div className="font-mono font-black text-sm mt-0.5">{activeHq.total_sales_today?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500">{t("hq.cols.netVariance", "Net Variance")}</div>
+                    <div className="font-mono font-black text-sm mt-0.5">
+                      {activeHq.net_difference > 0 ? `+${activeHq.net_difference}` : activeHq.net_difference}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-slate-600">{t("common.expiryFefo", "Expiry (FEFO)")}</div>
+                  <FefoExpiryBadges lots={activeHq.expiry_lots} isPt={isPt} showCartons={false} />
+                </div>
+              </>
+            )}
+          </ResponsiveDetailSheet>
+        );
+      })()}
     </div>
   );
 }

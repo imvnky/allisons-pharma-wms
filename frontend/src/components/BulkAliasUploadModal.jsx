@@ -301,8 +301,66 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
               )}
             </div>
 
-            {/* Preview Table */}
-            <div className="flex-1 min-h-0 overflow-auto border border-slate-200 rounded-xl">
+            {/* Mobile Alias Preview Cards (< 768px) */}
+            <div className="md:hidden flex-1 min-h-0 overflow-y-auto space-y-2.5">
+              {rows.map((r, idx) => (
+                <div
+                  key={`mob-ba-${idx}`}
+                  className={`p-3 rounded-xl border space-y-2 text-xs ${
+                    r.matched_product_id ? "border-slate-200 bg-white" : "border-amber-300 bg-amber-50/40"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 break-words">
+                        #{r.row_number} • {r.raw_product_text}
+                      </div>
+                      <div className="text-[10px] text-slate-500">{r.match_type}</div>
+                    </div>
+                  </div>
+                  {r.matched_product_id && r.match_type !== "MANUAL_MAP" ? (
+                    <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-200">
+                      <div className="font-bold text-emerald-800">{r.matched_name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">{r.matched_sku} • {r.existing_alias_count} existing</div>
+                    </div>
+                  ) : (
+                    <PortalSelect
+                      value={r.matched_product_id || ""}
+                      onChange={(val) => handleMapProduct(idx, val)}
+                      searchable={true}
+                      menuMinWidth={260}
+                      title={t("common.selectOption", "Select Product")}
+                      options={[
+                        { value: "", label: "-- Select Product --" },
+                        ...products.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
+                      ]}
+                      className="w-full px-2.5 py-2 border border-amber-300 rounded-lg bg-white text-xs font-semibold text-slate-800"
+                    />
+                  )}
+                  <div className="flex flex-wrap gap-1.5">
+                    {!r.aliases || r.aliases.length === 0 ? (
+                      <span className="text-slate-400 italic text-[11px]">
+                        {importMode === "OVERWRITE" ? "Cleared (blank row)" : "No aliases (skipped)"}
+                      </span>
+                    ) : (
+                      r.aliases.map((al, aIdx) => (
+                        <span
+                          key={aIdx}
+                          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full text-[10px] font-semibold bg-indigo-50 text-indigo-800 border border-indigo-200"
+                        >
+                          <Link2 className="w-2.5 h-2.5 text-indigo-500 shrink-0" />
+                          <span className="font-bold text-indigo-950">{al.warehouse_code}:</span>
+                          <span>{al.external_code ? `${al.external_code} | ` : ""}{al.external_name}</span>
+                        </span>
+                      ))
+                    )}
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            {/* Preview Table (>= 768px) */}
+            <div className="hidden md:block flex-1 min-h-0 overflow-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-100 shadow-2xs">
                   <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">

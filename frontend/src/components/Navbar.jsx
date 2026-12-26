@@ -182,15 +182,15 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
   }
 
   return (
-    <header className="h-14 sm:h-16 shrink-0 bg-white border-b border-slate-200/90 px-3 sm:px-6 flex items-center justify-between gap-2 z-30 shadow-xs">
+    <header className="h-14 sm:h-16 shrink-0 bg-white border-b border-slate-200/90 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-2 z-30 shadow-xs">
       {/* Left: Mobile Drawer Button (non-counting roles) + Brand + Universal Searchbar */}
-      <div className="flex items-center gap-2.5 sm:gap-6 lg:gap-8 flex-1 min-w-0 max-w-2xl">
+      <div className="flex items-center gap-1.5 sm:gap-6 lg:gap-8 shrink-0 lg:flex-1 lg:min-w-0 lg:max-w-2xl">
         {!isCountingStaffOnly && onToggleMobileNav && (
           <button
             type="button"
             onClick={onToggleMobileNav}
             aria-label="Toggle Menu"
-            className="lg:hidden p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 shrink-0 cursor-pointer"
+            className="lg:hidden p-1.5 sm:p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 shrink-0 cursor-pointer"
           >
             <Menu className="w-4 h-4" />
           </button>
@@ -204,9 +204,9 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group shrink-0"
           title="Amaldina Comércio Geral • Alisons WMS"
         >
-          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl bg-white border border-slate-200 shadow-2xs p-1 flex items-center justify-center shrink-0 group-hover:border-indigo-400 group-hover:shadow-xs transition-all">
+          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl overflow-hidden shadow-xs flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all">
             <img
-              src="/Logo.PNG"
+              src="/app-logo.png"
               alt="Amaldina Logo"
               className="w-full h-full object-contain"
             />
@@ -240,7 +240,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
       </div>
 
       {/* Right Controls */}
-      <div className="flex items-center gap-1.5 sm:gap-3 shrink-0">
+      <div className="flex items-center gap-1 sm:gap-3 shrink-0">
         {/* Mobile Search Button */}
         <button
           onClick={() => setShowTrackerModal(true)}
@@ -255,10 +255,10 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           <button
             onClick={() => setShowWhMenu(!showWhMenu)}
             disabled={user?.role?.code !== "SUPER_ADMIN" && user?.role?.code !== "HQ_ADMIN"}
-            className="flex items-center gap-1.5 sm:gap-2 px-2 sm:px-3 py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-slate-800 text-xs font-semibold transition-colors shadow-2xs"
+            className="flex items-center gap-1 sm:gap-2 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-slate-800 text-[11px] sm:text-xs font-semibold transition-colors shadow-2xs"
           >
             <MapPin className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            <span className="truncate max-w-[78px] sm:max-w-[180px]">
+            <span className="truncate max-w-[66px] sm:max-w-[180px]">
               {activeWarehouse?.id === "ALL"
                 ? allWarehousesLabel
                 : activeWarehouse?.name || warehouses[0]?.name || "Mulemba"}
@@ -302,10 +302,10 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
         {/* Country & Language Switcher — always reachable on Mobile, Tablet & Desktop */}
         <button
           onClick={() => setLanguage(language === "pt" ? "en" : "pt")}
-          className="flex items-center gap-1 px-2 sm:px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200/60 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200/60 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer"
           title={`Active Language: ${language === "pt" ? "Português (AO)" : "English"}. Click to switch.`}
         >
-          <span>{language === "pt" ? "🇦🇴" : "🇬🇧"}</span>
+          <span className="hidden sm:inline">{language === "pt" ? "🇦🇴" : "🇬🇧"}</span>
           <span>{language === "pt" ? "PT" : "EN"}</span>
         </button>
 
@@ -314,7 +314,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           <div className="relative">
             <button
               onClick={() => setShowNotifications(!showNotifications)}
-              className="relative p-2 rounded-xl hover:bg-slate-100 text-slate-600 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
+              className="relative p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 text-slate-600 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4" />
               {notifications.length > 0 && (
@@ -364,7 +364,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
         <div className="relative">
           <button
             onClick={() => setShowUserMenu(!showUserMenu)}
-            className="flex items-center gap-1.5 sm:gap-2 pl-1 sm:pl-1.5 pr-1 sm:pr-2 py-1 rounded-xl hover:bg-slate-100/80 transition-all border border-transparent hover:border-slate-200 cursor-pointer"
+            className="flex items-center gap-1 sm:gap-2 pl-0.5 sm:pl-1.5 pr-0.5 sm:pr-2 py-1 rounded-xl hover:bg-slate-100/80 transition-all border border-transparent hover:border-slate-200 cursor-pointer"
           >
             <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-600 text-white font-bold flex items-center justify-center text-xs shadow-xs">
               {user?.full_name ? user.full_name.split(" ").map((n) => n[0]).join("") : "U"}
@@ -425,8 +425,8 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           <div className="w-full max-w-2xl bg-white rounded-2xl shadow-2xl border border-slate-200 overflow-hidden flex flex-col max-h-[80vh]">
             {/* Modal Search Input Header */}
             <div className="p-4 border-b border-slate-100 flex items-center gap-3 bg-slate-50/50">
-              <div className="w-6 h-6 rounded-md bg-white border border-slate-200 p-0.5 shrink-0 flex items-center justify-center">
-                <img src="/Logo.PNG" alt="Amaldina" className="w-full h-full object-contain" />
+              <div className="w-6 h-6 rounded-md overflow-hidden shrink-0 flex items-center justify-center">
+                <img src="/app-logo.png" alt="Amaldina" className="w-full h-full object-contain" />
               </div>
               <input
                 autoFocus

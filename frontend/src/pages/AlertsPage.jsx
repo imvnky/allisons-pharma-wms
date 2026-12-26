@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import FefoExpiryBadges, { formatExpiryMonthYear } from "../components/FefoExpiryBadges";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import {
   AlertTriangle,
   Clock,
@@ -12,6 +13,7 @@ import {
   Calendar,
   Filter,
   ArrowRight,
+  ChevronRight,
   ShieldX,
   PackageX,
   Sparkles
@@ -26,6 +28,7 @@ export default function AlertsPage() {
   const [nearExpiry, setNearExpiry] = useState([]);
   const [tierCounts, setTierCounts] = useState({ red_3m: 0, orange_6m: 0, yellow_8m: 0, total: 0 });
   const [expiryMonths, setExpiryMonths] = useState(8);
+  const [selectedDiff, setSelectedDiff] = useState(null);
   const isConsolidated = activeWarehouse?.id === "ALL";
 
   useEffect(() => {
@@ -47,7 +50,7 @@ export default function AlertsPage() {
   );
 
   return (
-    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -155,7 +158,65 @@ export default function AlertsPage() {
             </span>
           </div>
 
-          <div className="overflow-auto max-h-[58vh]">
+          {/* Mobile & Portrait Tablet Differences Cards (< 1024px) */}
+          <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {differences.length === 0 ? (
+              <div className="col-span-full py-8 text-center text-xs text-slate-400">
+                {t("alerts.noDifferences", "🎉 No discrepancies detected! All physical counts match required stock perfectly.")}
+              </div>
+            ) : (
+              differences.map((d) => (
+                <button
+                  key={`mob-diff-${d.warehouse_id || 0}-${d.record_id}`}
+                  type="button"
+                  onClick={() => setSelectedDiff(d)}
+                  className="rounded-2xl border border-slate-200 bg-white p-3.5 text-left space-y-2 hover:border-indigo-300 cursor-pointer w-full"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 flex-wrap">
+                        {isConsolidated && (
+                          <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                            {(d.warehouse_name || "").split(" ")[0]}
+                          </span>
+                        )}
+                        <span className="text-sm font-black text-slate-900 break-words">{d.product_name}</span>
+                      </div>
+                      <div className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                        {d.sku} • <span className="font-sans">{d.category}</span>
+                      </div>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-black border shrink-0 ${
+                        d.difference < 0
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      }`}
+                    >
+                      {d.difference > 0 ? `+${d.difference}` : d.difference}
+                    </span>
+                  </div>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-[11px] font-mono">
+                    <div className="flex items-center gap-1.5 flex-wrap">
+                      <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                        Req: <b>{d.required_stock?.toLocaleString()}</b>
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-indigo-50 text-indigo-700">
+                        Phys: <b>{d.physical_stock?.toLocaleString()}</b>
+                      </span>
+                      <span className="px-2 py-0.5 rounded bg-slate-50 border border-slate-200 text-slate-800">
+                        {(d.financial_impact_usd || 0) < 0 ? "-" : "+"} {formatCurrency(Math.abs(d.financial_impact_usd || 0))}
+                      </span>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-indigo-500" />
+                  </div>
+                </button>
+              ))
+            )}
+          </div>
+
+          <div className="hidden lg:block overflow-auto max-h-[58vh]">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -279,7 +340,65 @@ export default function AlertsPage() {
               </span>
             </div>
 
-            <div className="overflow-auto max-h-[58vh]">
+            {/* Mobile & Portrait Tablet Near Expiry Cards (< 1024px) */}
+            <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+              {nearExpiry.length === 0 ? (
+                <div className="col-span-full py-8 text-center text-xs text-slate-400">
+                  {isPt
+                    ? `Nenhum lote a expirar nos próximos ${expiryMonths} meses.`
+                    : `Zero batches expiring within the next ${expiryMonths} months.`}
+                </div>
+              ) : (
+                nearExpiry.map((item, idx) => {
+                  const tier = item.expiry_tier || (item.days_remaining <= 92 ? "RED_3M" : item.days_remaining <= 183 ? "ORANGE_6M" : "YELLOW_8M");
+                  const badgeCls =
+                    tier === "RED_3M"
+                      ? "bg-rose-50 text-rose-700 border-rose-300"
+                      : tier === "ORANGE_6M"
+                      ? "bg-orange-50 text-orange-700 border-orange-300"
+                      : "bg-yellow-50 text-yellow-800 border-yellow-300";
+                  const borderLeft =
+                    tier === "RED_3M" ? "border-l-rose-500" : tier === "ORANGE_6M" ? "border-l-orange-500" : "border-l-amber-400";
+                  const unitCount = item.units ?? item.remaining_units ?? item.quantity ?? 0;
+                  return (
+                    <div
+                      key={`mob-exp-${item.warehouse_id || 0}-${item.id || idx}`}
+                      className={`rounded-2xl border border-slate-200 border-l-4 ${borderLeft} bg-white p-3.5 space-y-2`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center gap-1.5 flex-wrap">
+                            {isConsolidated && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 text-[10px] font-bold">
+                                {(item.warehouse_name || "").split(" ")[0]}
+                              </span>
+                            )}
+                            <span className="text-sm font-black text-slate-900 break-words">{item.product_name}</span>
+                          </div>
+                          <div className="text-[11px] font-mono text-slate-500 truncate mt-0.5">
+                            {item.sku} • Bat: <strong className="text-indigo-700">{item.batch_number}</strong>
+                          </div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full text-[11px] font-bold border shrink-0 ${badgeCls}`}>
+                          {item.days_remaining} {t("alerts.colsExpiry.daysLeft", "days left")}
+                        </span>
+                      </div>
+
+                      <div className="flex items-center justify-between pt-2 border-t border-slate-100 text-xs font-mono">
+                        <span className="text-slate-600">
+                          Exp: <strong>{formatExpiryMonthYear(item.expiry_date)}</strong>
+                        </span>
+                        <span className="font-black text-slate-900">
+                          {unitCount.toLocaleString()} {t("common.units", "units")}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            <div className="hidden lg:block overflow-auto max-h-[58vh]">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -368,6 +487,47 @@ export default function AlertsPage() {
         </div>
       )}
       </div>
+
+      {/* Difference Details Sheet */}
+      <ResponsiveDetailSheet
+        isOpen={Boolean(selectedDiff)}
+        onClose={() => setSelectedDiff(null)}
+        title={selectedDiff?.product_name || ""}
+        subtitle={
+          selectedDiff
+            ? `${selectedDiff.sku} • ${selectedDiff.warehouse_name || selectedDiff.category || ""}`
+            : ""
+        }
+      >
+        {selectedDiff && (
+          <>
+            <div className="grid grid-cols-3 gap-2 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[10px] font-bold text-slate-500">{t("alerts.colsDifferences.requiredStock", "Required")}</div>
+                <div className="font-mono font-black text-sm mt-0.5">{selectedDiff.required_stock?.toLocaleString()}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[10px] font-bold text-indigo-700">{t("alerts.colsDifferences.physicalCount", "Physical")}</div>
+                <div className="font-mono font-black text-sm mt-0.5">{selectedDiff.physical_stock?.toLocaleString()}</div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-rose-50 border border-rose-200">
+                <div className="text-[10px] font-bold text-rose-700">{t("alerts.colsDifferences.varianceQty", "Variance")}</div>
+                <div className="font-mono font-black text-sm mt-0.5">
+                  {selectedDiff.difference > 0 ? `+${selectedDiff.difference}` : selectedDiff.difference}
+                </div>
+              </div>
+            </div>
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 text-xs space-y-1">
+              <div><strong>{t("alerts.colsDifferences.financialImpact", "Estimated Financial Impact")}:</strong> {(selectedDiff.financial_impact_usd || 0) < 0 ? "-" : "+"} {formatCurrency(Math.abs(selectedDiff.financial_impact_usd || 0))}</div>
+              <div><strong>{t("common.remarks", "Remarks")}:</strong> {selectedDiff.remarks || t("alerts.colsDifferences.noRemarks", "No remark logged")}</div>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-600">{t("common.expiryFefo", "Expiry (FEFO)")}</div>
+              <FefoExpiryBadges lots={selectedDiff.expiry_lots} isPt={isPt} showCartons={false} />
+            </div>
+          </>
+        )}
+      </ResponsiveDetailSheet>
     </div>
   );
 }

@@ -6,6 +6,7 @@ import { useDialog } from "../context/DialogContext";
 import ProductFormModal, { MAIN_PRODUCT_CATEGORIES } from "../components/ProductFormModal";
 import BulkAliasUploadModal from "../components/BulkAliasUploadModal";
 import PortalSelect from "../components/PortalSelect";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import {
   Boxes,
@@ -17,6 +18,7 @@ import {
   Filter,
   RefreshCw,
   Link2,
+  ChevronRight,
   X,
   FileSpreadsheet,
   Upload
@@ -38,6 +40,7 @@ export default function ProductsPage() {
   const [editingProduct, setEditingProduct] = useState(null);
   const [viewAliasesProduct, setViewAliasesProduct] = useState(null);
   const [showBulkAliasModal, setShowBulkAliasModal] = useState(false);
+  const [selectedProdDetail, setSelectedProdDetail] = useState(null);
 
   useEffect(() => {
     loadProducts();
@@ -286,8 +289,102 @@ export default function ProductsPage() {
         </div>
       </div>
 
-      {/* Main Products Table */}
-      <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+      {/* Mobile & Portrait Tablet Catalog Cards (< 1024px) */}
+      <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {loading ? (
+          <div className="col-span-full bento-card p-6 text-center text-xs text-slate-400">
+            {t("common.loading", "Loading product catalog...")}
+          </div>
+        ) : filteredProducts.length === 0 ? (
+          <div className="col-span-full bento-card p-6 text-center text-xs text-slate-400">
+            {t("products.noMedicines", "No products found matching your criteria.")}
+          </div>
+        ) : (
+          filteredProducts.map((p) => {
+            const pType = p.product_type || "Medicines";
+            const isPromo = pType === "Promotional Articles";
+            return (
+              <div
+                key={`mob-prod-${p.id}`}
+                onClick={() => setSelectedProdDetail(p)}
+                className={`bento-card p-3.5 space-y-2.5 cursor-pointer hover:border-indigo-300 ${
+                  p.is_active ? "" : "opacity-75 bg-slate-50"
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 leading-snug break-words">{p.name}</div>
+                    <div className="text-[11px] font-mono text-indigo-700 font-bold truncate mt-0.5">{p.sku}</div>
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                      p.is_active
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-rose-50 text-rose-700 border-rose-200"
+                    }`}
+                  >
+                    {p.is_active ? t("common.active", "Active") : t("products.discontinued", "Discontinued")}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                  <span
+                    className={`px-2 py-0.5 rounded-full font-bold border ${
+                      isPromo ? "bg-amber-50 text-amber-700 border-amber-200" : "bg-indigo-50 text-indigo-700 border-indigo-200"
+                    }`}
+                  >
+                    {isPromo ? t("products.promoArticlesFull", "Promotional Articles") : p.category}
+                  </span>
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-mono font-bold">
+                    {p.units_per_carton}/ctn
+                  </span>
+                  {!isPromo && (
+                    <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-900 font-mono font-bold">
+                      {formatCurrency(p.unit_price || 0)}
+                    </span>
+                  )}
+                  {p.alias_count > 0 && (
+                    <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 border border-slate-200 font-semibold">
+                      {p.alias_count} {p.alias_count === 1 ? t("products.aliasSingular", "Alias") : t("products.aliasPlural", "Aliases")}
+                    </span>
+                  )}
+                </div>
+
+                {canManageProducts && (
+                  <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100" onClick={(e) => e.stopPropagation()}>
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        onClick={() => openEditModal(p)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 hover:bg-indigo-50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Edit2 className="w-3 h-3" />
+                        <span>{t("common.edit", "Edit")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleToggleStatus(p)}
+                        className={`px-2.5 py-1 rounded-lg border text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer ${
+                          p.is_active
+                            ? "border-rose-200 bg-rose-50 text-rose-700"
+                            : "border-emerald-200 bg-emerald-50 text-emerald-700"
+                        }`}
+                      >
+                        {p.is_active ? <Ban className="w-3 h-3" /> : <RotateCcw className="w-3 h-3" />}
+                        <span>{p.is_active ? t("products.discontinueBtn", "Discontinue") : t("products.enableBtn", "Enable")}</span>
+                      </button>
+                    </div>
+                    <ChevronRight className="w-4 h-4 text-slate-400" />
+                  </div>
+                )}
+              </div>
+            );
+          })
+        )}
+      </div>
+
+      {/* Desktop Main Products Table (>= 1024px) */}
+      <div className="hidden lg:flex bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex-col">
         <div className="flex-1 min-h-0 overflow-auto">
           <table className="w-full text-left text-xs border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
@@ -462,6 +559,75 @@ export default function ProductsPage() {
         products={products}
         onSuccess={() => loadProducts()}
       />
+
+      {/* Mobile/Tablet Product Details Sheet */}
+      <ResponsiveDetailSheet
+        isOpen={Boolean(selectedProdDetail)}
+        onClose={() => setSelectedProdDetail(null)}
+        title={selectedProdDetail?.name || ""}
+        subtitle={selectedProdDetail?.sku || ""}
+        footer={
+          selectedProdDetail && canManageProducts ? (
+            <div className="flex items-center gap-2 w-full">
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedProdDetail;
+                  setSelectedProdDetail(null);
+                  openEditModal(target);
+                }}
+                className="flex-1 py-2.5 rounded-xl border border-slate-200 bg-white text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer"
+              >
+                <Edit2 className="w-3.5 h-3.5" />
+                <span>{t("common.edit", "Edit")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const target = selectedProdDetail;
+                  setSelectedProdDetail(null);
+                  handleToggleStatus(target);
+                }}
+                className={`flex-1 py-2.5 rounded-xl text-white text-xs font-bold inline-flex items-center justify-center gap-1.5 cursor-pointer ${
+                  selectedProdDetail.is_active ? "bg-rose-600" : "bg-emerald-600"
+                }`}
+              >
+                {selectedProdDetail.is_active ? <Ban className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                <span>{selectedProdDetail.is_active ? t("products.discontinueBtn", "Discontinue") : t("products.enableBtn", "Enable")}</span>
+              </button>
+            </div>
+          ) : null
+        }
+      >
+        {selectedProdDetail && (
+          <div className="grid grid-cols-2 gap-2.5 text-xs">
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] font-bold text-slate-500">{t("products.cols.typeCategory", "Category")}</div>
+              <div className="font-bold text-slate-900 mt-0.5">{selectedProdDetail.product_type || "Medicines"}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] font-bold text-slate-500">{t("products.cols.therapeuticClass", "Therapeutic Class")}</div>
+              <div className="font-bold text-slate-900 mt-0.5">{selectedProdDetail.category || "—"}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] font-bold text-slate-500">{t("products.cols.productPackaging", "Product Packaging")}</div>
+              <div className="font-bold text-slate-900 mt-0.5">{selectedProdDetail.product_packaging || "—"}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] font-bold text-slate-500">{t("products.cols.uom", "Unit of Measure")}</div>
+              <div className="font-bold text-slate-900 mt-0.5">{selectedProdDetail.unit_of_measure || "—"}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[11px] font-bold text-slate-500">{t("products.cols.unitsCarton", "Units/Carton")}</div>
+              <div className="font-mono font-black text-slate-900 mt-0.5">{selectedProdDetail.units_per_carton}</div>
+            </div>
+            <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200">
+              <div className="text-[11px] font-bold text-indigo-700">{t("products.cols.price", "Standard Price (USD)")}</div>
+              <div className="font-mono font-black text-indigo-900 mt-0.5">{formatCurrency(selectedProdDetail.unit_price || 0)}</div>
+            </div>
+          </div>
+        )}
+      </ResponsiveDetailSheet>
 
       {/* View Aliases Modal */}
       {viewAliasesProduct && (

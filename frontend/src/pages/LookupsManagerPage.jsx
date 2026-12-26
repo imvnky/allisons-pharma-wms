@@ -174,7 +174,55 @@ export default function LookupsManagerPage() {
                 </span>
               </div>
 
-              <div className="overflow-auto max-h-[60vh]">
+              {/* Mobile Lookup Cards (< 768px) */}
+              <div className="md:hidden p-3 space-y-2.5">
+                {selectedType.values?.map((val) => (
+                  <div
+                    key={`mob-lk-${val.id}`}
+                    className={`p-3 rounded-xl border border-slate-200 bg-white space-y-2 ${
+                      !val.is_active ? "opacity-65 bg-slate-50" : ""
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0">
+                        <div className="text-sm font-bold text-slate-900 break-words">{val.label}</div>
+                        <div className="text-[11px] font-mono text-indigo-700 font-bold mt-0.5">
+                          #{val.sort_order} • {val.key}
+                        </div>
+                      </div>
+                      {val.is_active ? (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 shrink-0">
+                          {t("common.enabled", "Enabled")}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 shrink-0">
+                          {t("common.disabled", "Disabled")}
+                        </span>
+                      )}
+                    </div>
+                    <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-100">
+                      <button
+                        type="button"
+                        onClick={() => handleToggleValue(val)}
+                        className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        {val.is_active ? <Ban className="w-3 h-3" /> : <RotateCcw className="w-3 h-3" />}
+                        <span>{val.is_active ? t("common.disabled", "Disable") : t("common.enabled", "Enable")}</span>
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => handleDeleteValue(val)}
+                        className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                      >
+                        <Trash2 className="w-3 h-3" />
+                        <span>{t("common.delete", "Delete")}</span>
+                      </button>
+                    </div>
+                  </div>
+                ))}
+              </div>
+
+              <div className="hidden md:block overflow-auto max-h-[60vh]">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

@@ -5,12 +5,14 @@ import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import FefoExpiryBadges from "../components/FefoExpiryBadges";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import {
   FileSpreadsheet,
   Download,
   Calendar,
   Search,
   CheckCircle2,
+  ChevronRight,
   Send,
   Info,
   X,
@@ -37,6 +39,7 @@ export default function ReconciliationPage() {
   const [search, setSearch] = useState("");
   const [finalizeModal, setFinalizeModal] = useState(false);
   const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
+  const [selectedDetailIdx, setSelectedDetailIdx] = useState(null);
   const [loading, setLoading] = useState(false);
 
   const effectiveDate = isSuperAdmin ? selectedDate : todayStr;
@@ -98,9 +101,13 @@ export default function ReconciliationPage() {
   const totalTransfers = records.reduce((acc, r) => acc + (r.transfers_qty || 0), 0);
   const totalSales = records.reduce((acc, r) => acc + (r.sales_qty || 0), 0);
   const totalApprox = records.reduce((acc, r) => acc + (r.required_stock || 0), 0);
+  const activeDetailRec =
+    selectedDetailIdx !== null && filteredRecords[selectedDetailIdx]
+      ? filteredRecords[selectedDetailIdx]
+      : null;
 
   return (
-    <div className="p-6 lg:p-8 flex flex-col gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3 lg:gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden print:h-auto print:overflow-visible print:p-0">
       {/* Top Header & Operational Upload Date Picker */}
       <div className="shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -299,8 +306,8 @@ export default function ReconciliationPage() {
       </div>
 
       {/* Summary KPI Cards (PaceUI Bento Stat Row) */}
-      <div className="shrink-0 grid grid-cols-2 md:grid-cols-5 gap-3.5">
-        <div className="bento-card p-4">
+      <div className="shrink-0 grid grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-2.5 lg:gap-3.5">
+        <div className="bento-card p-3 sm:p-4">
           <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
             {t("reconciliation.totalSkusCard", "Tracked SKUs")}
           </div>
@@ -354,7 +361,7 @@ export default function ReconciliationPage() {
           </div>
         </div>
 
-        <div className="bento-card p-4">
+        <div className="bento-card p-3 sm:p-4 col-span-2 md:col-span-1">
           <div className="text-[10px] font-bold text-slate-400 uppercase tracking-wider">
             {t("reconciliation.approxStockCard", "Book Stock Balance")}
           </div>
@@ -368,7 +375,7 @@ export default function ReconciliationPage() {
       </div>
 
       {/* Table Toolbar */}
-      <div className="shrink-0 bento-card p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="shrink-0 bento-card p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
         <div className="relative flex-1 max-w-md">
           <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
           <input
@@ -412,9 +419,78 @@ export default function ReconciliationPage() {
         </div>
       </div>
 
-      {/* Daily Book Stock Table */}
-      <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
-        <div className="flex-1 min-h-0 overflow-auto">
+      {/* Mobile & Portrait Tablet Summary Cards (< 1024px) — zero horizontal scrolling */}
+      <div className="lg:hidden print:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5">
+        {filteredRecords.map((r, idx) => {
+          const packSize = r.units_per_carton || 1;
+          const totalIn = (r.sea_arrivals_qty || 0) + (r.air_arrivals_qty || 0) + (r.internal_arrivals_qty || 0);
+          const transfersOut = r.transfers_qty || 0;
+          return (
+            <button
+              key={r.record_id}
+              type="button"
+              onClick={() => setSelectedDetailIdx(idx)}
+              className="bento-card p-3.5 text-left space-y-2.5 hover:border-indigo-300 active:scale-[0.99] transition-all cursor-pointer w-full"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div className="min-w-0 flex-1">
+                  <div className="text-sm font-black text-slate-900 leading-snug break-words">
+                    {r.product_name}
+                  </div>
+                  <div className="text-[11px] text-slate-500 font-mono truncate mt-0.5">
+                    {r.sku} • {isPt ? `Emb. ${packSize}` : `Pack ${packSize}`}
+                  </div>
+                </div>
+                <div className="text-right shrink-0 pl-2">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase">
+                    {t("reconciliation.colApprox", "Book Stock")}
+                  </div>
+                  <div className="text-base font-black font-mono text-indigo-700">
+                    {(r.required_stock || 0).toLocaleString()}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-1.5 pt-2 border-t border-slate-100 text-[11px]">
+                <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                  <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700">
+                    {t("reconciliation.colOpening", "Open")}: <strong>{(r.opening_stock || 0).toLocaleString()}</strong>
+                  </span>
+                  {totalIn > 0 && (
+                    <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700">
+                      +{totalIn.toLocaleString()}
+                    </span>
+                  )}
+                  {transfersOut > 0 && (
+                    <span className="px-2 py-0.5 rounded-lg bg-amber-50 text-amber-700">
+                      -{transfersOut.toLocaleString()}
+                    </span>
+                  )}
+                  <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-800">
+                    {t("reconciliation.colSalesReadOnly", "Sales")}: <strong>{(r.sales_qty || 0).toLocaleString()}</strong>
+                  </span>
+                </div>
+                <ChevronRight className="w-4 h-4 text-indigo-500 shrink-0" />
+              </div>
+
+              {Array.isArray(r.expiry_lots) && r.expiry_lots.length > 0 && (
+                <div className="pt-1">
+                  <FefoExpiryBadges lots={r.expiry_lots.slice(0, 2)} isPt={isPt} showCartons={false} />
+                </div>
+              )}
+            </button>
+          );
+        })}
+        {!loading && filteredRecords.length === 0 && (
+          <div className="bento-card p-6 text-center text-xs text-slate-400 col-span-full">
+            {t("common.noResults", "No matching SKUs found.")}
+          </div>
+        )}
+      </div>
+
+      {/* Desktop Daily Book Stock Table (>= 1024px & A4 Print) */}
+      <div className="hidden lg:flex print:flex bento-card overflow-hidden print:overflow-visible print:border-0 print:shadow-none lg:flex-1 lg:min-h-0 flex-col">
+        <div className="flex-1 min-h-0 overflow-auto print:overflow-visible">
           <table className="w-full text-left text-xs border-collapse">
             <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/90 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -552,6 +628,114 @@ export default function ReconciliationPage() {
         targetDate={effectiveDate}
         onSuccess={() => loadSheet()}
       />
+
+      {/* Progressive Disclosure Detail Bottom Sheet for Mobile/Tablet */}
+      <ResponsiveDetailSheet
+        isOpen={Boolean(activeDetailRec)}
+        onClose={() => setSelectedDetailIdx(null)}
+        title={activeDetailRec?.product_name || ""}
+        subtitle={
+          activeDetailRec
+            ? `${activeDetailRec.sku} • ${
+                isPt
+                  ? `Emb. de ${activeDetailRec.units_per_carton || 1} unid.`
+                  : `Pack of ${activeDetailRec.units_per_carton || 1} units`
+              }`
+            : ""
+        }
+        onPrev={
+          filteredRecords.length > 1
+            ? () => setSelectedDetailIdx((i) => (i - 1 + filteredRecords.length) % filteredRecords.length)
+            : null
+        }
+        onNext={
+          filteredRecords.length > 1
+            ? () => setSelectedDetailIdx((i) => (i + 1) % filteredRecords.length)
+            : null
+        }
+        positionLabel={
+          activeDetailRec ? `${selectedDetailIdx + 1} / ${filteredRecords.length}` : ""
+        }
+      >
+        {activeDetailRec && (
+          <>
+            <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
+                <div className="text-[11px] font-bold text-slate-500">
+                  {t("reconciliation.colOpening", "Opening")}
+                </div>
+                <div className="text-base font-black text-slate-900 font-mono mt-0.5">
+                  {(activeDetailRec.opening_stock || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
+                <div className="text-[11px] font-bold text-indigo-700">
+                  {t("reconciliation.colApprox", "Book Stock")}
+                </div>
+                <div className="text-base font-black text-indigo-900 font-mono mt-0.5">
+                  {(activeDetailRec.required_stock || 0).toLocaleString()} {t("common.units", "units")}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                <div className="text-[11px] font-bold text-emerald-700">
+                  {t("reconciliation.colSeaArrival", "Sea Arrival")}
+                </div>
+                <div className="text-sm font-black text-emerald-800 font-mono">
+                  +{(activeDetailRec.sea_arrivals_qty || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200">
+                <div className="text-[11px] font-bold text-sky-700">
+                  {t("reconciliation.colAirArrival", "Air Arrival")}
+                </div>
+                <div className="text-sm font-black text-sky-800 font-mono">
+                  +{(activeDetailRec.air_arrivals_qty || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200">
+                <div className="text-[11px] font-bold text-teal-700">
+                  {t("reconciliation.colInternalArrival", "Internal WH Arrivals")}
+                </div>
+                <div className="text-sm font-black text-teal-800 font-mono">
+                  +{(activeDetailRec.internal_arrivals_qty || 0).toLocaleString()}
+                </div>
+              </div>
+              <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                <div className="text-[11px] font-bold text-amber-700">
+                  {t("reconciliation.colTransfers", "Transfers Out")}
+                </div>
+                <div className="text-sm font-black text-amber-800 font-mono">
+                  -{(activeDetailRec.transfers_qty || 0).toLocaleString()}
+                </div>
+              </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 text-xs">
+              <div className="font-bold text-indigo-900 mb-1">
+                {t("common.formulaBreakdown", "Ledger Formula Breakdown")}
+              </div>
+              <div className="font-mono text-indigo-800 break-words">
+                {(activeDetailRec.opening_stock || 0).toLocaleString()} +{" "}
+                {(
+                  (activeDetailRec.sea_arrivals_qty || 0) +
+                  (activeDetailRec.air_arrivals_qty || 0) +
+                  (activeDetailRec.internal_arrivals_qty || 0)
+                ).toLocaleString()}{" "}
+                − {(activeDetailRec.transfers_qty || 0).toLocaleString()} −{" "}
+                {(activeDetailRec.sales_qty || 0).toLocaleString()} ({t("reconciliation.colSalesReadOnly", "Sales")}) ={" "}
+                <strong>{(activeDetailRec.required_stock || 0).toLocaleString()}</strong>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-600">
+                {t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}
+              </div>
+              <FefoExpiryBadges lots={activeDetailRec.expiry_lots} isPt={isPt} showCartons={false} />
+            </div>
+          </>
+        )}
+      </ResponsiveDetailSheet>
     </div>
   );
 }

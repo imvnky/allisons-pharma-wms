@@ -94,7 +94,15 @@ export const translations = {
       "total": "Total",
       "refresh": "Refresh Live Metrics",
       "noResults": "No matching options",
-      "selectOption": "Select an option"
+      "selectOption": "Select an option",
+      "viewDetails": "View Details",
+      "tapForDetails": "Tap card for full breakdown",
+      "filters": "Filters",
+      "applyFilters": "Apply",
+      "resetFilters": "Reset",
+      "previous": "Previous",
+      "next": "Next",
+      "formulaBreakdown": "Ledger Formula Breakdown"
     },
     "nav": {
       "menuTitle": "Navigation",
@@ -1281,7 +1289,15 @@ export const translations = {
       "total": "Total",
       "refresh": "Atualizar Métricas ao Vivo",
       "noResults": "Sem opções correspondentes",
-      "selectOption": "Selecionar uma opção"
+      "selectOption": "Selecionar uma opção",
+      "viewDetails": "Ver Detalhes",
+      "tapForDetails": "Toque no cartão para ver detalhes",
+      "filters": "Filtros",
+      "applyFilters": "Aplicar",
+      "resetFilters": "Limpar",
+      "previous": "Anterior",
+      "next": "Seguinte",
+      "formulaBreakdown": "Detalhe da Fórmula"
     },
     "nav": {
       "menuTitle": "Navegação",

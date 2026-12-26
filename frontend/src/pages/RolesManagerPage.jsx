@@ -518,7 +518,104 @@ export default function RolesManagerPage() {
             </div>
           </div>
 
-          <div className="flex-1 min-h-0 overflow-auto">
+          {/* Mobile & Portrait Tablet User Cards (< 1024px) */}
+          <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {usersList.map((u) => {
+              const isSelf = u.id === user?.id;
+              return (
+                <div
+                  key={`mob-user-${u.id}`}
+                  className={`rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5 ${
+                    !u.is_active ? "opacity-75 bg-slate-50" : ""
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <div
+                        className={`w-8 h-8 rounded-lg font-bold flex items-center justify-center text-xs shrink-0 ${
+                          u.is_active ? "bg-indigo-100 text-indigo-700" : "bg-slate-200 text-slate-500"
+                        }`}
+                      >
+                        {u.full_name ? u.full_name[0] : "U"}
+                      </div>
+                      <div className="min-w-0">
+                        <div className="font-bold text-sm text-slate-900 truncate">{u.full_name}</div>
+                        <div className="text-[11px] font-mono text-slate-400 truncate">@{u.username}</div>
+                      </div>
+                    </div>
+                    {u.is_active ? (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-emerald-50 text-emerald-700 border border-emerald-200 shrink-0">
+                        {t("roles.activeBadge", "Active")}
+                      </span>
+                    ) : (
+                      <span className="px-2 py-0.5 rounded-full text-[10px] font-bold bg-rose-50 text-rose-700 border border-rose-200 shrink-0">
+                        {t("roles.disabledBadge", "Disabled")}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 text-[11px]">
+                    <span className="px-2 py-0.5 rounded-full font-bold bg-indigo-50 text-indigo-700 border border-indigo-200">
+                      {u.role?.name || "Staff"}
+                    </span>
+                    <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 font-semibold">
+                      {u.warehouse?.name || t("roles.nationalHqLabel", "National HQ (All Angola)")}
+                    </span>
+                    {u.must_change_password && (
+                      <span className="px-2 py-0.5 rounded-md bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                        {t("roles.pwdResetRequiredBadge", "Pwd Change Pending")}
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="text-[11px] text-slate-600 truncate">
+                    {u.email ? u.email : t("roles.optionalEmailNotSet", "Optional / Not set")}
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-1.5 pt-2 border-t border-slate-100">
+                    <button
+                      type="button"
+                      onClick={() => openEditUserModal(u)}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-slate-100 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <UserCog className="w-3 h-3" />
+                      <span>{t("roles.editBtn", "Edit")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setActiveUserToReset(u);
+                        setNewPassword("");
+                        setResetReason("");
+                        setForceChangeOnLogin(true);
+                        setCopiedTempPwd(false);
+                        setResetPassModal(true);
+                      }}
+                      className="flex-1 py-1.5 px-2.5 rounded-lg bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 font-bold text-[11px] inline-flex items-center justify-center gap-1 cursor-pointer"
+                    >
+                      <KeyRound className="w-3 h-3" />
+                      <span>{t("roles.emergencyResetBtn", "Reset")}</span>
+                    </button>
+                    <button
+                      type="button"
+                      disabled={isSelf}
+                      onClick={() => handleToggleUserStatus(u)}
+                      className={`py-1.5 px-2.5 rounded-lg font-bold text-[11px] inline-flex items-center justify-center gap-1 border cursor-pointer disabled:opacity-40 ${
+                        u.is_active
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      }`}
+                    >
+                      <Power className="w-3 h-3" />
+                      <span>{u.is_active ? t("roles.disableBtn", "Disable") : t("roles.enableBtn", "Enable")}</span>
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+
+          <div className="hidden lg:block flex-1 min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

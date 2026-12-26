@@ -109,9 +109,9 @@ export default function LoginPage() {
       <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10">
         {/* Brand Header */}
         <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-20 h-20 rounded-2xl bg-white border border-slate-200/90 shadow-md shadow-slate-200/50 p-2.5 mb-3.5 hover:scale-105 transition-transform duration-300">
+          <div className="inline-flex items-center justify-center w-24 h-24 rounded-2xl overflow-hidden shadow-lg shadow-blue-900/15 mb-3.5 hover:scale-105 transition-transform duration-300">
             <img
-              src="/Logo.PNG"
+              src="/app-logo.png"
               alt="Amaldina Logo"
               className="w-full h-full object-contain"
             />

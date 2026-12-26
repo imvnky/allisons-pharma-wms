@@ -249,8 +249,54 @@ export default function SalesExcelUploadModal({
               <span className="text-[11px] text-slate-400 font-mono">{preview.filename}</span>
             </div>
 
-            {/* Preview Table */}
-            <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
+            {/* Mobile Sales Mapping Cards (< 768px) */}
+            <div className="md:hidden flex-1 overflow-y-auto space-y-2.5">
+              {rows.map((r, idx) => (
+                <div
+                  key={`mob-su-${idx}`}
+                  className={`p-3 rounded-xl border space-y-2 text-xs ${
+                    !r.matched_product_id ? "border-amber-300 bg-amber-50/40" : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 break-words">{r.external_name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">POS: {r.external_code || "—"}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-black text-indigo-700">{r.quantity.toLocaleString()}</div>
+                      {r.matched_product_id ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold">
+                          {r.match_type === "MANUAL_MAP" ? t("salesUpload.statusMapped", "Mapped") : t("salesUpload.statusMatched", "Matched")}
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                          {t("salesUpload.statusUnmatched", "Unmatched")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <PortalSelect
+                    value={r.matched_product_id || ""}
+                    onChange={(val) => handleMapProduct(idx, val)}
+                    searchable={true}
+                    menuMinWidth={260}
+                    options={[
+                      { value: "", label: t("salesUpload.skipUnmapped", "-- Skip / Unmapped --") },
+                      ...catalogProducts.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
+                    ]}
+                    className={`w-full px-2.5 py-2 rounded-lg border text-xs font-medium ${
+                      r.matched_product_id
+                        ? "border-slate-200 bg-white text-slate-800"
+                        : "border-amber-300 bg-amber-50 text-amber-900 font-bold"
+                    }`}
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Preview Table (>= 768px) */}
+            <div className="hidden md:block flex-1 overflow-y-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
                   <tr>

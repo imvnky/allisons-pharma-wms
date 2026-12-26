@@ -358,7 +358,71 @@ export default function ApiLogsPage() {
 
       {/* Full Audit Logs Table */}
       <div className="bento-card overflow-hidden">
-        <div className="overflow-auto max-h-[58vh]">
+        {/* Mobile & Portrait Tablet Log Cards (< 1024px) */}
+        <div className="lg:hidden p-3 space-y-2.5 max-h-[65vh] overflow-y-auto">
+          {logs.map((log) => {
+            const reqId = log.request_id || `REQ-${log.id}`;
+            return (
+              <div key={`mob-log-${log.id}`} className="p-3 rounded-xl border border-slate-200 bg-white space-y-2 text-xs">
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="font-mono font-bold text-indigo-700 truncate">
+                      {log.http_method} {log.endpoint || log.message}
+                    </div>
+                    <div className="text-[10px] font-mono text-slate-500 mt-0.5">
+                      {new Date(log.created_at).toLocaleString()} • {reqId}
+                    </div>
+                  </div>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <span
+                      className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
+                        log.level === "ERROR"
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : log.level === "WARNING"
+                          ? "bg-amber-50 text-amber-700 border-amber-200"
+                          : "bg-blue-50 text-blue-700 border-blue-200"
+                      }`}
+                    >
+                      {log.level}
+                    </span>
+                    {log.status_code && (
+                      <span className={`font-mono font-bold ${log.status_code < 300 ? "text-emerald-600" : log.status_code < 500 ? "text-amber-600" : "text-rose-600"}`}>
+                        {log.status_code}
+                      </span>
+                    )}
+                  </div>
+                </div>
+                <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
+                  <span className="font-semibold text-slate-700 truncate">
+                    {log.user_identifier || "Anonymous"} {log.duration_ms ? `• ${log.duration_ms}ms` : ""}
+                  </span>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {log.request_payload && (
+                      <button
+                        type="button"
+                        onClick={() => setActivePayload(log.request_payload)}
+                        className="px-2 py-1 bg-slate-100 text-slate-700 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        Payload
+                      </button>
+                    )}
+                    {log.stack_trace && (
+                      <button
+                        type="button"
+                        onClick={() => setActiveStack(log.stack_trace)}
+                        className="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-md text-[10px] font-bold cursor-pointer"
+                      >
+                        Traceback
+                      </button>
+                    )}
+                  </div>
+                </div>
+              </div>
+            );
+          })}
+        </div>
+
+        <div className="hidden lg:block overflow-auto max-h-[58vh]">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

@@ -6,6 +6,7 @@ import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import PortalSelect from "../components/PortalSelect";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate, formatExpiryMonthYear } from "../components/FefoExpiryBadges";
 import {
   FileBarChart2,
@@ -17,6 +18,7 @@ import {
   Calendar,
   Search,
   RefreshCw,
+  ChevronRight,
   X,
   Lock
 } from "lucide-react";
@@ -41,6 +43,8 @@ export default function ReportsPage() {
   const [viewSheetModal, setViewSheetModal] = useState(null);
   const [loadingSheetId, setLoadingSheetId] = useState(null);
   const [exportingCycleId, setExportingCycleId] = useState(null);
+  const [selectedNetDetail, setSelectedNetDetail] = useState(null);
+  const [selectedSheetItemDetail, setSelectedSheetItemDetail] = useState(null);
 
   // Tab 2: Net Inventory (Annual Closing)
   const [netYear, setNetYear] = useState(currentYear);
@@ -490,7 +494,78 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              <div className="overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              {/* Mobile Physical Inventory Cycle Cards (< 1024px) */}
+              <div className="lg:hidden space-y-2.5">
+                {loadingPhys ? (
+                  <div className="p-6 text-center text-xs text-slate-400 border border-slate-200 rounded-xl">
+                    {t("common.loading", "Loading...")}
+                  </div>
+                ) : !(physData?.cycles?.length) ? (
+                  <div className="p-6 text-center text-xs text-slate-400 border border-slate-200 rounded-xl">
+                    {t("reports.noPhysicalCycles", "No monthly physical inventory reports found for this warehouse.")}
+                  </div>
+                ) : (
+                  physData.cycles.map((c) => (
+                    <div key={`mob-cyc-${c.cycle_id}`} className="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-2.5">
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="font-mono font-black text-sm text-indigo-700">{c.cycle_code}</div>
+                          <div className="text-[11px] font-mono text-slate-500 mt-0.5">
+                            {c.cycle_month} • {formatShortDate(c.period_start_date)} → {formatShortDate(c.period_end_date)}
+                          </div>
+                        </div>
+                        <span
+                          className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                            c.status === "ACTIVE"
+                              ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                              : "bg-slate-100 text-slate-700 border-slate-200"
+                          }`}
+                        >
+                          {c.status}
+                        </span>
+                      </div>
+                      <div className="grid grid-cols-3 gap-1.5 text-center text-[11px] font-mono">
+                        <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <div className="text-[9px] font-sans text-slate-500">{t("reports.colBookTotal", "Book")}</div>
+                          <strong>{(c.total_book_stock || 0).toLocaleString()}</strong>
+                        </div>
+                        <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <div className="text-[9px] font-sans text-slate-500">{t("reports.colPhysicalTotal", "Physical")}</div>
+                          <strong>{(c.total_physical_stock || 0).toLocaleString()}</strong>
+                        </div>
+                        <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                          <div className="text-[9px] font-sans text-slate-500">{t("common.variance", "Variance")}</div>
+                          <strong className={c.total_variance < 0 ? "text-rose-600" : c.total_variance > 0 ? "text-amber-700" : "text-emerald-700"}>
+                            {c.total_variance > 0 ? `+${c.total_variance.toLocaleString()}` : (c.total_variance || 0).toLocaleString()}
+                          </strong>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-2 pt-2 border-t border-slate-100">
+                        <button
+                          type="button"
+                          disabled={loadingSheetId === c.cycle_id}
+                          onClick={() => handleViewCycleSheet(c)}
+                          className="flex-1 py-2 rounded-xl border border-slate-200 bg-white hover:bg-indigo-50 text-slate-700 text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <Eye className="w-3.5 h-3.5" />
+                          <span>{t("reports.viewBtn", "View")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          disabled={exportingCycleId === c.cycle_id}
+                          onClick={() => handleExportCycleExcel(c)}
+                          className="flex-1 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold inline-flex items-center justify-center gap-1 cursor-pointer"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                          <span>{t("common.exportExcel", "Export Excel")}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
@@ -648,7 +723,50 @@ export default function ReportsPage() {
                 </div>
               </div>
 
-              <div className="overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              {/* Mobile & Portrait Tablet Net Inventory Cards (< 1024px) */}
+              <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5">
+                {loadingNet ? (
+                  <div className="col-span-full p-6 text-center text-xs text-slate-400 border border-slate-200 rounded-xl">
+                    {t("common.loading", "Loading...")}
+                  </div>
+                ) : filteredNetItems.length === 0 ? (
+                  <div className="col-span-full p-6 text-center text-xs text-slate-400 border border-slate-200 rounded-xl">
+                    {t("reports.noNetItems", "No products found for the selected filter.")}
+                  </div>
+                ) : (
+                  filteredNetItems.map((it) => (
+                    <button
+                      key={`mob-net-${it.product_id}`}
+                      type="button"
+                      onClick={() => setSelectedNetDetail(it)}
+                      className="p-3.5 rounded-2xl border border-slate-200 bg-white text-left space-y-2 hover:border-indigo-300 cursor-pointer w-full"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-sm font-black text-slate-900 break-words">{it.product_name}</div>
+                          <div className="text-[11px] font-mono text-indigo-700 truncate mt-0.5">
+                            {it.sku} • <span className="font-sans text-slate-500">{it.category}</span>
+                          </div>
+                        </div>
+                        <div className="text-right shrink-0">
+                          <div className="text-[10px] font-bold text-slate-400 uppercase">{t("reports.colClosingUnits", "Closing")}</div>
+                          <div className="text-base font-black font-mono text-indigo-700">
+                            {(it.closing_units || 0).toLocaleString()}
+                          </div>
+                        </div>
+                      </div>
+                      {Array.isArray(it.expiry_lots) && it.expiry_lots.length > 0 && (
+                        <div className="pt-1.5 border-t border-slate-100 flex items-center justify-between gap-2">
+                          <FefoExpiryBadges lots={it.expiry_lots.slice(0, 2)} isPt={isPt} showCartons={false} />
+                          <ChevronRight className="w-4 h-4 text-slate-400 shrink-0" />
+                        </div>
+                      )}
+                    </button>
+                  ))
+                )}
+              </div>
+
+              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
@@ -747,7 +865,35 @@ export default function ReportsPage() {
               </button>
             </div>
 
-            <div className="overflow-auto border border-slate-200 rounded-xl flex-1">
+            {/* Mobile Sheet Cards (< 1024px) inside View Modal */}
+            <div className="lg:hidden overflow-y-auto space-y-2 flex-1">
+              {(viewSheetModal.items || []).map((it) => (
+                <button
+                  key={`mob-sh-${it.item_id}`}
+                  type="button"
+                  onClick={() => setSelectedSheetItemDetail(it)}
+                  className="w-full text-left p-3 rounded-xl border border-slate-200 bg-white space-y-1.5 hover:border-indigo-300 cursor-pointer"
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="text-xs font-black text-slate-900 break-words">{it.product_name}</div>
+                      <div className="text-[10px] font-mono text-slate-400">{it.sku}</div>
+                    </div>
+                    <span className={`px-2 py-0.5 rounded-full text-[11px] font-black font-mono shrink-0 ${
+                      it.variance < 0 ? "bg-rose-50 text-rose-700" : it.variance > 0 ? "bg-amber-50 text-amber-700" : "bg-emerald-50 text-emerald-700"
+                    }`}>
+                      {it.variance > 0 ? `+${it.variance}` : it.variance}
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono text-slate-600 pt-1 border-t border-slate-100">
+                    <span>{t("reports.colBookTotal", "Book")}: <b>{(it.book_stock || 0).toLocaleString()}</b> • {t("reports.colPhysicalTotal", "Phys")}: <b>{(it.physical_stock || 0).toLocaleString()}</b></span>
+                    <ChevronRight className="w-3.5 h-3.5 text-indigo-500" />
+                  </div>
+                </button>
+              ))}
+            </div>
+
+            <div className="hidden lg:block overflow-auto border border-slate-200 rounded-xl flex-1">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 bg-slate-100 z-10">
                   <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
@@ -821,6 +967,63 @@ export default function ReportsPage() {
         </div>,
         document.body
       )}
+
+      {/* Net Inventory SKU Detail Sheet */}
+      <ResponsiveDetailSheet
+        isOpen={Boolean(selectedNetDetail)}
+        onClose={() => setSelectedNetDetail(null)}
+        title={selectedNetDetail?.product_name || ""}
+        subtitle={selectedNetDetail ? `${selectedNetDetail.sku} • ${selectedNetDetail.category}` : ""}
+      >
+        {selectedNetDetail && (
+          <>
+            <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+              <span className="text-xs font-bold text-indigo-800">{t("reports.colClosingUnits", "Closing Quantity (Units)")}</span>
+              <span className="text-xl font-black font-mono text-indigo-950">
+                {(selectedNetDetail.closing_units || 0).toLocaleString()} {t("common.units", "units")}
+              </span>
+            </div>
+            <div className="space-y-1.5">
+              <div className="text-xs font-bold text-slate-600">{t("reports.colFefoExpiry", "Expiry Breakdown (FEFO Qty)")}</div>
+              <FefoExpiryBadges lots={selectedNetDetail.expiry_lots} isPt={isPt} showCartons={false} />
+            </div>
+          </>
+        )}
+      </ResponsiveDetailSheet>
+
+      {/* Archived Monthly Sheet Item Detail Sheet */}
+      <ResponsiveDetailSheet
+        isOpen={Boolean(selectedSheetItemDetail)}
+        onClose={() => setSelectedSheetItemDetail(null)}
+        title={selectedSheetItemDetail?.product_name || ""}
+        subtitle={selectedSheetItemDetail?.sku || ""}
+        zIndexClass="z-[10006]"
+      >
+        {selectedSheetItemDetail && (
+          <div className="grid grid-cols-2 gap-2 text-xs font-mono">
+            <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[10px] font-sans text-slate-500">{isPt ? "Inicial" : "Opening"}</div>
+              <strong>{(selectedSheetItemDetail.opening_stock || 0).toLocaleString()}</strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-emerald-50 border border-emerald-200 text-emerald-800">
+              <div className="text-[10px] font-sans">{isPt ? "Mar / Ar / Ent." : "Sea / Air / Int."}</div>
+              <strong>+{selectedSheetItemDetail.sea_arrivals_qty || 0} / +{selectedSheetItemDetail.air_arrivals_qty || 0} / +{selectedSheetItemDetail.internal_arrivals_qty || 0}</strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-amber-800">
+              <div className="text-[10px] font-sans">{isPt ? "Saídas / Vendas" : "Out / Sales"}</div>
+              <strong>-{selectedSheetItemDetail.transfers_qty || 0} / {selectedSheetItemDetail.sales_qty || 0}</strong>
+            </div>
+            <div className="p-2.5 rounded-xl bg-indigo-50 border border-indigo-200 text-indigo-900">
+              <div className="text-[10px] font-sans">{t("reports.colBookTotal", "Book")} → {t("reports.colPhysicalTotal", "Physical")}</div>
+              <strong>{(selectedSheetItemDetail.book_stock || 0).toLocaleString()} → {(selectedSheetItemDetail.physical_stock || 0).toLocaleString()}</strong>
+            </div>
+            <div className="col-span-2 p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+              <div className="text-[10px] font-sans text-slate-500 mb-1">Ctn: {selectedSheetItemDetail.carton_count} • Loose: {selectedSheetItemDetail.loose_count} • Disp: {selectedSheetItemDetail.display_count}</div>
+              <div>{t("common.variance", "Variance")}: <strong>{selectedSheetItemDetail.variance > 0 ? `+${selectedSheetItemDetail.variance}` : selectedSheetItemDetail.variance}</strong></div>
+            </div>
+          </div>
+        )}
+      </ResponsiveDetailSheet>
     </div>
   );
 }

@@ -225,7 +225,7 @@ export default function DashboardPage({ setCurrentView }) {
     salesList.length > 0 && salesList.every((s) => Boolean(s.uploaded));
 
   return (
-    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Banner & Quick Controls */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>
@@ -272,11 +272,11 @@ export default function DashboardPage({ setCurrentView }) {
         </div>
       </div>
 
-      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-4 lg:space-y-6 pr-0.5">
         {/* 4 Core KPI Summary Cards */}
-        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 lg:gap-4">
           {/* KPI 1: Physical Stock Counted */}
-          <div className="bento-card p-5 flex flex-col justify-between">
+          <div className="bento-card p-4 sm:p-5 flex flex-col justify-between">
             <div className="flex items-center justify-between">
               <span className="text-xs font-bold text-slate-500 uppercase tracking-wider">
                 {t("dashboard.physicalStockCounted", "Physical Stock Counted")}
@@ -887,7 +887,62 @@ export default function DashboardPage({ setCurrentView }) {
               )}
             </div>
 
-            <div className="overflow-auto max-h-[320px] border border-slate-200 rounded-xl">
+            {/* Mobile Stock Runway Cards (< 768px) */}
+            <div className="md:hidden space-y-2 max-h-[420px] overflow-y-auto pr-0.5">
+              {visibleRunwayRows.length === 0 ? (
+                <div className="py-6 text-center text-xs text-slate-400 border border-slate-200 rounded-xl bg-slate-50">
+                  {t("dashboard.noRunwayItems", "No products match the selected filter.")}
+                </div>
+              ) : (
+                visibleRunwayRows.map((item) => {
+                  const tier = item.runway_tier || "NO_MOVEMENT";
+                  const badgeCls =
+                    tier === "CRITICAL_7D"
+                      ? "bg-rose-50 text-rose-700 border-rose-300"
+                      : tier === "WATCH_15D"
+                      ? "bg-orange-50 text-orange-700 border-orange-300"
+                      : tier === "HEALTHY"
+                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                      : "bg-slate-50 text-slate-500 border-slate-200";
+                  return (
+                    <div
+                      key={`mob-${item.warehouse_id || "HQ"}-${item.product_id}`}
+                      className="p-3 rounded-xl border border-slate-200 bg-white space-y-2"
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-black text-slate-900 break-words">
+                            {item.product_name}
+                          </div>
+                          <div className="text-[11px] font-mono text-indigo-700 truncate">
+                            {item.sku} • <span className="font-sans text-slate-400">{item.category}</span>
+                          </div>
+                        </div>
+                        <span className={`px-2 py-0.5 rounded-full font-mono text-[11px] font-black border shrink-0 ${badgeCls}`}>
+                          {item.days_remaining !== null && item.days_remaining !== undefined
+                            ? `~${item.days_remaining} ${t("dashboard.daysLeftLabel", "days")}`
+                            : "—"}
+                        </span>
+                      </div>
+                      <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px] font-mono">
+                        <span className="text-slate-600">
+                          {t("dashboard.remainingCol", "Remaining")}:{" "}
+                          <strong className="text-slate-900">{(item.remaining_units || 0).toLocaleString()}</strong>
+                        </span>
+                        <span className="text-slate-600">
+                          {item.avg_daily_sales > 0
+                            ? `${Number(item.avg_daily_sales).toLocaleString(undefined, { maximumFractionDigits: 1 })} ${t("dashboard.perDayUnit", "/ day")} (${item.sales_days_count}d)`
+                            : t("dashboard.noMovement", "No movement")}
+                        </span>
+                      </div>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+
+            {/* Desktop/Tablet Stock Runway Table (>= 768px) */}
+            <div className="hidden md:block overflow-auto max-h-[320px] border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-500 uppercase tracking-wider">

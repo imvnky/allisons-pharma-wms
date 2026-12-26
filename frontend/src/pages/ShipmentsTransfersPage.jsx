@@ -1494,7 +1494,7 @@ export default function ShipmentsTransfersPage() {
   }
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {viewMode === "hub" && (
       <div className={viewTransferModal || viewArrivalModal || deleteArrivalModal ? "flex flex-col gap-5 lg:flex-1 lg:min-h-0 no-print" : "flex flex-col gap-5 lg:flex-1 lg:min-h-0"}>
       {/* Top Header */}
@@ -1669,7 +1669,109 @@ export default function ShipmentsTransfersPage() {
             </div>
           </div>
 
-          <div className="overflow-auto max-h-[58vh]">
+          {/* Mobile & Portrait Tablet Arrival Cards (< 1024px) */}
+          <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredArrivals.length === 0 ? (
+              <div className="col-span-full py-8 text-center text-xs text-slate-400">
+                {t("shipments.noArrivals", "No shipment arrivals recorded yet. Click \"Add Shipment Arrival\" to log new cargo.")}
+              </div>
+            ) : (
+              filteredArrivals.map((a) => {
+                const isDeleted = Boolean(a.is_deleted);
+                const isEdited = Boolean(a.is_edited);
+                const isAir = formatFreightMode(a.freight_type, a.arrival_type) === "Air";
+                return (
+                  <div
+                    key={`mob-arr-${a.id}`}
+                    onClick={() => setViewArrivalModal(a)}
+                    className={`rounded-2xl border border-slate-200 p-3.5 space-y-2.5 cursor-pointer transition-colors ${
+                      isDeleted ? "bg-slate-50 opacity-65" : "bg-white hover:border-indigo-300 shadow-xs"
+                    }`}
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <span className={`font-mono font-black text-sm text-indigo-700 ${isDeleted ? "line-through text-slate-500" : ""}`}>
+                            {a.shipment_number || a.arrival_number}
+                          </span>
+                          <span className={`px-1.5 py-0.5 rounded-md border inline-flex items-center gap-1 text-[10px] font-bold ${
+                            isAir ? "bg-sky-50 text-sky-700 border-sky-200" : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          }`}>
+                            {isAir ? <Plane className="w-3 h-3" /> : <Ship className="w-3 h-3" />}
+                            <span>{isAir ? "Air" : "SEA"}</span>
+                          </span>
+                          {isAllScope && a.warehouse_name && (
+                            <span className="px-1.5 py-0.5 rounded bg-slate-100 text-slate-600 border border-slate-200 text-[10px] font-bold">
+                              {a.warehouse_name.split(" ")[0]}
+                            </span>
+                          )}
+                          {isEdited && !isDeleted && (
+                            <span className="px-1.5 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-300 text-[9px] font-black uppercase">
+                              {t("shipments.audit.editedBadge", "Edited")}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 truncate">
+                          {a.received_date} • {a.container_number || "N/A"} • BL: {a.tracking_bl_number}
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full border text-[10px] font-bold shrink-0 ${
+                          isDeleted
+                            ? "bg-rose-50 text-rose-700 border-rose-200"
+                            : "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        }`}
+                      >
+                        {isDeleted ? t("shipments.audit.deletedBadge", "DELETED") : t("shipments.statusVerified", "VERIFIED")}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                        <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold">
+                          {a.total_cartons?.toLocaleString() || 0} ctns
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-emerald-50 text-emerald-700 font-black">
+                          {a.total_units?.toLocaleString() || 0} u
+                        </span>
+                        {!isDeleted && (a.total_shortage_units || 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 font-bold text-[10px]">
+                            -{a.total_shortage_units.toLocaleString()}
+                          </span>
+                        )}
+                        {!isDeleted && (a.total_surplus_units || 0) > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 font-bold text-[10px]">
+                            +{a.total_surplus_units.toLocaleString()}
+                          </span>
+                        )}
+                      </div>
+                      {isSuperAdmin && !isDeleted && (
+                        <div className="flex items-center gap-1.5 shrink-0" onClick={(e) => e.stopPropagation()}>
+                          <button
+                            type="button"
+                            onClick={() => openEditArrivalPage(a)}
+                            className="px-2 py-1 rounded-lg border border-slate-200 text-amber-700 bg-amber-50 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Edit2 className="w-3 h-3" />
+                            <span>{t("common.edit", "Edit")}</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => openDeleteArrivalModal(a)}
+                            className="p-1.5 rounded-lg border border-rose-200 text-rose-700 bg-rose-50 cursor-pointer"
+                          >
+                            <Trash2 className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden lg:block overflow-auto max-h-[58vh]">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
@@ -1922,7 +2024,139 @@ export default function ShipmentsTransfersPage() {
             </div>
           </div>
 
-          <div className="overflow-auto max-h-[58vh]">
+          {/* Mobile & Portrait Tablet Transfer Cards (< 1024px) */}
+          <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredTransfers.length === 0 ? (
+              <div className="col-span-full py-8 text-center text-xs text-slate-400">
+                {t("shipments.noTransfers", "No inter-warehouse transfers recorded yet. Click \"Create Transfer\" to dispatch stock.")}
+              </div>
+            ) : (
+              filteredTransfers.map((trf) => {
+                const showAsIncoming = isAllScope ? trf.status === "APPROVED" : Boolean(trf.is_incoming);
+                const canEdit =
+                  trf.status === "IN_TRANSIT" &&
+                  (isSuperAdmin ||
+                    (user?.role?.code === "SUPERVISOR" &&
+                      trf.from_warehouse_id === (user?.warehouse?.id ?? user?.warehouse_id)));
+                const canApprove =
+                  (trf.is_incoming ||
+                    (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) &&
+                      (isAllScope || trf.to_warehouse_id === activeWarehouse?.id))) &&
+                  trf.status === "IN_TRANSIT";
+                return (
+                  <div
+                    key={`mob-trf-${trf.id}`}
+                    className="rounded-2xl border border-slate-200 bg-white p-3.5 space-y-2.5 shadow-xs"
+                  >
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1 space-y-1">
+                        <div className="flex items-center gap-1.5 flex-wrap">
+                          <button
+                            type="button"
+                            onClick={() => setViewTransferModal(trf)}
+                            className="font-mono font-black text-sm text-indigo-700 hover:underline cursor-pointer"
+                          >
+                            {trf.transfer_number}
+                          </button>
+                          <span className="text-xs font-bold text-slate-900 inline-flex items-center gap-1">
+                            <span>{(trf.from_warehouse_name || "").split(" ")[0]}</span>
+                            <ArrowRight className="w-3 h-3 text-slate-400" />
+                            <span className="text-indigo-600">{(trf.to_warehouse_name || "").split(" ")[0]}</span>
+                          </span>
+                          {(!isAllScope || transferDirFilter !== "all") && (
+                            <span
+                              className={`px-1.5 py-0.5 rounded text-[9px] font-black uppercase border ${
+                                showAsIncoming
+                                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                                  : "bg-amber-50 text-amber-800 border-amber-200"
+                              }`}
+                            >
+                              {showAsIncoming ? (isPt ? "CHEGADA" : "ARRIVAL") : isPt ? "SAÍDA" : "TRANSFER"}
+                            </span>
+                          )}
+                        </div>
+                        <div className="text-[11px] font-mono text-slate-500 truncate">
+                          {trf.transfer_date} {trf.lot_size ? `• Lot ${trf.lot_size}` : ""} • {trf.driver_name} ({trf.vehicle_plate})
+                        </div>
+                      </div>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                          trf.status === "APPROVED"
+                            ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                            : "bg-amber-50 text-amber-700 border-amber-200"
+                        }`}
+                      >
+                        {formatTransferStatusLabel(trf.status || "IN_TRANSIT")}
+                      </span>
+                    </div>
+
+                    <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-100 text-xs">
+                      <div className="flex flex-wrap items-center gap-1.5 font-mono">
+                        <span className="px-2 py-0.5 rounded-lg bg-slate-100 text-slate-700 font-bold">
+                          {trf.total_cartons?.toLocaleString() || 0} {isPt ? "cxs" : "ctns"}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 font-black">
+                          {trf.total_units?.toLocaleString() || 0} u
+                        </span>
+                        {trf.status === "APPROVED" && trf.verification_status === "DISCREPANCY" && (
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-black bg-rose-50 text-rose-700 border border-rose-200">
+                            {t("shipments.approveModal.discrepancyPill", "Discrepancy")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex flex-wrap items-center gap-1.5">
+                        <button
+                          type="button"
+                          onClick={() => setViewTransferModal(trf)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-700 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Printer className="w-3 h-3 text-indigo-600" />
+                          <span>{t("common.printNote", "Print Note")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => downloadTransferNotePdf(trf, extractDestinationBranch(trf.to_warehouse_name), language)}
+                          className="p-1.5 rounded-lg border border-slate-200 text-rose-700 cursor-pointer"
+                          title="PDF"
+                        >
+                          <Download className="w-3.5 h-3.5" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => exportTransferManifestToExcel(trf)}
+                          className="p-1.5 rounded-lg border border-slate-200 text-emerald-700 cursor-pointer"
+                          title="Excel"
+                        >
+                          <FileSpreadsheet className="w-3.5 h-3.5" />
+                        </button>
+                        {canEdit && (
+                          <button
+                            type="button"
+                            onClick={() => openEditTransferPage(trf)}
+                            className="px-2 py-1 rounded-lg border border-amber-200 text-amber-700 bg-amber-50 text-[11px] font-bold cursor-pointer"
+                          >
+                            <Edit2 className="w-3 h-3" />
+                          </button>
+                        )}
+                        {canApprove && (
+                          <button
+                            type="button"
+                            onClick={() => openVerifyTransferModal(trf)}
+                            className="px-2.5 py-1 rounded-lg bg-emerald-600 text-white text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                          >
+                            <Check className="w-3 h-3" />
+                            <span>{t("shipments.verifyApproveBtn", "Verify & Approve")}</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })
+            )}
+          </div>
+
+          <div className="hidden lg:block overflow-auto max-h-[58vh]">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
@@ -3287,11 +3521,11 @@ export default function ShipmentsTransfersPage() {
         return createPortal(
           <div
             onClick={() => setViewTransferModal(null)}
-            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto print-modal-backdrop"
+            className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 z-[9990] overflow-y-auto print-modal-backdrop"
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="bento-card relative max-w-3xl w-full p-6 sm:p-8 space-y-5 my-auto print-portrait-card bg-white shadow-2xl"
+              className="bento-card relative max-w-3xl w-full p-4 sm:p-8 space-y-4 sm:space-y-5 my-auto print-portrait-card bg-white shadow-2xl"
             >
               {/* Action Bar (Hidden on print) */}
               <div className="space-y-3 border-b border-slate-100 pb-4 no-print">
@@ -3342,7 +3576,8 @@ export default function ShipmentsTransfersPage() {
               </div>
 
               {/* PRINTABLE PHYSICAL DOCUMENT BODY (Strict PT when isPt, matching sample paper) */}
-              <div className="text-slate-900 font-sans print:p-0 border-2 border-slate-900">
+              <div className="overflow-x-auto print:overflow-visible -mx-1 px-1 pb-1">
+              <div className="text-slate-900 font-sans print:p-0 border-2 border-slate-900 min-w-[560px] sm:min-w-0">
                 {/* Top Split Header Box */}
                 <div className="grid grid-cols-12 border-b-2 border-slate-900">
                   <div className="col-span-7 p-3.5 border-r-2 border-slate-900 flex items-start gap-3">
@@ -3396,7 +3631,7 @@ export default function ShipmentsTransfersPage() {
                 </div>
 
                 {/* Logistics Sub-strip */}
-                <div className="grid grid-cols-2 sm:grid-cols-4 border-b border-slate-900 bg-slate-50 text-[10px]">
+                <div className="grid grid-cols-4 border-b border-slate-900 bg-slate-50 text-[10px]">
                   <div className="px-2.5 py-1.5 border-r border-slate-400">
                     <span className="font-bold text-slate-600">{isPt ? "Origem: " : "Origin: "}</span>
                     <span className="font-bold text-slate-900">{extractDestinationBranch(viewTransferModal.from_warehouse_name)}</span>
@@ -3551,6 +3786,7 @@ export default function ShipmentsTransfersPage() {
                   </div>
                 </div>
               </div>
+              </div>
 
               {/* Receipt Verification Audit Summary (Shown when APPROVED, excluded from paper print) */}
               {viewTransferModal.status === "APPROVED" && (
@@ -3653,16 +3889,16 @@ export default function ShipmentsTransfersPage() {
       {viewArrivalModal && createPortal(
         <div
           onClick={() => setViewArrivalModal(null)}
-          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-4 z-[9990] overflow-y-auto"
+          className="fixed inset-0 bg-slate-900/60 backdrop-blur-xs flex items-start sm:items-center justify-center p-3 sm:p-4 z-[9990] overflow-y-auto"
         >
           <div
             onClick={(e) => e.stopPropagation()}
-            className="bento-card max-w-4xl w-full p-6 sm:p-8 space-y-5 my-auto bg-white shadow-2xl"
+            className="bento-card max-w-4xl w-full p-4 sm:p-8 space-y-4 sm:space-y-5 my-auto bg-white shadow-2xl"
           >
-            <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
-              <div className="flex items-center gap-2">
-                <Ship className="w-5 h-5 text-emerald-600" />
-                <div>
+            <div className="flex items-start justify-between gap-3 border-b border-slate-100 pb-3">
+              <div className="flex items-start gap-2.5 min-w-0 flex-1">
+                <Ship className="w-5 h-5 text-emerald-600 shrink-0 mt-0.5" />
+                <div className="min-w-0 flex-1">
                   <h3 className="text-base font-bold text-slate-900 flex items-center gap-2 flex-wrap">
                     <span>
                       {t("shipments.modalArrival.manifestHeader", "Shipment Arrival Manifest")} — {viewArrivalModal.shipment_number || viewArrivalModal.arrival_number}
@@ -3683,15 +3919,14 @@ export default function ShipmentsTransfersPage() {
                   </p>
                 </div>
               </div>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setViewArrivalModal(null)}
-                  className="p-1.5 rounded-xl text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  <X className="w-4 h-4" />
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={() => setViewArrivalModal(null)}
+                aria-label="Close"
+                className="p-1.5 -mt-1 -mr-1 rounded-xl text-slate-400 hover:text-slate-700 hover:bg-slate-100 cursor-pointer shrink-0 transition-colors"
+              >
+                <X className="w-5 h-5" />
+              </button>
             </div>
 
             {/* Governance Trail Info (if Edited or Deleted) */}
@@ -3746,8 +3981,40 @@ export default function ShipmentsTransfersPage() {
               </div>
             </div>
 
-            {/* Manifest Items Table */}
-            <div className="border border-slate-200 rounded-xl overflow-x-auto">
+            {/* Mobile Manifest Item Cards (< 768px) */}
+            <div className="md:hidden space-y-2">
+              {(viewArrivalModal.items || []).map((it, idx) => (
+                <div key={`m-arr-it-${idx}`} className="p-3 rounded-xl border border-slate-200 bg-slate-50/60 space-y-1.5 text-xs">
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 break-words">
+                        {idx + 1}. {it.product_name}
+                      </div>
+                      <div className="text-[10px] font-mono text-slate-500">
+                        {it.sku} • {it.packaging}/{isPt ? "cx" : "ctn"} • Bat: {it.batch_number || "—"} • Exp: {formatExpiryMonthYear(it.expiry_date)}
+                      </div>
+                    </div>
+                    <span className="font-mono font-black text-emerald-700 shrink-0">
+                      {it.units_received?.toLocaleString() || 0} u
+                    </span>
+                  </div>
+                  <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-slate-200/70">
+                    <span>Manifest: {it.total_cartons} • Recv: <strong>{it.cartons_received} ctn</strong></span>
+                    {(it.shortage_units || 0) > 0 ? (
+                      <span className="text-rose-600 font-bold">-{it.shortage_units}</span>
+                    ) : (it.surplus_units || 0) > 0 ? (
+                      <span className="text-emerald-600 font-bold">+{it.surplus_units}</span>
+                    ) : (
+                      <span className="text-slate-400">0 var</span>
+                    )}
+                  </div>
+                  {it.remarks && <div className="text-[10px] text-slate-600">{it.remarks}</div>}
+                </div>
+              ))}
+            </div>
+
+            {/* Manifest Items Table (>= 768px) */}
+            <div className="hidden md:block border border-slate-200 rounded-xl overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="bg-slate-50 text-slate-700 font-bold text-[11px] uppercase">
                   <tr>
@@ -4017,8 +4284,103 @@ export default function ShipmentsTransfersPage() {
               </div>
             </div>
 
-            {/* Line Items Verification Table (Sent vs. Approver Physical Count) */}
-            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+            {/* Mobile Verification Cards (< 768px) */}
+            <div className="md:hidden space-y-2.5">
+              {[
+                ...(reviewTransferModal.items || []).map((it) => ({ ...it, _isGift: false })),
+                ...(reviewTransferModal.gift_items || []).map((g) => ({ ...g, _isGift: true })),
+              ].map((row, idx) => {
+                const inp = verifyItemInputs[row.id] || { received_cartons: "", received_loose_qty: "" };
+                const hasInputs = inp.received_cartons !== "" || inp.received_loose_qty !== "";
+                const rc = inp.received_cartons === "" ? 0 : (parseInt(inp.received_cartons, 10) || 0);
+                const rl = inp.received_loose_qty === "" ? 0 : (parseInt(inp.received_loose_qty, 10) || 0);
+                const pack = Math.max(1, parseInt(row.carton_packing, 10) || 1);
+                const recUnits = row._isGift ? rc + rl : rc * pack + rl;
+                const sentUnits = parseInt(row.dispatched_qty, 10) || 0;
+                const diff = recUnits - sentUnits;
+                return (
+                  <div key={`m-ver-${row.id || idx}`} className="p-3 rounded-xl border border-slate-200 bg-white space-y-2 text-xs">
+                    <div className="flex items-start justify-between gap-2">
+                      <div className="min-w-0 flex-1">
+                        <div className="font-bold text-slate-900">
+                          {idx + 1}. {row.product_name || row.custom_item_name || "Item"}
+                        </div>
+                        <div className="text-[10px] font-mono text-slate-500">
+                          {row._isGift ? t("shipments.approveModal.itemTypeGift", "Gift Article") : `${pack}/ctn • Exp ${formatExpiryMonthYear(row.expiry_date)}`}
+                        </div>
+                      </div>
+                      {!hasInputs ? (
+                        <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-500 border border-slate-200 text-[10px] font-bold shrink-0">
+                          {t("shipments.approveModal.pendingCheckPill", "Enter Count")}
+                        </span>
+                      ) : diff === 0 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-black shrink-0">
+                          {t("shipments.approveModal.matchedPill", "Verified Match")}
+                        </span>
+                      ) : diff < 0 ? (
+                        <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-black shrink-0">
+                          {diff}
+                        </span>
+                      ) : (
+                        <span className="px-2 py-0.5 rounded-full bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-black shrink-0">
+                          +{diff}
+                        </span>
+                      )}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-600">
+                      {t("shipments.approveModal.sentCol", "Sent")}: <strong>{row.cartons_dispatched ?? 0} ctn • {row.sent_loose_qty ?? 0} loose ({sentUnits.toLocaleString()} un)</strong>
+                    </div>
+                    <div className="grid grid-cols-2 gap-2">
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                          {t("shipments.approveModal.verifiedCartonsCol", "Verified Ctns *")}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Ctn"
+                          value={inp.received_cartons}
+                          onChange={(e) =>
+                            setVerifyItemInputs((prev) => ({
+                              ...prev,
+                              [row.id]: {
+                                ...(prev[row.id] || { received_cartons: "", received_loose_qty: "" }),
+                                received_cartons: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full px-2.5 py-2 border border-indigo-200 rounded-lg text-center font-mono font-bold bg-white"
+                        />
+                      </div>
+                      <div>
+                        <label className="block text-[10px] font-bold text-slate-500 mb-0.5">
+                          {t("shipments.approveModal.verifiedLooseCol", "Verified Loose *")}
+                        </label>
+                        <input
+                          type="number"
+                          min="0"
+                          placeholder="Loose"
+                          value={inp.received_loose_qty}
+                          onChange={(e) =>
+                            setVerifyItemInputs((prev) => ({
+                              ...prev,
+                              [row.id]: {
+                                ...(prev[row.id] || { received_cartons: "", received_loose_qty: "" }),
+                                received_loose_qty: e.target.value,
+                              },
+                            }))
+                          }
+                          className="w-full px-2.5 py-2 border border-indigo-200 rounded-lg text-center font-mono font-bold bg-white"
+                        />
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+
+            {/* Line Items Verification Table (Sent vs. Approver Physical Count, >= 768px) */}
+            <div className="hidden md:block overflow-x-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
                   <tr className="bg-slate-100 border-b border-slate-200 text-slate-600 font-bold uppercase text-[10px]">

@@ -570,8 +570,33 @@ export default function OpeningStockSetupPage() {
             </div>
           )}
 
-          {/* Table */}
-          <div className="lg:flex-1 lg:min-h-0 overflow-auto">
+          {/* Mobile & Portrait Tablet Direct-Entry Cards (< 1024px) */}
+          <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredItems.map((row) => (
+              <div key={`mob-os-${row.product_id}`} className="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 leading-snug break-words">{row.product_name}</div>
+                  <div className="text-[11px] font-mono font-bold text-indigo-700 mt-0.5">{row.sku}</div>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                  <label className="text-[11px] font-bold text-slate-600">
+                    {t("openingStock.totalOpeningUnits", "Total Opening Units")}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={isLocked}
+                    value={row.total_units}
+                    onChange={(e) => updateRowField(row.product_id, "total_units", e.target.value)}
+                    className="w-32 px-3 py-2 border border-indigo-200 rounded-xl text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-sm"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (>= 1024px) */}
+          <div className="hidden lg:block lg:flex-1 lg:min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
