@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from "react";
 import PortalSelect from "./PortalSelect";
+import { useLanguage } from "../context/LanguageContext";
 
 const URGENCY_STYLES = {
   EXPIRED: "bg-rose-100 text-rose-800 border-rose-300",
@@ -46,6 +47,8 @@ export function MonthYearInput({
   highlightRequired = false,
   className = "",
 }) {
+  const { language } = useLanguage();
+  const isPt = language === "pt";
   const normalized = toYearMonthValue(value);
   const [selYear, setSelYear] = useState(normalized ? normalized.slice(0, 4) : "");
   const [selMonth, setSelMonth] = useState(normalized ? normalized.slice(5, 7) : "");
