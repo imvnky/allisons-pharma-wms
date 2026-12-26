@@ -713,6 +713,14 @@ def get_warehouse_active_lots(
     return {"warehouse_id": wh_id, "lots_by_product": fefo_map}
 
 
+def _transfer_sort_key(t: Transfer):
+    num_str = (t.transfer_number or "").strip()
+    parts = num_str.split("/")
+    if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
+        return (0, int(parts[1].strip()), int(parts[0].strip()), t.dispatched_at or datetime.min, t.id)
+    return (1, 9999, 999999, t.dispatched_at or datetime.min, t.id)
+
+
 @router.get("/transfers")
 def list_transfers(
     month: Optional[str] = Query(None, description="Optional YYYY-MM filter"),
@@ -746,7 +754,7 @@ def list_transfers(
             func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) < end_d,
         )
 
-    transfers = query.order_by(Transfer.dispatched_at.asc(), Transfer.id.asc()).all()
+    transfers = sorted(query.all(), key=_transfer_sort_key)
     return [_serialize_transfer(t, viewer_wh_id) for t in transfers]
 
 
