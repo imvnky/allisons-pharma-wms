@@ -189,7 +189,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           <button
             type="button"
             onClick={onToggleMobileNav}
-            aria-label="Toggle Menu"
+            aria-label={language === "pt" ? "Abrir Menu" : "Toggle Menu"}
             className="lg:hidden p-1.5 sm:p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 shrink-0 cursor-pointer"
           >
             <Menu className="w-4 h-4" />
@@ -245,7 +245,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
         <button
           onClick={() => setShowTrackerModal(true)}
           className="lg:hidden p-1.5 sm:p-2 rounded-xl bg-slate-50 border border-slate-200 text-slate-600 cursor-pointer"
-          title="Track Activity ID"
+          title={language === "pt" ? "Rastrear ID de Atividade" : "Track Activity ID"}
         >
           <Search className="w-4 h-4" />
         </button>
@@ -495,7 +495,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
                         </span>
                         <button
                           onClick={() => copyToClipboard(item.reference_id, `${idx}-ref`)}
-                          title="Copy Identifier"
+                          title={language === "pt" ? "Copiar Identificador" : "Copy Identifier"}
                           className="px-2 py-0.5 rounded-md bg-white hover:bg-slate-100 border border-slate-200 text-slate-600 font-mono text-[10px] font-bold flex items-center gap-1 cursor-pointer transition-colors"
                         >
                           <span>{item.reference_id}</span>

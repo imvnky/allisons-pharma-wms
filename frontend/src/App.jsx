@@ -1,6 +1,6 @@
 import React, { useState, useEffect } from "react";
 import { AuthProvider, useAuth } from "./context/AuthContext";
-import { LanguageProvider } from "./context/LanguageContext";
+import { LanguageProvider, useLanguage } from "./context/LanguageContext";
 import { DialogProvider } from "./context/DialogContext";
 import Navbar from "./components/Navbar";
 import Sidebar from "./components/Sidebar";
@@ -26,6 +26,7 @@ function MainApp() {
   const [currentView, setCurrentView] = useState("dashboard");
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const { user, loading } = useAuth();
+  const { language } = useLanguage();
   const isCountingStaffOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
 
   useEffect(() => {
@@ -46,7 +47,9 @@ function MainApp() {
           </div>
           <div className="w-7 h-7 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto shadow-xs"></div>
           <div className="text-slate-600 font-semibold tracking-wide">
-            Connecting to Amaldina • Alisons WMS Portal...
+            {language === "pt"
+              ? "A ligar ao Portal Amaldina • Alisons WMS..."
+              : "Connecting to Amaldina • Alisons WMS Portal..."}
           </div>
         </div>
       </div>

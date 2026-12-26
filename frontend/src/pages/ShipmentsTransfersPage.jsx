@@ -905,7 +905,7 @@ export default function ShipmentsTransfersPage() {
       toast.success(isPt ? "Chegada revertida com registo de auditoria." : "Shipment arrival reversed cleanly.");
       await loadData();
     } catch (err) {
-      toast.error("Error deleting arrival: " + err.message);
+      toast.error((isPt ? "Erro ao eliminar chegada: " : "Error deleting arrival: ") + err.message);
     } finally {
       setDeletingArrival(false);
     }
@@ -1043,7 +1043,7 @@ export default function ShipmentsTransfersPage() {
       };
       setViewTransferModal(res.transfer || newlyCreated);
     } catch (err) {
-      toast.error("Error creating transfer: " + err.message);
+      toast.error((isPt ? "Erro ao criar transferência: " : "Error creating transfer: ") + err.message);
     }
   }
 
@@ -1111,7 +1111,7 @@ export default function ShipmentsTransfersPage() {
       );
       loadData();
     } catch (err) {
-      toast.error("Approval error: " + err.message);
+      toast.error((isPt ? "Erro na aprovação: " : "Approval error: ") + err.message);
     } finally {
       setApprovingTransfer(false);
     }
@@ -3999,13 +3999,13 @@ export default function ShipmentsTransfersPage() {
                     </span>
                   </div>
                   <div className="flex items-center justify-between text-[11px] font-mono pt-1 border-t border-slate-200/70">
-                    <span>Manifest: {it.total_cartons} • Recv: <strong>{it.cartons_received} ctn</strong></span>
+                    <span>{isPt ? "Manifesto:" : "Manifest:"} {it.total_cartons} • {isPt ? "Receb:" : "Recv:"} <strong>{it.cartons_received} {isPt ? "cx" : "ctn"}</strong></span>
                     {(it.shortage_units || 0) > 0 ? (
                       <span className="text-rose-600 font-bold">-{it.shortage_units}</span>
                     ) : (it.surplus_units || 0) > 0 ? (
                       <span className="text-emerald-600 font-bold">+{it.surplus_units}</span>
                     ) : (
-                      <span className="text-slate-400">0 var</span>
+                      <span className="text-slate-400">{isPt ? "0 dif." : "0 var"}</span>
                     )}
                   </div>
                   {it.remarks && <div className="text-[10px] text-slate-600">{it.remarks}</div>}

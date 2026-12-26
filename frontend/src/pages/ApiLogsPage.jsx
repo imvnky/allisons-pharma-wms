@@ -67,7 +67,8 @@ export default function ApiLogsPage() {
   }
 
   // Dynamically computed Weekly Heatmap Matrix from live system logs
-  const days = ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
+  const localizedDays = t("logs.days", ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"]);
+  const days = Array.isArray(localizedDays) ? localizedDays : ["Mon", "Tue", "Wed", "Thu", "Fri", "Sat", "Sun"];
   const timeBlocks = ["08-10", "10-12", "12-14", "14-16", "16-18", "18-20"];
   const heatmapData = Array(7).fill(0).map(() => Array(6).fill(0));
   logs.forEach((log) => {
@@ -107,11 +108,11 @@ export default function ApiLogsPage() {
               <span>{t("logs.title", "API & System Observability")}</span>
             </h1>
             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
-              Super Admin Audit Trail
+              {t("logs.badge", "Super Admin Audit Trail")}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Real-time HTTP traffic telemetry, response latencies, and payload interception.
+            {t("logs.subtitle", "Real-time HTTP traffic telemetry, response latencies, and payload interception.")}
           </p>
         </div>
 
@@ -137,57 +138,57 @@ export default function ApiLogsPage() {
       <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3.5">
         <div className="bento-card p-4">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-            <span>Throughput</span>
+            <span>{t("logs.throughput", "Throughput")}</span>
             <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-md font-bold text-[10px]">
               +5.2%
             </span>
           </div>
           <div className="text-xl font-black text-slate-900 mt-2">45.2k RPM</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Mulemba & Palanca nodes</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">{t("logs.nodesSub", "Mulemba & Palanca nodes")}</div>
         </div>
 
         <div className="bento-card p-4">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-            <span>P99 Latency</span>
+            <span>{t("logs.latency", "P99 Latency")}</span>
             <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-md font-bold text-[10px]">
-              Fast
+              {t("logs.fast", "Fast")}
             </span>
           </div>
           <div className="text-xl font-black text-slate-900 mt-2">12ms</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Async PostgreSQL pool</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">{t("logs.asyncSub", "Async PostgreSQL pool")}</div>
         </div>
 
         <div className="bento-card p-4">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-            <span>Failed Requests (5xx)</span>
+            <span>{t("logs.failedTitle", "Failed Requests (5xx)")}</span>
             <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-md font-bold text-[10px]">
               0.0%
             </span>
           </div>
-          <div className="text-xl font-black text-emerald-600 mt-2">0 Errors</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">Zero unhandled exceptions</div>
+          <div className="text-xl font-black text-emerald-600 mt-2">{t("logs.zeroErrors", "0 Errors")}</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">{t("logs.zeroExSub", "Zero unhandled exceptions")}</div>
         </div>
 
         <div className="bento-card p-4">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-            <span>Success Rate (2xx)</span>
+            <span>{t("logs.successRateTitle", "Success Rate (2xx)")}</span>
             <span className="text-emerald-700 bg-emerald-50 px-1.5 py-0.2 rounded-md font-bold text-[10px]">
               +0.04%
             </span>
           </div>
           <div className="text-xl font-black text-slate-900 mt-2">99.98%</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">High availability target</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">{t("logs.highAvailSub", "High availability target")}</div>
         </div>
 
         <div className="bento-card p-4">
           <div className="flex items-center justify-between text-[11px] font-bold text-slate-500">
-            <span>Auth Blocked (401/403)</span>
+            <span>{t("logs.authBlockedTitle", "Auth Blocked (401/403)")}</span>
             <span className="text-slate-600 bg-slate-100 px-1.5 py-0.2 rounded-md font-bold text-[10px]">
-              Guarded
+              {t("logs.guarded", "Guarded")}
             </span>
           </div>
-          <div className="text-xl font-black text-slate-900 mt-2">2 Blocked</div>
-          <div className="text-[10px] text-slate-400 mt-0.5">RBAC scope interceptor</div>
+          <div className="text-xl font-black text-slate-900 mt-2">{t("logs.blocked2", "2 Blocked")}</div>
+          <div className="text-[10px] text-slate-400 mt-0.5">{t("logs.rbacSub", "RBAC scope interceptor")}</div>
         </div>
       </div>
 
@@ -198,16 +199,16 @@ export default function ApiLogsPage() {
           <div className="flex items-center justify-between border-b border-slate-100 pb-3">
             <div>
               <h2 className="text-sm font-black text-slate-900 tracking-tight">
-                Weekly Audit API Activity Heatmap
+                {t("logs.heatmapTitle", "Weekly Audit API Activity Heatmap")}
               </h2>
-              <p className="text-xs text-slate-500 mt-0.5">Floor counting request density across hours</p>
+              <p className="text-xs text-slate-500 mt-0.5">{t("logs.heatmapSub", "Floor counting request density across hours")}</p>
             </div>
             <div className="flex items-center gap-1 text-[10px] text-slate-400 font-bold">
-              <span>Low</span>
+              <span>{t("logs.low", "Low")}</span>
               <div className="w-2.5 h-2.5 rounded-xs bg-slate-100"></div>
               <div className="w-2.5 h-2.5 rounded-xs bg-indigo-300"></div>
               <div className="w-2.5 h-2.5 rounded-xs bg-indigo-700"></div>
-              <span>High</span>
+              <span>{t("logs.high", "High")}</span>
             </div>
           </div>
 
@@ -227,7 +228,7 @@ export default function ApiLogsPage() {
                   {heatmapData[dIdx].map((val, bIdx) => (
                     <div
                       key={bIdx}
-                      title={`${day} ${timeBlocks[bIdx]}: ${val * 12} requests`}
+                      title={`${day} ${timeBlocks[bIdx]}: ${val * 12} ${t("logs.requestsWord", "requests")}`}
                       className={`h-5 rounded-md ${getHeatmapColor(val)} hover:ring-2 hover:ring-indigo-400 transition-all cursor-pointer`}
                     ></div>
                   ))}
@@ -237,7 +238,7 @@ export default function ApiLogsPage() {
           </div>
 
           <div className="text-[11px] text-slate-400 text-center pt-1 border-t border-slate-100">
-            Peak audit rush: Monday through Friday 10:00 - 14:00 (Floor counting window)
+            {t("logs.peakRush", "Peak audit rush: Monday through Friday 10:00 - 14:00 (Floor counting window)")}
           </div>
         </div>
 
@@ -247,10 +248,10 @@ export default function ApiLogsPage() {
             <div className="flex items-center gap-2">
               <span className="w-2 h-2 rounded-full bg-emerald-500 animate-pulse"></span>
               <h2 className="text-sm font-black text-slate-900 tracking-tight">
-                Live Console Feed
+                {t("logs.liveConsoleTitle", "Live Console Feed")}
               </h2>
             </div>
-            <span className="text-[10px] font-mono text-slate-400">Last 5 Interceptions</span>
+            <span className="text-[10px] font-mono text-slate-400">{t("logs.last5", "Last 5 Interceptions")}</span>
           </div>
 
           <div className="space-y-2 font-mono text-[11px]">
@@ -287,8 +288,8 @@ export default function ApiLogsPage() {
           </div>
 
           <div className="pt-2 border-t border-slate-100 flex items-center justify-between text-xs">
-            <span className="text-slate-400">Middleware Interceptor Active</span>
-            <span className="font-semibold text-slate-700">{totalCount} Total Recorded</span>
+            <span className="text-slate-400">{t("logs.middlewareActive", "Middleware Interceptor Active")}</span>
+            <span className="font-semibold text-slate-700">{t("logs.totalRecorded", "{count} Total Recorded", { count: totalCount })}</span>
           </div>
         </div>
       </div>
@@ -300,7 +301,7 @@ export default function ApiLogsPage() {
             <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
             <input
               type="text"
-              placeholder="Search by endpoint, user, or status..."
+              placeholder={t("logs.searchPlaceholder", "Search by endpoint, user, or status...")}
               value={search}
               onChange={(e) => setSearch(e.target.value)}
               onKeyDown={(e) => e.key === "Enter" && loadLogs()}
@@ -311,22 +312,22 @@ export default function ApiLogsPage() {
             onClick={loadLogs}
             className="px-3.5 py-1.5 bg-slate-900 hover:bg-black text-white rounded-xl text-xs font-bold transition-colors cursor-pointer"
           >
-            Filter
+            {t("logs.filterBtn", "Filter")}
           </button>
         </div>
 
         <div className="flex items-center gap-3">
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="font-bold text-slate-500">Level:</span>
+            <span className="font-bold text-slate-500">{t("logs.levelLabel", "Level:")}</span>
             <PortalSelect
               value={levelFilter}
               onChange={(val) => setLevelFilter(val)}
               searchable={false}
               menuMinWidth={130}
               align="right"
-              title="Log Level"
+              title={t("logs.levelTitle", "Log Level")}
               options={[
-                { value: "ALL", label: "All Levels" },
+                { value: "ALL", label: t("logs.allLevels", "All Levels") },
                 { value: "INFO", label: "INFO" },
                 { value: "WARNING", label: "WARNING" },
                 { value: "ERROR", label: "ERROR" },
@@ -336,19 +337,19 @@ export default function ApiLogsPage() {
           </div>
 
           <div className="flex items-center gap-1.5 text-xs">
-            <span className="font-bold text-slate-500">Limit:</span>
+            <span className="font-bold text-slate-500">{t("logs.limitLabel", "Limit:")}</span>
             <PortalSelect
               value={limit}
               onChange={(val) => setLimit(parseInt(val, 10))}
               searchable={false}
               menuMinWidth={120}
               align="right"
-              title="Rows Limit"
+              title={t("logs.limitTitle", "Rows Limit")}
               options={[
-                { value: 15, label: "15 rows" },
-                { value: 25, label: "25 rows" },
-                { value: 50, label: "50 rows" },
-                { value: 100, label: "100 rows" },
+                { value: 15, label: t("logs.rowsOption", "{count} rows", { count: 15 }) },
+                { value: 25, label: t("logs.rowsOption", "{count} rows", { count: 25 }) },
+                { value: 50, label: t("logs.rowsOption", "{count} rows", { count: 50 }) },
+                { value: 100, label: t("logs.rowsOption", "{count} rows", { count: 100 }) },
               ]}
               className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
             />
@@ -394,7 +395,7 @@ export default function ApiLogsPage() {
                 </div>
                 <div className="flex items-center justify-between gap-2 pt-1.5 border-t border-slate-100 text-[11px]">
                   <span className="font-semibold text-slate-700 truncate">
-                    {log.user_identifier || "Anonymous"} {log.duration_ms ? `• ${log.duration_ms}ms` : ""}
+                    {log.user_identifier || t("logs.anonymous", "Anonymous")} {log.duration_ms ? `• ${log.duration_ms}ms` : ""}
                   </span>
                   <div className="flex items-center gap-1.5 shrink-0">
                     {log.request_payload && (
@@ -403,7 +404,7 @@ export default function ApiLogsPage() {
                         onClick={() => setActivePayload(log.request_payload)}
                         className="px-2 py-1 bg-slate-100 text-slate-700 rounded-md text-[10px] font-bold cursor-pointer"
                       >
-                        Payload
+                        {t("logs.payloadBtn", "Payload")}
                       </button>
                     )}
                     {log.stack_trace && (
@@ -412,7 +413,7 @@ export default function ApiLogsPage() {
                         onClick={() => setActiveStack(log.stack_trace)}
                         className="px-2 py-1 bg-rose-50 text-rose-700 border border-rose-200 rounded-md text-[10px] font-bold cursor-pointer"
                       >
-                        Traceback
+                        {t("logs.tracebackBtn", "Traceback")}
                       </button>
                     )}
                   </div>
@@ -426,14 +427,14 @@ export default function ApiLogsPage() {
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="py-3 px-4">Timestamp</th>
-                <th className="py-3 px-4">Request Trace ID</th>
-                <th className="py-3 px-4">Level</th>
-                <th className="py-3 px-4">Method & Route</th>
-                <th className="py-3 px-4">User</th>
-                <th className="py-3 px-4">Status</th>
-                <th className="py-3 px-4">Duration</th>
-                <th className="py-3 px-4 text-right">Details</th>
+                <th className="py-3 px-4">{t("logs.colTimestamp", "Timestamp")}</th>
+                <th className="py-3 px-4">{t("logs.colTraceId", "Request Trace ID")}</th>
+                <th className="py-3 px-4">{t("logs.colLevel", "Level")}</th>
+                <th className="py-3 px-4">{t("logs.colMethodRoute", "Method & Route")}</th>
+                <th className="py-3 px-4">{t("logs.colUser", "User")}</th>
+                <th className="py-3 px-4">{t("logs.colStatus", "Status")}</th>
+                <th className="py-3 px-4">{t("logs.colDuration", "Duration")}</th>
+                <th className="py-3 px-4 text-right">{t("logs.colDetails", "Details")}</th>
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -455,7 +456,7 @@ export default function ApiLogsPage() {
                             setTimeout(() => setCopiedId(null), 1500);
                           }}
                           className="text-slate-400 hover:text-slate-700 cursor-pointer"
-                          title="Copy Request ID"
+                          title={t("logs.copyReqId", "Copy Request ID")}
                         >
                           {copiedId === log.id ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
                         </button>
@@ -478,7 +479,7 @@ export default function ApiLogsPage() {
                       <span className="text-slate-800">{log.endpoint || log.message}</span>
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap font-semibold text-slate-900">
-                      {log.user_identifier || "Anonymous"}
+                      {log.user_identifier || t("logs.anonymous", "Anonymous")}
                     </td>
                     <td className="py-3 px-4 whitespace-nowrap">
                       {log.status_code ? (
@@ -505,7 +506,7 @@ export default function ApiLogsPage() {
                           onClick={() => setActivePayload(log.request_payload)}
                           className="px-2 py-1 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-md text-[10px] font-bold transition-colors cursor-pointer"
                         >
-                          Payload
+                          {t("logs.payloadBtn", "Payload")}
                         </button>
                       )}
                       {log.stack_trace && (
@@ -513,7 +514,7 @@ export default function ApiLogsPage() {
                           onClick={() => setActiveStack(log.stack_trace)}
                           className="px-2 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 rounded-md text-[10px] font-bold border border-rose-200 transition-colors cursor-pointer"
                         >
-                          Traceback
+                          {t("logs.tracebackBtn", "Traceback")}
                         </button>
                       )}
                     </td>
@@ -533,7 +534,7 @@ export default function ApiLogsPage() {
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <h3 className="text-sm font-bold text-slate-900 flex items-center gap-2">
                 <Code2 className="w-4 h-4 text-indigo-600" />
-                <span>Intercepted JSON Request Payload</span>
+                <span>{t("logs.payloadModalTitle", "Intercepted JSON Request Payload")}</span>
               </h3>
               <button onClick={() => setActivePayload(null)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />
@@ -553,7 +554,7 @@ export default function ApiLogsPage() {
             <div className="flex items-center justify-between border-b border-rose-100 pb-3">
               <h3 className="text-sm font-bold text-rose-900 flex items-center gap-2">
                 <AlertCircle className="w-4 h-4 text-rose-600" />
-                <span>Python Exception Traceback</span>
+                <span>{t("logs.tracebackModalTitle", "Python Exception Traceback")}</span>
               </h3>
               <button onClick={() => setActiveStack(null)} className="text-slate-400 hover:text-slate-600">
                 <X className="w-4 h-4" />

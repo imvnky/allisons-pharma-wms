@@ -95,8 +95,8 @@ export function MonthYearInput({
       } ${borderCls} ${className}`}
     >
       <PortalSelect
-        ariaLabel="Expiry Month"
-        title="Expiry Month (MM)"
+        ariaLabel={isPt ? "Mês de Validade" : "Expiry Month"}
+        title={isPt ? "Mês de Validade (MM)" : "Expiry Month (MM)"}
         disabled={disabled}
         value={selMonth}
         searchable={false}
@@ -112,17 +112,17 @@ export function MonthYearInput({
       />
       <span className="text-slate-400 font-bold shrink-0">/</span>
       <PortalSelect
-        ariaLabel="Expiry Year"
-        title="Expiry Year (YYYY)"
+        ariaLabel={isPt ? "Ano de Validade" : "Expiry Year"}
+        title={isPt ? "Ano de Validade (AAAA)" : "Expiry Year (YYYY)"}
         disabled={disabled}
         value={selYear}
         searchable={false}
         menuMinWidth={112}
         onChange={(val) => handleYearChange(val)}
-        placeholder="YYYY"
+        placeholder={isPt ? "AAAA" : "YYYY"}
         chevronClassName="w-2.5 h-2.5 text-slate-400 shrink-0"
         options={[
-          { value: "", label: "YYYY" },
+          { value: "", label: isPt ? "AAAA" : "YYYY" },
           ...years.map((y) => ({ value: y, label: y })),
         ]}
         className="bg-transparent font-bold text-slate-800 px-1 py-0.5 rounded focus:ring-0 min-w-[64px] justify-center shrink-0"

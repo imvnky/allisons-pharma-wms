@@ -56,13 +56,13 @@ export default function LookupsManagerPage() {
         label: newLabel,
         sort_order: parseInt(newOrder, 10),
       });
-      toast.success(`Option "${newLabel}" added successfully!`);
+      toast.success(t("lookups.addedSuccess", "Option \"{label}\" added successfully!", { label: newLabel }));
       setAddModal(false);
       setNewKey("");
       setNewLabel("");
       loadLookups();
     } catch (err) {
-      toast.error("Error adding value: " + err.message);
+      toast.error(t("lookups.errorAdd", "Error adding value: ") + err.message);
     }
   }
 
@@ -71,14 +71,18 @@ export default function LookupsManagerPage() {
       await apiRequest(`/admin/lookups/values/${val.id}/toggle`, "PATCH");
       loadLookups();
     } catch (err) {
-      toast.error("Error toggling option: " + err.message);
+      toast.error(t("lookups.errorToggle", "Error toggling option: ") + err.message);
     }
   }
 
   async function handleDeleteValue(val) {
     const ok = await showConfirm({
-      title: "Delete Dropdown Option",
-      message: `Delete dropdown option "${val.label}" (${val.key})?\nThis will remove it from all dropdowns.`,
+      title: t("lookups.deleteConfirmTitle", "Delete Dropdown Option"),
+      message: t(
+        "lookups.deleteConfirmMsg",
+        "Delete dropdown option \"{label}\" ({key})?\nThis will remove it from all dropdowns.",
+        { label: val.label, key: val.key }
+      ),
       tone: "danger",
       confirmLabel: t("common.delete", "Delete"),
     });
@@ -87,10 +91,10 @@ export default function LookupsManagerPage() {
     }
     try {
       await apiRequest(`/admin/lookups/values/${val.id}`, "DELETE");
-      toast.success(`Option "${val.label}" deleted.`);
+      toast.success(t("lookups.deletedSuccess", "Option \"{label}\" deleted.", { label: val.label }));
       loadLookups();
     } catch (err) {
-      toast.error("Error deleting option: " + err.message);
+      toast.error(t("lookups.errorDelete", "Error deleting option: ") + err.message);
     }
   }
 
@@ -105,11 +109,11 @@ export default function LookupsManagerPage() {
               <span>{t("lookups.title", "Master Dropdowns & System Lookups")}</span>
             </h1>
             <span className="px-2.5 py-0.5 rounded-full bg-indigo-50 border border-indigo-200 text-indigo-700 text-[10px] font-bold">
-              Dynamic Dictionary
+              {t("lookups.badge", "Dynamic Dictionary")}
             </span>
           </div>
           <p className="text-xs text-slate-500 mt-0.5">
-            Super Admin Control Center • Zero Hardcoded Options • Manage All Selectable Justification Reasons
+            {t("lookups.subtitle", "Super Admin Control Center • Manage All Selectable Justification Reasons")}
           </p>
         </div>
 
@@ -130,7 +134,7 @@ export default function LookupsManagerPage() {
         {/* Left Panel: Categories (4 cols) */}
         <div className="md:col-span-4 bento-card p-4 space-y-3">
           <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider px-2">
-            Configurable Dictionaries ({lookups.length})
+            {t("lookups.categoriesTitle", "Configurable Dictionaries")} ({lookups.length})
           </div>
 
           <div className="space-y-1">
@@ -170,7 +174,7 @@ export default function LookupsManagerPage() {
                   <p className="text-[10px] text-slate-400 font-mono mt-0.5">{selectedType.type_code}</p>
                 </div>
                 <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
-                  {selectedType.values?.length || 0} Available Options
+                  {selectedType.values?.length || 0} {t("lookups.availableOptions", "Available Options")}
                 </span>
               </div>
 
@@ -263,14 +267,14 @@ export default function LookupsManagerPage() {
                             <button
                               onClick={() => handleToggleValue(val)}
                               className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
-                              title={val.is_active ? "Disable Option" : "Enable Option"}
+                              title={val.is_active ? t("lookups.disableTooltip", "Disable Option") : t("lookups.enableTooltip", "Enable Option")}
                             >
                               {val.is_active ? <Ban className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
                             </button>
                             <button
                               onClick={() => handleDeleteValue(val)}
                               className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title="Delete Option"
+                              title={t("lookups.deleteTooltip", "Delete Option")}
                             >
                               <Trash2 className="w-3.5 h-3.5" />
                             </button>
@@ -284,7 +288,7 @@ export default function LookupsManagerPage() {
             </div>
           ) : (
             <div className="p-12 text-center text-slate-400 text-xs">
-              Select a category on the left to inspect or add options.
+              {t("lookups.selectCategoryPrompt", "Select a category on the left to inspect or add options.")}
             </div>
           )}
         </div>
@@ -297,7 +301,9 @@ export default function LookupsManagerPage() {
           <div className="bento-card max-w-md w-full p-6 space-y-4">
             <div className="flex items-center justify-between border-b border-slate-100 pb-3">
               <div>
-                <h3 className="text-sm font-bold text-slate-900">Add Option to {selectedType?.type_name}</h3>
+                <h3 className="text-sm font-bold text-slate-900">
+                  {t("lookups.addToCategory", "Add Option to {name}", { name: selectedType?.type_name || "" })}
+                </h3>
                 <div className="text-[10px] text-slate-400 font-mono mt-0.5">{selectedType?.type_code}</div>
               </div>
               <button onClick={() => setAddModal(false)} className="text-slate-400 hover:text-slate-600">
@@ -307,11 +313,13 @@ export default function LookupsManagerPage() {
 
             <form onSubmit={handleAddValue} className="space-y-3 text-xs">
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Internal Unique Key</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("lookups.internalKey", "Internal Unique Key")}
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. EXPIRED_SHOWCASE"
+                  placeholder={t("lookups.keyPlaceholder", "e.g. EXPIRED_SHOWCASE")}
                   value={newKey}
                   onChange={(e) => setNewKey(e.target.value.toUpperCase().replace(/\s+/g, "_"))}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs font-mono font-bold"
@@ -319,11 +327,13 @@ export default function LookupsManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Human-Readable Label</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("lookups.humanLabel", "Human-Readable Label")}
+                </label>
                 <input
                   type="text"
                   required
-                  placeholder="e.g. Expired on Showcase Shelf"
+                  placeholder={t("lookups.labelPlaceholder", "e.g. Expired on Showcase Shelf")}
                   value={newLabel}
                   onChange={(e) => setNewLabel(e.target.value)}
                   className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
@@ -331,7 +341,9 @@ export default function LookupsManagerPage() {
               </div>
 
               <div>
-                <label className="block text-slate-700 font-bold mb-1">Display Sort Order</label>
+                <label className="block text-slate-700 font-bold mb-1">
+                  {t("lookups.sortOrder", "Display Sort Order")}
+                </label>
                 <input
                   type="number"
                   min="1"
@@ -348,13 +360,13 @@ export default function LookupsManagerPage() {
                   onClick={() => setAddModal(false)}
                   className="px-3 py-1.5 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50"
                 >
-                  Cancel
+                  {t("common.cancel", "Cancel")}
                 </button>
                 <button
                   type="submit"
                   className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs"
                 >
-                  Save Option
+                  {t("lookups.saveOption", "Save Option")}
                 </button>
               </div>
             </form>

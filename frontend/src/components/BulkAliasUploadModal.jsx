@@ -240,19 +240,19 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
             {/* Summary Strip */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[10px] font-bold text-slate-500 uppercase">Excel Rows</div>
+                <div className="text-[10px] font-bold text-slate-500 uppercase">{isPt ? "Linhas Excel" : "Excel Rows"}</div>
                 <div className="text-lg font-black text-slate-900">{rows.length}</div>
               </div>
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <div className="text-[10px] font-bold text-emerald-700 uppercase">Matched Products</div>
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">{isPt ? "Produtos Associados" : "Matched Products"}</div>
                 <div className="text-lg font-black text-emerald-800">{matchedCount}</div>
               </div>
               <div className={`p-3 rounded-xl border ${unmatchedCount > 0 ? "bg-amber-50 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
-                <div className="text-[10px] font-bold text-amber-700 uppercase">Needs Mapping</div>
+                <div className="text-[10px] font-bold text-amber-700 uppercase">{isPt ? "Por Mapear" : "Needs Mapping"}</div>
                 <div className="text-lg font-black text-amber-800">{unmatchedCount}</div>
               </div>
               <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
-                <div className="text-[10px] font-bold text-indigo-700 uppercase">Aliases Parsed</div>
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">{isPt ? "Aliases Lidos" : "Aliases Parsed"}</div>
                 <div className="text-lg font-black text-indigo-800">{totalAliases}</div>
               </div>
             </div>
@@ -321,7 +321,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                   {r.matched_product_id && r.match_type !== "MANUAL_MAP" ? (
                     <div className="p-2 rounded-lg bg-emerald-50/70 border border-emerald-200">
                       <div className="font-bold text-emerald-800">{r.matched_name}</div>
-                      <div className="text-[10px] font-mono text-slate-500">{r.matched_sku} • {r.existing_alias_count} existing</div>
+                      <div className="text-[10px] font-mono text-slate-500">{r.matched_sku} • {r.existing_alias_count} {isPt ? "existentes" : "existing"}</div>
                     </div>
                   ) : (
                     <PortalSelect
@@ -331,7 +331,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                       menuMinWidth={260}
                       title={t("common.selectOption", "Select Product")}
                       options={[
-                        { value: "", label: "-- Select Product --" },
+                        { value: "", label: isPt ? "-- Selecionar Produto --" : "-- Select Product --" },
                         ...products.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
                       ]}
                       className="w-full px-2.5 py-2 border border-amber-300 rounded-lg bg-white text-xs font-semibold text-slate-800"
@@ -340,7 +340,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                   <div className="flex flex-wrap gap-1.5">
                     {!r.aliases || r.aliases.length === 0 ? (
                       <span className="text-slate-400 italic text-[11px]">
-                        {importMode === "OVERWRITE" ? "Cleared (blank row)" : "No aliases (skipped)"}
+                        {importMode === "OVERWRITE" ? (isPt ? "Limpo (linha vazia)" : "Cleared (blank row)") : (isPt ? "Sem aliases (ignorado)" : "No aliases (skipped)")}
                       </span>
                     ) : (
                       r.aliases.map((al, aIdx) => (
@@ -365,9 +365,9 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                 <thead className="sticky top-0 z-10 bg-slate-100 shadow-2xs">
                   <tr className="border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
                     <th className="py-2 px-3 w-10 text-center">#</th>
-                    <th className="py-2 px-3 min-w-[200px]">Excel Product Details</th>
-                    <th className="py-2 px-3 min-w-[220px]">Matched System Product</th>
-                    <th className="py-2 px-3 min-w-[280px]">Warehouse Aliases Found</th>
+                    <th className="py-2 px-3 min-w-[200px]">{isPt ? "Detalhes do Produto Excel" : "Excel Product Details"}</th>
+                    <th className="py-2 px-3 min-w-[220px]">{isPt ? "Produto Associado no Sistema" : "Matched System Product"}</th>
+                    <th className="py-2 px-3 min-w-[280px]">{isPt ? "Aliases Encontrados por Armazém" : "Warehouse Aliases Found"}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100 bg-white">
@@ -383,7 +383,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                           <div>
                             <div className="font-bold text-emerald-700">{r.matched_name}</div>
                             <div className="text-[10px] font-mono text-slate-500">
-                              {r.matched_sku} • {r.existing_alias_count} existing
+                              {r.matched_sku} • {r.existing_alias_count} {isPt ? "existentes" : "existing"}
                             </div>
                           </div>
                         ) : (
@@ -394,7 +394,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                             menuMinWidth={280}
                             title={t("common.selectOption", "Select Product")}
                             options={[
-                              { value: "", label: "-- Select Product --" },
+                              { value: "", label: isPt ? "-- Selecionar Produto --" : "-- Select Product --" },
                               ...products.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
                             ]}
                             className="w-full px-2 py-1 border border-amber-300 rounded-lg bg-white text-[11px] font-semibold text-slate-800"
@@ -404,7 +404,7 @@ export default function BulkAliasUploadModal({ isOpen, onClose, products = [], o
                       <td className="py-2 px-3">
                         {!r.aliases || r.aliases.length === 0 ? (
                           <span className="text-slate-400 italic text-[11px]">
-                            {importMode === "OVERWRITE" ? "Cleared (blank row)" : "No aliases (skipped)"}
+                            {importMode === "OVERWRITE" ? (isPt ? "Limpo (linha vazia)" : "Cleared (blank row)") : (isPt ? "Sem aliases (ignorado)" : "No aliases (skipped)")}
                           </span>
                         ) : (
                           <div className="flex flex-wrap gap-1.5">

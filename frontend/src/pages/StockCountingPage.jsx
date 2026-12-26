@@ -60,11 +60,11 @@ export default function StockCountingPage() {
   const [copiedKey, setCopiedKey] = useState(null);
 
   const [displayReasons, setDisplayReasons] = useState([
-    { key: "BROKEN_DISPLAY", label: "Broken / Damaged on Display Floor" },
-    { key: "EXPIRED_SHOWCASE", label: "Expired on Showcase Shelf" },
-    { key: "CUSTOMER_SAMPLING", label: "Authorized Doctor / Customer Sampling" },
-    { key: "REPLACED_BATCH", label: "Replaced with Fresh Batch from Stock" },
-    { key: "AUDIT_CORRECTION", label: "Previous Day Miscount Correction" },
+    { key: "BROKEN_DISPLAY", label: isPt ? "Danificado / Quebrado na Montra" : "Broken / Damaged on Display Floor" },
+    { key: "EXPIRED_SHOWCASE", label: isPt ? "Expirado na Prateleira de Exposição" : "Expired on Showcase Shelf" },
+    { key: "CUSTOMER_SAMPLING", label: isPt ? "Amostra Autorizada a Médico / Cliente" : "Authorized Doctor / Customer Sampling" },
+    { key: "REPLACED_BATCH", label: isPt ? "Substituído por Lote Novo em Estoque" : "Replaced with Fresh Batch from Stock" },
+    { key: "AUDIT_CORRECTION", label: isPt ? "Correção de Contagem do Dia Anterior" : "Previous Day Miscount Correction" },
   ]);
 
   function buildDefaultEntriesForProduct(product) {

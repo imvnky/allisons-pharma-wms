@@ -14,6 +14,7 @@ import {
   Check,
   Mail,
   KeyRound,
+  Globe,
   X
 } from "lucide-react";
 
@@ -52,7 +53,7 @@ export default function LoginPage() {
     setForgotError("");
     setForgotSuccess("");
     if (!forgotIdentifier.trim()) {
-      setForgotError("Please enter your username or registered email address.");
+      setForgotError(t("login.emptyIdentifier", "Please enter your username or registered email address."));
       return;
     }
     setForgotLoading(true);
@@ -62,10 +63,10 @@ export default function LoginPage() {
       });
       setForgotSuccess(
         res?.message ||
-          "If an active account with a registered email exists, a 15-minute temporary password has been sent."
+          t("login.forgotSuccessFallback", "If an active account with a registered email exists, a 15-minute temporary password has been sent.")
       );
     } catch (err) {
-      setForgotError(err.message || "Could not process password reset.");
+      setForgotError(err.message || t("login.forgotErrorFallback", "Could not process password reset."));
     } finally {
       setForgotLoading(false);
     }
@@ -75,7 +76,7 @@ export default function LoginPage() {
     e.preventDefault();
     setError(null);
     if (!username.trim() || !password) {
-      setError("Please enter both username/email and password.");
+      setError(t("login.emptyCredentials", "Please enter both username/email and password."));
       return;
     }
 
@@ -83,7 +84,7 @@ export default function LoginPage() {
     try {
       await login(username.trim(), password);
     } catch (err) {
-      setError(err.message || "Invalid credentials. Please verify your username and password.");
+      setError(err.message || t("login.invalidCredentials", "Invalid credentials. Please verify your username and password."));
     } finally {
       setLoading(false);
     }
@@ -96,9 +97,10 @@ export default function LoginPage() {
         <button
           type="button"
           onClick={() => setLanguage(language === "pt" ? "en" : "pt")}
-          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white hover:bg-slate-50 border border-slate-200 shadow-2xs text-xs font-bold text-slate-700 cursor-pointer"
+          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200/80 shadow-2xs text-xs font-bold text-slate-800 transition-colors cursor-pointer"
+          title={language === "pt" ? "Mudar idioma para Inglês (EN)" : "Switch language to Portuguese (PT)"}
         >
-          <span>{language === "pt" ? "🇦🇴" : "🇬🇧"}</span>
+          <Globe className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
           <span>{language === "pt" ? "PT" : "EN"}</span>
         </button>
       </div>
@@ -159,7 +161,7 @@ export default function LoginPage() {
                   required
                   value={username}
                   onChange={(e) => setUsername(e.target.value)}
-                  placeholder="e.g. viren.j or user@amaldina.com"
+                  placeholder={t("login.usernamePlaceholder", "e.g. viren.j or user@amaldina.com")}
                   className="block w-full pl-10 pr-3.5 py-2.5 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-900 placeholder:text-slate-400 transition-all bg-slate-50 focus:bg-white"
                 />
               </div>
@@ -247,9 +249,14 @@ export default function LoginPage() {
         </div>
 
         {/* Footer */}
-        <p className="mt-6 text-center text-xs text-slate-400">
-          Amaldina Comércio Geral, Lda • Alisons WMS • Luanda & Benguela, Angola
-        </p>
+        <div className="mt-6 text-center space-y-1">
+          <p className="text-xs text-slate-400">
+            Amaldina Comércio Geral, Lda • Alisons WMS • Luanda & Benguela, Angola
+          </p>
+          <p className="text-[11px] text-slate-400/90 font-medium">
+            {t("login.developedBy", "Developed by VDAJ Services LLP for Amaldina Lda")}
+          </p>
+        </div>
       </div>
 
       {/* Self-Service Email Temporary Password Modal */}
@@ -313,7 +320,7 @@ export default function LoginPage() {
                     required
                     value={forgotIdentifier}
                     onChange={(e) => setForgotIdentifier(e.target.value)}
-                    placeholder="e.g. user@amaldina.com"
+                    placeholder={t("login.emailPlaceholder", "e.g. user@amaldina.com")}
                     className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
                   />
                 </div>
