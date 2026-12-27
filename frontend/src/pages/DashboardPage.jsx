@@ -318,16 +318,24 @@ export default function DashboardPage({ setCurrentView }) {
             </div>
             <div className="my-2">
               <div className="text-2xl font-black text-slate-900 tracking-tight">
-                {summary.status_text === "Inventory Reconciled"
-                  ? t("dashboard.inventoryReconciled", "Inventory Reconciled")
-                  : t("dashboard.auditInProgress", "Audit In Progress")}
+                {summary.monthly_cycle_active
+                  ? summary.status_text === "Inventory Reconciled"
+                    ? t("dashboard.inventoryReconciled", "Inventory Reconciled")
+                    : t("dashboard.auditInProgress", "Audit In Progress")
+                  : t("dashboard.cycleClosedStatus", "Cycle Closed")}
               </div>
-              <div className="text-xs text-slate-500 mt-0.5">
-                {summary.counted_skus} / {summary.total_skus} {t("dashboard.skusCounted", "SKUs counted today")}
+              <div className="text-xs text-slate-500 mt-0.5 truncate">
+                {summary.monthly_cycle_active
+                  ? `${summary.counted_skus} / ${summary.total_skus} ${t("dashboard.skusCounted", "SKUs counted today")}`
+                  : Array.isArray(summary.completed_cycle_codes) && summary.completed_cycle_codes.length > 0
+                  ? `${t("dashboard.lastAuditLabel", "Last Audit")}: ${summary.completed_cycle_codes.join(", ")}`
+                  : `${summary.counted_skus} / ${summary.total_skus} ${t("dashboard.skusCounted", "SKUs counted today")}`}
               </div>
             </div>
             <div className="text-[11px] font-semibold text-slate-500">
-              {isConsolidated
+              {!summary.monthly_cycle_active
+                ? t("dashboard.auditLockedSub", "Locked until next Monthly Inventory")
+                : isConsolidated
                 ? t("dashboard.allBranchesCombined", "Combined branch completion")
                 : t("dashboard.branchAuditCycle", "Active branch daily status")}
             </div>
@@ -596,8 +604,13 @@ export default function DashboardPage({ setCurrentView }) {
                     <AlertTriangle className="w-4 h-4 text-rose-600" />
                     <span>{t("dashboard.discrepanciesTitle", "Stock Discrepancies")}</span>
                   </h2>
-                  <p className="text-xs text-slate-500 mt-0.5">
-                    {t("dashboard.discrepanciesSubtitle", "Active variances between physical count & book stock")}
+                  <p className="text-xs text-slate-500 mt-0.5 flex flex-wrap items-center gap-1.5">
+                    <span>{t("dashboard.discrepanciesSubtitle", "Active variances between physical count & book stock")}</span>
+                    <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[9px] font-bold font-mono">
+                      {!isConsolidated && discrepancyData.cycle_code
+                        ? discrepancyData.cycle_code
+                        : t("dashboard.monthlyAuditLockedBadge", "Monthly Audit")}
+                    </span>
                   </p>
                 </div>
                 <span className="px-2 py-0.5 rounded-full bg-rose-50 text-rose-700 border border-rose-200 text-[10px] font-black">

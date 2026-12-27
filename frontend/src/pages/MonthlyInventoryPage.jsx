@@ -14,7 +14,6 @@ import {
   FileSpreadsheet,
   RefreshCw,
   Building2,
-  CheckCircle2,
   Lock,
   Calendar,
   AlertTriangle,
@@ -468,86 +467,218 @@ export default function MonthlyInventoryPage() {
             {t("monthlyInventory.loadingCycles", "Loading warehouse inventory cycles...")}
           </div>
         ) : (
-          cycleStatus?.warehouses?.map((wh) => (
-            <div
-              key={wh.warehouse_id}
-              className={`bento-card p-4 space-y-3 border-l-4 ${
-                wh.is_active ? "border-l-emerald-500" : "border-l-slate-300"
-              }`}
-            >
-              <div className="flex items-start justify-between gap-2">
-                <div>
-                  <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
-                    <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-                    <span>{wh.warehouse_name}</span>
-                  </div>
-                  <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
-                    {wh.is_active
-                      ? wh.active_cycle?.cycle_code
-                      : wh.last_completed
-                      ? `${isPt ? "Último" : "Last"}: ${wh.last_completed.cycle_code}`
-                      : t("monthlyInventory.noCyclesYet", "No cycles yet")}
-                  </div>
-                  {(wh.active_cycle?.period_start_date || wh.last_completed?.period_start_date) && (
-                    <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
-                      {formatShortDate((wh.active_cycle || wh.last_completed).period_start_date)} → {formatShortDate((wh.active_cycle || wh.last_completed).period_end_date)}
+          cycleStatus?.warehouses?.map((wh) => {
+            const targetCycleId = wh.is_active ? wh.active_cycle?.id : wh.last_completed?.id;
+            const isSelected = Boolean(
+              targetCycleId &&
+                (selectedCycleId === targetCycleId || sheetData?.cycle?.warehouse_id === wh.warehouse_id)
+            );
+            return (
+              <div
+                key={wh.warehouse_id}
+                onClick={() => {
+                  if (targetCycleId) setSelectedCycleId(targetCycleId);
+                }}
+                role={targetCycleId ? "button" : undefined}
+                tabIndex={targetCycleId ? 0 : undefined}
+                onKeyDown={(e) => {
+                  if (targetCycleId && (e.key === "Enter" || e.key === " ")) {
+                    e.preventDefault();
+                    setSelectedCycleId(targetCycleId);
+                  }
+                }}
+                className={`bento-card p-4 space-y-3 border-l-4 transition-all duration-200 ${
+                  wh.is_active ? "border-l-emerald-500" : "border-l-slate-300"
+                } ${
+                  targetCycleId ? "cursor-pointer hover:shadow-md hover:-translate-y-0.5" : ""
+                } ${
+                  isSelected
+                    ? "ring-2 ring-indigo-500 border-indigo-400 bg-indigo-50/25 shadow-md"
+                    : ""
+                }`}
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div>
+                    <div className="text-xs font-black text-slate-900 flex items-center gap-1.5 flex-wrap">
+                      <Building2 className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                      <span>{wh.warehouse_name}</span>
+                      {isSelected && (
+                        <span className="px-1.5 py-0.5 rounded-md bg-indigo-600 text-white text-[9px] font-bold uppercase tracking-wider">
+                          {t("monthlyInventory.viewingBadge", "Viewing")}
+                        </span>
+                      )}
                     </div>
+                    <div className="text-[11px] text-slate-500 mt-0.5 font-mono">
+                      {wh.is_active
+                        ? wh.active_cycle?.cycle_code
+                        : wh.last_completed
+                        ? `${isPt ? "Último" : "Last"}: ${wh.last_completed.cycle_code}`
+                        : t("monthlyInventory.noCyclesYet", "No cycles yet")}
+                    </div>
+                    {(wh.active_cycle?.period_start_date || wh.last_completed?.period_start_date) && (
+                      <div className="text-[10px] text-slate-400 mt-0.5 font-mono">
+                        {formatShortDate((wh.active_cycle || wh.last_completed).period_start_date)} → {formatShortDate((wh.active_cycle || wh.last_completed).period_end_date)}
+                      </div>
+                    )}
+                  </div>
+                  <span
+                    className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+                      wh.is_active
+                        ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                        : "bg-slate-100 text-slate-600 border-slate-200"
+                    }`}
+                  >
+                    {wh.is_active ? (isPt ? "ABERTO" : "OPEN") : (isPt ? "FECHADO" : "CLOSED")}
+                  </span>
+                </div>
+
+                <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100 flex-wrap">
+                  {wh.is_active ? (
+                    <>
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          setSelectedCycleId(wh.active_cycle.id);
+                        }}
+                        className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                      >
+                        {t("monthlyInventory.viewActiveSheet", "View Active Sheet")} →
+                      </button>
+                      {canManageCycles && (
+                        <button
+                          type="button"
+                          disabled={toggling}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleStopInventory(wh.warehouse_id, false);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Square className="w-3 h-3" />
+                          <span>{t("monthlyInventory.stopInventory", "Stop Inventory")}</span>
+                        </button>
+                      )}
+                    </>
+                  ) : (
+                    <>
+                      {wh.last_completed ? (
+                        <button
+                          type="button"
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            setSelectedCycleId(wh.last_completed.id);
+                          }}
+                          className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
+                        >
+                          {t("monthlyInventory.viewLastSheet", "View Last Sheet")} →
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-slate-400 flex items-center gap-1">
+                          <Lock className="w-3 h-3" />
+                          {t("monthlyInventory.floorCountingLocked", "Floor counting locked")}
+                        </span>
+                      )}
+                      {canManageCycles && (
+                        <button
+                          type="button"
+                          disabled={toggling}
+                          onClick={(e) => {
+                            e.stopPropagation();
+                            handleStartInventory(wh.warehouse_id);
+                          }}
+                          className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                        >
+                          <Play className="w-3 h-3" />
+                          <span>{t("monthlyInventory.startInventory", "Start Inventory")}</span>
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
-                <span
-                  className={`px-2 py-0.5 rounded-full text-[10px] font-bold border ${
-                    wh.is_active
-                      ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                      : "bg-slate-100 text-slate-600 border-slate-200"
-                  }`}
-                >
-                  {wh.is_active ? (isPt ? "ABERTO" : "OPEN") : (isPt ? "FECHADO" : "CLOSED")}
-                </span>
               </div>
-
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-100">
-                {wh.is_active ? (
-                  <>
-                    <button
-                      onClick={() => setSelectedCycleId(wh.active_cycle.id)}
-                      className="text-[11px] font-bold text-indigo-600 hover:underline cursor-pointer"
-                    >
-                      {t("monthlyInventory.viewActiveSheet", "View Active Sheet")} →
-                    </button>
-                    {canManageCycles && (
-                      <button
-                        disabled={toggling}
-                        onClick={() => handleStopInventory(wh.warehouse_id, false)}
-                        className="px-2.5 py-1 rounded-lg bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Square className="w-3 h-3" />
-                        <span>{t("monthlyInventory.stopInventory", "Stop Inventory")}</span>
-                      </button>
-                    )}
-                  </>
-                ) : (
-                  <>
-                    <span className="text-[11px] text-slate-400 flex items-center gap-1">
-                      <Lock className="w-3 h-3" />
-                      {t("monthlyInventory.floorCountingLocked", "Floor counting locked")}
-                    </span>
-                    {canManageCycles && (
-                      <button
-                        disabled={toggling}
-                        onClick={() => handleStartInventory(wh.warehouse_id)}
-                        className="px-2.5 py-1 rounded-lg bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
-                      >
-                        <Play className="w-3 h-3" />
-                        <span>{t("monthlyInventory.startInventory", "Start Inventory")}</span>
-                      </button>
-                    )}
-                  </>
-                )}
-              </div>
-            </div>
-          ))
+            );
+          })
         )}
       </div>
+
+      {/* Prominent Cycle Switcher & History Bar (Right below Warehouse Cards for instant discoverability) */}
+      {cycleStatus && (
+        <div className="bento-card p-3.5 sm:p-4 space-y-2.5 border border-indigo-100 bg-linear-to-r from-slate-50/80 via-white to-indigo-50/40">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+            <div>
+              <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                <History className="w-4 h-4 text-indigo-600" />
+                <span>{isPt ? "Histórico de Ciclos de Inventário Mensal" : "Monthly Inventory Cycle History"}</span>
+              </div>
+              <p className="text-[11px] text-slate-500 mt-0.5">
+                {t("monthlyInventory.switchPrompt", "Click a warehouse card above or choose any cycle below to switch sheets.")}
+              </p>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
+              <span className="font-bold text-slate-500">{isPt ? "Filtrar Data:" : "Date Range:"}</span>
+              <input
+                type="date"
+                value={historyFrom}
+                onChange={(e) => {
+                  setHistoryFrom(e.target.value);
+                  loadStatus(e.target.value, historyTo, true);
+                }}
+                className="px-2 py-1 border border-slate-200 rounded-lg font-mono text-slate-700 bg-white"
+              />
+              <span className="text-slate-400">→</span>
+              <input
+                type="date"
+                value={historyTo}
+                onChange={(e) => {
+                  setHistoryTo(e.target.value);
+                  loadStatus(historyFrom, e.target.value, true);
+                }}
+                className="px-2 py-1 border border-slate-200 rounded-lg font-mono text-slate-700 bg-white"
+              />
+              {(historyFrom || historyTo) && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setHistoryFrom("");
+                    setHistoryTo("");
+                    loadStatus("", "", true);
+                  }}
+                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
+                >
+                  {isPt ? "Limpar" : "Clear"}
+                </button>
+              )}
+            </div>
+          </div>
+          {cycleStatus?.history?.length > 0 ? (
+            <div className="flex flex-wrap gap-2">
+              {cycleStatus.history.map((c) => (
+                <button
+                  key={c.id}
+                  onClick={() => setSelectedCycleId(c.id)}
+                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-all ${
+                    selectedCycleId === c.id
+                      ? "bg-indigo-600 text-white border-indigo-600 shadow-xs scale-[1.01]"
+                      : "bg-white text-slate-700 border-slate-200 hover:bg-indigo-50/60 hover:border-indigo-300"
+                  }`}
+                >
+                  <span>{c.cycle_code} ({c.status})</span>
+                  {c.period_start_date && c.period_end_date && (
+                    <span className={`ml-1.5 text-[10px] font-mono ${selectedCycleId === c.id ? "text-indigo-100" : "text-slate-400"}`}>
+                      [{formatShortDate(c.period_start_date)}–{formatShortDate(c.period_end_date)}]
+                    </span>
+                  )}
+                </button>
+              ))}
+            </div>
+          ) : (
+            <div className="text-xs text-slate-400 py-1">
+              {isPt ? "Nenhum ciclo encontrado para este intervalo de datas." : "No cycles found for the selected date range."}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* Active / Selected Monthly Sheet */}
       {sheetData && (
@@ -805,79 +936,6 @@ export default function MonthlyInventoryPage() {
               </table>
             </div>
           </div>
-        </div>
-      )}
-
-      {/* Cycle History Selector */}
-      {cycleStatus && (
-        <div className="bento-card p-4 space-y-3">
-          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
-            <div className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
-              <History className="w-4 h-4 text-indigo-600" />
-              <span>{isPt ? "Histórico de Ciclos de Inventário Mensal" : "Monthly Inventory Cycle History"}</span>
-            </div>
-            <div className="flex flex-wrap items-center gap-2 text-[11px]">
-              <span className="font-bold text-slate-500">{isPt ? "Filtrar Data:" : "Date Range:"}</span>
-              <input
-                type="date"
-                value={historyFrom}
-                onChange={(e) => {
-                  setHistoryFrom(e.target.value);
-                  loadStatus(e.target.value, historyTo, true);
-                }}
-                className="px-2 py-1 border border-slate-200 rounded-lg font-mono text-slate-700 bg-white"
-              />
-              <span className="text-slate-400">→</span>
-              <input
-                type="date"
-                value={historyTo}
-                onChange={(e) => {
-                  setHistoryTo(e.target.value);
-                  loadStatus(historyFrom, e.target.value, true);
-                }}
-                className="px-2 py-1 border border-slate-200 rounded-lg font-mono text-slate-700 bg-white"
-              />
-              {(historyFrom || historyTo) && (
-                <button
-                  type="button"
-                  onClick={() => {
-                    setHistoryFrom("");
-                    setHistoryTo("");
-                    loadStatus("", "", true);
-                  }}
-                  className="px-2 py-1 rounded-lg bg-slate-100 hover:bg-slate-200 text-slate-600 font-bold cursor-pointer"
-                >
-                  {isPt ? "Limpar" : "Clear"}
-                </button>
-              )}
-            </div>
-          </div>
-          {cycleStatus?.history?.length > 0 ? (
-            <div className="flex flex-wrap gap-2">
-              {cycleStatus.history.map((c) => (
-                <button
-                  key={c.id}
-                  onClick={() => setSelectedCycleId(c.id)}
-                  className={`px-3 py-1.5 rounded-xl border text-xs font-semibold cursor-pointer transition-colors ${
-                    selectedCycleId === c.id
-                      ? "bg-indigo-600 text-white border-indigo-600"
-                      : "bg-white text-slate-700 border-slate-200 hover:bg-slate-50"
-                  }`}
-                >
-                  <span>{c.cycle_code} ({c.status})</span>
-                  {c.period_start_date && c.period_end_date && (
-                    <span className={`ml-1.5 text-[10px] font-mono ${selectedCycleId === c.id ? "text-indigo-100" : "text-slate-400"}`}>
-                      [{formatShortDate(c.period_start_date)}–{formatShortDate(c.period_end_date)}]
-                    </span>
-                  )}
-                </button>
-              ))}
-            </div>
-          ) : (
-            <div className="text-xs text-slate-400 py-2">
-              {isPt ? "Nenhum ciclo encontrado para este intervalo de datas." : "No cycles found for the selected date range."}
-            </div>
-          )}
         </div>
       )}
 

@@ -7,10 +7,15 @@ from app.core.database import get_db
 from app.core.deps import get_current_user
 from app.models.entities import (
     User, Warehouse, InventorySession, DailyReconciliationRecord,
-    Product, PhysicalCount, ShipmentArrival, Transfer, SalesUploadLog
+    Product, PhysicalCount, ShipmentArrival, Transfer, SalesUploadLog,
+    MonthlyInventoryCycle,
 )
 from app.api.v1.reconciliation import get_or_create_session, sync_session_calculations
-from app.api.v1.alerts import resolve_warehouse_scope, calculate_warehouse_fefo_batches
+from app.api.v1.alerts import (
+    resolve_warehouse_scope,
+    calculate_warehouse_fefo_batches,
+    get_latest_completed_monthly_snapshot,
+)
 
 router = APIRouter(prefix="/dashboard", tags=["Dashboard Real-time Telemetry"])
 
@@ -42,16 +47,34 @@ def get_dashboard_summary(
     display_units = 0
     discrepancy_count = 0
     total_abs_diff = 0
+    total_monthly_book = 0
     counted_skus_union = set()
     active_sku_count = db.query(Product).filter(Product.is_active == True).count()
     session_statuses = []
     daily_sales_status = []
+    any_monthly_active = False
+    completed_cycle_codes = []
 
     for wh in warehouses:
         session = get_or_create_session(db, wh.id, t_date)
         if session.status != "INVENTORY_DONE":
             sync_session_calculations(db, session)
         session_statuses.append(session.status)
+
+        active_monthly = db.query(MonthlyInventoryCycle).filter(
+            MonthlyInventoryCycle.warehouse_id == wh.id,
+            MonthlyInventoryCycle.status == "ACTIVE",
+        ).first()
+        if active_monthly:
+            any_monthly_active = True
+
+        # Discrepancy & Accuracy come strictly from the latest COMPLETED Monthly Physical Inventory
+        snap = get_latest_completed_monthly_snapshot(db, wh.id)
+        if snap["cycle"]:
+            completed_cycle_codes.append(snap["cycle"].cycle_code)
+            discrepancy_count += len(snap["discrepancy_items"])
+            total_abs_diff += int(snap["total_abs_variance"] or 0)
+            total_monthly_book += int(snap["total_book_stock"] or 0)
 
         records = (
             db.query(DailyReconciliationRecord)
@@ -61,17 +84,19 @@ def get_dashboard_summary(
         )
 
         for r in records:
-            total_physical += r.physical_stock
-            total_required += r.required_stock
-            total_sales += r.sales_qty
+            use_phys = bool(active_monthly or r.is_physical_reset or session.status == "INVENTORY_DONE")
+            live_qty = int((r.physical_stock if use_phys else r.required_stock) or 0)
+            total_physical += live_qty
+            total_required += int(r.required_stock or 0)
+            total_sales += int(r.sales_qty or 0)
             c_units = r.carton_count * (r.product.units_per_carton if r.product else 1)
             carton_units += c_units
             loose_units += r.loose_count
             display_units += r.display_count
-            if r.difference != 0:
-                discrepancy_count += 1
-                total_abs_diff += abs(int(r.difference or 0))
-            if r.physical_stock > 0 or r.carton_count > 0 or r.loose_count > 0 or r.display_count > 0:
+            if active_monthly:
+                if r.physical_stock > 0 or r.carton_count > 0 or r.loose_count > 0 or r.display_count > 0:
+                    counted_skus_union.add((wh.id, r.product_id) if is_consolidated else r.product_id)
+            elif snap["cycle"]:
                 counted_skus_union.add((wh.id, r.product_id) if is_consolidated else r.product_id)
 
         upload_log = (
@@ -116,14 +141,23 @@ def get_dashboard_summary(
         ).count()
 
     accuracy_pct = 100.0
-    if total_required > 0:
-        accuracy_pct = max(0.0, round((1.0 - (total_abs_diff / total_required)) * 100, 1))
+    if total_monthly_book > 0:
+        accuracy_pct = max(0.0, round((1.0 - (total_abs_diff / total_monthly_book)) * 100, 1))
+    elif total_abs_diff > 0:
+        accuracy_pct = 0.0
 
     all_done = bool(session_statuses) and all(st == "INVENTORY_DONE" for st in session_statuses)
     sales_uploaded_count = sum(1 for s in daily_sales_status if s["uploaded"])
+    status_label = (
+        "Audit In Progress"
+        if any_monthly_active
+        else ("Inventory Reconciled" if (all_done or completed_cycle_codes) else "Audit In Progress")
+    )
 
     return {
         "is_consolidated": is_consolidated,
+        "monthly_cycle_active": any_monthly_active,
+        "completed_cycle_codes": completed_cycle_codes,
         "warehouse_id": None if is_consolidated else (warehouses[0].id if warehouses else None),
         "warehouse_name": (
             "All Warehouses (Consolidated)"
@@ -131,8 +165,8 @@ def get_dashboard_summary(
             else (warehouses[0].name if warehouses else "Warehouse")
         ),
         "audit_date": str(t_date),
-        "session_status": "INVENTORY_DONE" if all_done else "UNDER_PROCESS",
-        "status_text": "Inventory Reconciled" if all_done else "Audit In Progress",
+        "session_status": "UNDER_PROCESS" if any_monthly_active else ("INVENTORY_DONE" if (all_done or completed_cycle_codes) else "UNDER_PROCESS"),
+        "status_text": status_label,
         "total_physical_units": total_physical,
         "total_required_units": total_required,
         "total_difference_units": total_physical - total_required,
@@ -212,41 +246,33 @@ def get_dashboard_discrepancies(
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    """Returns stock discrepancy SKUs (physical vs required) plus warehouse-wise breakdown."""
+    """
+    Returns stock discrepancy SKUs from each warehouse's latest COMPLETED Monthly
+    Physical Inventory cycle so discrepancies stay fixed between monthly audits.
+    """
     warehouses, is_consolidated = resolve_warehouse_scope(warehouse_id, current_user, db)
-    t_date = target_date or date.today()
 
     items: List[dict] = []
     by_warehouse: List[dict] = []
     for wh in warehouses:
-        session = get_or_create_session(db, wh.id, t_date)
-        if session.status != "INVENTORY_DONE":
-            sync_session_calculations(db, session)
-        records = (
-            db.query(DailyReconciliationRecord)
-            .options(joinedload(DailyReconciliationRecord.product))
-            .filter(
-                DailyReconciliationRecord.session_id == session.id,
-                DailyReconciliationRecord.difference != 0,
-            )
-            .all()
-        )
+        snap = get_latest_completed_monthly_snapshot(db, wh.id)
+        cyc = snap["cycle"]
         wh_items = []
-        net_diff = 0
-        for r in records:
-            diff_val = int(r.difference or 0)
-            net_diff += diff_val
+        for d in snap["discrepancy_items"]:
+            diff_val = d["variance"]
             entry = {
-                "record_id": r.id,
+                "record_id": d["item_id"],
                 "warehouse_id": wh.id,
                 "warehouse_code": wh.code,
                 "warehouse_name": wh.name,
-                "product_id": r.product_id,
-                "sku": r.product.sku if r.product else "N/A",
-                "name": r.product.name if r.product else "Unknown",
-                "category": r.product.category if r.product else "General",
-                "required_stock": r.required_stock,
-                "physical_stock": r.physical_stock,
+                "cycle_code": cyc.cycle_code if cyc else None,
+                "cycle_month": cyc.cycle_month if cyc else None,
+                "product_id": d["product_id"],
+                "sku": d["sku"],
+                "name": d["product_name"],
+                "category": d["category"],
+                "required_stock": d["book_stock"],
+                "physical_stock": d["physical_stock"],
                 "difference": diff_val,
                 "status": "Surplus" if diff_val > 0 else "Shortage",
             }
@@ -258,14 +284,16 @@ def get_dashboard_discrepancies(
             "warehouse_id": wh.id,
             "warehouse_code": wh.code,
             "warehouse_name": wh.name,
+            "cycle_code": cyc.cycle_code if cyc else None,
             "count": len(wh_items),
-            "net_difference": net_diff,
+            "net_difference": snap["net_variance"],
             "items": wh_items,
         })
 
     items.sort(key=lambda x: (-abs(x["difference"]), x["name"], x["warehouse_id"]))
     return {
         "is_consolidated": is_consolidated,
+        "cycle_code": by_warehouse[0]["cycle_code"] if (not is_consolidated and by_warehouse) else None,
         "total_discrepancies": len(items),
         "by_warehouse": by_warehouse,
         "items": items,

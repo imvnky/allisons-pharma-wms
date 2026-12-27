@@ -1,3 +1,4 @@
+import calendar
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Any
 from sqlalchemy.orm import Session
@@ -7,6 +8,8 @@ from app.models.entities import (
     Product,
     DailyReconciliationRecord,
     InventorySession,
+    MonthlyInventoryCycle,
+    MonthlyInventoryItem,
     PhysicalCount,
     ShipmentArrival,
     ShipmentArrivalItem,
@@ -35,6 +38,142 @@ def _compute_urgency(expiry_date: Optional[date], remaining: int, today: date) -
     return "OK"
 
 
+def _parse_expiry_date_safe(exp_raw: Any) -> Optional[date]:
+    if not exp_raw:
+        return None
+    if isinstance(exp_raw, date):
+        return exp_raw.date() if hasattr(exp_raw, "hour") else exp_raw
+    s = str(exp_raw).strip()
+    if not s:
+        return None
+    try:
+        if len(s) == 7 and s[4] == "-":
+            yr, mo = int(s[:4]), int(s[5:7])
+            _, last_day = calendar.monthrange(yr, mo)
+            return date(yr, mo, last_day)
+        return date.fromisoformat(s[:10])
+    except Exception:
+        return None
+
+
+def _extract_monthly_cycle_expiry_pools(
+    db: Session,
+    cycle: MonthlyInventoryCycle,
+    anchor_date: date,
+    pack_by_prod: Dict[int, int],
+) -> Dict[int, List[Dict[str, Any]]]:
+    """
+    Extracts verified expiry lot pools from a MonthlyInventoryCycle:
+      1. If MonthlyInventoryItem is rectified with rectified_carton_lots / rectified_loose_lots -> uses those lots
+         independently per stream so partial rectification preserves the other stream's PhysicalCount expiries.
+      2. Else aggregates PhysicalCount rows (expiry_date IS NOT NULL) linked to cycle.id.
+    """
+    m_items = (
+        db.query(MonthlyInventoryItem)
+        .filter(MonthlyInventoryItem.cycle_id == cycle.id)
+        .all()
+    )
+    count_rows = (
+        db.query(PhysicalCount)
+        .filter(
+            PhysicalCount.monthly_cycle_id == cycle.id,
+            PhysicalCount.expiry_date.isnot(None),
+        )
+        .order_by(PhysicalCount.expiry_date.asc(), PhysicalCount.id.asc())
+        .all()
+    )
+    counted_by_prod: Dict[int, Dict[tuple, int]] = {}
+    for pc in count_rows:
+        if not pc.expiry_date:
+            continue
+        pack = pack_by_prod.get(pc.product_id, 1)
+        if pc.count_type == "CARTON":
+            units = int(pc.quantity or 0) * pack
+        elif pc.count_type == "LOOSE":
+            units = int(pc.quantity or 0)
+        else:
+            continue
+        if units > 0:
+            key = (pc.expiry_date, pc.count_type)
+            prod_b = counted_by_prod.setdefault(pc.product_id, {})
+            prod_b[key] = prod_b.get(key, 0) + units
+
+    pools_by_prod: Dict[int, List[Dict[str, Any]]] = {}
+    for it in m_items:
+        pid = it.product_id
+        pack = pack_by_prod.get(pid, 1)
+        lots: List[Dict[str, Any]] = []
+        is_rect = bool(getattr(it, "is_rectified", False))
+        rect_c = getattr(it, "rectified_carton_lots", None)
+        rect_l = getattr(it, "rectified_loose_lots", None)
+        cnt_map = counted_by_prod.get(pid, {})
+
+        # Cartons stream
+        if is_rect and rect_c is not None:
+            for idx, l in enumerate(rect_c):
+                exp_d = _parse_expiry_date_safe(l.get("expiry_date"))
+                c_qty = int(l.get("cartons") or 0)
+                if exp_d and c_qty > 0:
+                    lots.append({
+                        "id": f"mrect-c-{it.id}-{idx}",
+                        "batch_number": f"MONTHLY-{cycle.cycle_month}",
+                        "expiry_date": exp_d,
+                        "lot_date": anchor_date,
+                        "initial_units": c_qty * pack,
+                        "source": "MONTHLY_RECTIFIED",
+                    })
+        else:
+            for idx, ((exp_d, ctype), units) in enumerate(sorted(cnt_map.items())):
+                if ctype == "CARTON" and units > 0:
+                    lots.append({
+                        "id": f"mcnt-{cycle.id}-{pid}-CARTON-{idx}",
+                        "batch_number": f"MONTHLY-{cycle.cycle_month}",
+                        "expiry_date": exp_d,
+                        "lot_date": anchor_date,
+                        "initial_units": units,
+                        "source": "MONTHLY_COUNT",
+                    })
+
+        # Loose stream
+        if is_rect and rect_l is not None:
+            for idx, l in enumerate(rect_l):
+                exp_d = _parse_expiry_date_safe(l.get("expiry_date"))
+                l_qty = int(l.get("loose") or 0)
+                if exp_d and l_qty > 0:
+                    lots.append({
+                        "id": f"mrect-l-{it.id}-{idx}",
+                        "batch_number": f"MONTHLY-{cycle.cycle_month}",
+                        "expiry_date": exp_d,
+                        "lot_date": anchor_date,
+                        "initial_units": l_qty,
+                        "source": "MONTHLY_RECTIFIED",
+                    })
+        else:
+            for idx, ((exp_d, ctype), units) in enumerate(sorted(cnt_map.items())):
+                if ctype == "LOOSE" and units > 0:
+                    lots.append({
+                        "id": f"mcnt-{cycle.id}-{pid}-LOOSE-{idx}",
+                        "batch_number": f"MONTHLY-{cycle.cycle_month}",
+                        "expiry_date": exp_d,
+                        "lot_date": anchor_date,
+                        "initial_units": units,
+                        "source": "MONTHLY_COUNT",
+                    })
+
+        if lots:
+            pools_by_prod[pid] = lots
+
+    return pools_by_prod
+
+
+def _parse_date_only(dt_val) -> Optional[date]:
+    if dt_val is None:
+        return None
+    if isinstance(dt_val, date) and not hasattr(dt_val, "hour"):
+        return dt_val
+    return dt_val.date()
+
+
 def calculate_warehouse_fefo_state(
     db: Session,
     warehouse_id: int,
@@ -48,18 +187,77 @@ def calculate_warehouse_fefo_state(
     Computes remaining active stock lots per product in a warehouse using strict
     FEFO (First-Expired, First-Out) dynamic depletion.
 
-    Inflows (up to as_of_date if given):
-      1. WarehouseOpeningStockLot (or WarehouseOpeningStock if no split lots)
-      2. Verified ShipmentArrivalItem (is_deleted=False)
-      3. Approved inward TransferItem (carrying TransferItem.expiry_date)
+    When a COMPLETED MonthlyInventoryCycle has verified expiry lots (via
+    Rectify or counting staff PhysicalCounts) for a product at/before as_of_date,
+    that physical baseline supersedes pre-cycle undated stock and only post-cycle
+    movements (date > cycle reset date) add to or deplete those lots.
 
-    Outflows (up to as_of_date if given):
-      1. DailyReconciliationRecord.sales_qty
-      2. Outward TransferItem.dispatched_qty
+    Otherwise falls back cleanly to Opening Lots + Arrivals + Inward Transfers
+    (and active-cycle counted expiries if no dated lots exist yet) minus Sales
+    and Outward Transfers.
     """
     today = date.today()
     wh = db.query(Warehouse).filter(Warehouse.id == warehouse_id).first()
     products = db.query(Product).filter(Product.is_active == True).all()
+    pack_by_prod = {p.id: max(1, int(p.units_per_carton or 1)) for p in products}
+
+    # Check latest COMPLETED MonthlyInventoryCycle for verified monthly expiry baseline
+    completed_cycle = (
+        db.query(MonthlyInventoryCycle)
+        .filter(
+            MonthlyInventoryCycle.warehouse_id == warehouse_id,
+            MonthlyInventoryCycle.status == "COMPLETED",
+        )
+        .order_by(
+            MonthlyInventoryCycle.stopped_at.desc().nullslast(),
+            MonthlyInventoryCycle.period_end_date.desc().nullslast(),
+            MonthlyInventoryCycle.id.desc(),
+        )
+        .first()
+    )
+    completed_reset_date: Optional[date] = None
+    completed_lots_by_prod: Dict[int, List[Dict[str, Any]]] = {}
+    if completed_cycle:
+        reset_sess = (
+            db.query(InventorySession.audit_date)
+            .filter(
+                InventorySession.warehouse_id == warehouse_id,
+                InventorySession.audit_cycle_number == completed_cycle.cycle_code,
+            )
+            .order_by(InventorySession.audit_date.desc(), InventorySession.id.desc())
+            .first()
+        )
+        if reset_sess and reset_sess[0]:
+            completed_reset_date = reset_sess[0]
+        else:
+            stop_d = _parse_date_only(completed_cycle.stopped_at)
+            p_end = completed_cycle.period_end_date
+            if stop_d and p_end:
+                completed_reset_date = min(stop_d, p_end)
+            else:
+                completed_reset_date = p_end or stop_d or today
+
+        if as_of_date is None or completed_reset_date <= as_of_date:
+            completed_lots_by_prod = _extract_monthly_cycle_expiry_pools(
+                db, completed_cycle, completed_reset_date, pack_by_prod
+            )
+
+    # Check ACTIVE cycle expiries for fallback if a product has no dated batches elsewhere yet
+    active_cycle = (
+        db.query(MonthlyInventoryCycle)
+        .filter(
+            MonthlyInventoryCycle.warehouse_id == warehouse_id,
+            MonthlyInventoryCycle.status == "ACTIVE",
+        )
+        .order_by(MonthlyInventoryCycle.started_at.desc(), MonthlyInventoryCycle.id.desc())
+        .first()
+    )
+    active_lots_by_prod: Dict[int, List[Dict[str, Any]]] = {}
+    if active_cycle:
+        active_anchor = _parse_date_only(active_cycle.started_at) or today
+        active_lots_by_prod = _extract_monthly_cycle_expiry_pools(
+            db, active_cycle, active_anchor, pack_by_prod
+        )
 
     has_opening_baseline = bool(
         wh
@@ -105,6 +303,45 @@ def calculate_warehouse_fefo_state(
     if exclude_transfer_id is not None:
         out_trf_q = out_trf_q.filter(Transfer.id != exclude_transfer_id)
     outward_trf_by_product = dict(out_trf_q.group_by(TransferItem.product_id).all())
+
+    # Post-completed-cycle outflows (strictly AFTER completed_reset_date)
+    post_sales_by_product: Dict[int, int] = {}
+    post_out_trf_by_product: Dict[int, int] = {}
+    if completed_reset_date and completed_lots_by_prod:
+        ps_q = (
+            db.query(
+                DailyReconciliationRecord.product_id,
+                func.coalesce(func.sum(DailyReconciliationRecord.sales_qty), 0),
+            )
+            .join(InventorySession, DailyReconciliationRecord.session_id == InventorySession.id)
+            .filter(
+                InventorySession.warehouse_id == warehouse_id,
+                InventorySession.audit_date > completed_reset_date,
+            )
+        )
+        if as_of_date:
+            ps_q = ps_q.filter(InventorySession.audit_date <= as_of_date)
+        post_sales_by_product = dict(ps_q.group_by(DailyReconciliationRecord.product_id).all())
+
+        po_q = (
+            db.query(
+                TransferItem.product_id,
+                func.coalesce(func.sum(TransferItem.dispatched_qty), 0),
+            )
+            .join(Transfer, TransferItem.transfer_id == Transfer.id)
+            .filter(
+                Transfer.from_warehouse_id == warehouse_id,
+                TransferItem.product_id.isnot(None),
+                func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) > completed_reset_date,
+            )
+        )
+        if as_of_date:
+            po_q = po_q.filter(
+                func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) <= as_of_date
+            )
+        if exclude_transfer_id is not None:
+            po_q = po_q.filter(Transfer.id != exclude_transfer_id)
+        post_out_trf_by_product = dict(po_q.group_by(TransferItem.product_id).all())
 
     # Pre-load Opening Stock & Split Opening Lots for this warehouse (only after initial lock)
     opening_lots_map: Dict[int, List[WarehouseOpeningStockLot]] = {}
@@ -177,77 +414,133 @@ def calculate_warehouse_fefo_state(
         if (prod.product_type or "Medicines") == "Promotional Articles":
             continue
 
-        total_outflow = int(sales_by_product.get(prod.id, 0) or 0) + int(
-            outward_trf_by_product.get(prod.id, 0) or 0
-        )
-
         batch_pools: List[Dict[str, Any]] = []
 
-        # 1. Opening Stock Lots
-        if prod.id in opening_lots_map:
-            for o_lot in opening_lots_map[prod.id]:
-                if o_lot.total_units > 0:
+        if prod.id in completed_lots_by_prod and completed_reset_date:
+            # Verified physical expiry lots from latest COMPLETED monthly cycle supersede pre-cycle stock
+            total_outflow = int(post_sales_by_product.get(prod.id, 0) or 0) + int(
+                post_out_trf_by_product.get(prod.id, 0) or 0
+            )
+            batch_pools.extend(completed_lots_by_prod[prod.id])
+
+            for it, rec_date in arr_by_prod.get(prod.id, []):
+                if rec_date and rec_date > completed_reset_date:
                     batch_pools.append({
-                        "id": f"op-lot-{o_lot.id}",
-                        "batch_number": o_lot.batch_number or "OPENING",
-                        "expiry_date": o_lot.expiry_date,
-                        "lot_date": o_lot.opening_date,
-                        "initial_units": int(o_lot.total_units),
+                        "id": it.id,
+                        "batch_number": it.batch_number or "ARRIVAL",
+                        "expiry_date": it.expiry_date,
+                        "lot_date": rec_date,
+                        "initial_units": int(it.units_received or 0),
+                        "source": "ARRIVAL",
+                    })
+
+            for trf_item, app_at, trf_d in in_trf_by_prod.get(prod.id, []):
+                eff_d = trf_d or _parse_date_only(app_at) or today
+                if eff_d <= completed_reset_date:
+                    continue
+                exp_date = getattr(trf_item, "expiry_date", None)
+                if not exp_date and trf_item.batch_number:
+                    b_key = trf_item.batch_number.strip()
+                    if b_key not in batch_exp_cache:
+                        orig = (
+                            db.query(ShipmentArrivalItem.expiry_date)
+                            .filter(
+                                ShipmentArrivalItem.batch_number == b_key,
+                                ShipmentArrivalItem.expiry_date.isnot(None),
+                            )
+                            .first()
+                        )
+                        batch_exp_cache[b_key] = orig[0] if orig else None
+                    exp_date = batch_exp_cache[b_key]
+                if not exp_date and fallback_transfer_expiry:
+                    exp_date = today + timedelta(days=365)
+
+                qty_in = int(trf_item.received_qty or trf_item.dispatched_qty or 0)
+                if qty_in > 0:
+                    batch_pools.append({
+                        "id": f"trf-{trf_item.id}",
+                        "batch_number": trf_item.batch_number or "TRF-BATCH",
+                        "expiry_date": exp_date,
+                        "lot_date": eff_d,
+                        "initial_units": qty_in,
+                        "source": "TRANSFER_IN",
+                    })
+        else:
+            total_outflow = int(sales_by_product.get(prod.id, 0) or 0) + int(
+                outward_trf_by_product.get(prod.id, 0) or 0
+            )
+
+            # 1. Opening Stock Lots
+            if prod.id in opening_lots_map:
+                for o_lot in opening_lots_map[prod.id]:
+                    if o_lot.total_units > 0:
+                        batch_pools.append({
+                            "id": f"op-lot-{o_lot.id}",
+                            "batch_number": o_lot.batch_number or "OPENING",
+                            "expiry_date": o_lot.expiry_date,
+                            "lot_date": o_lot.opening_date,
+                            "initial_units": int(o_lot.total_units),
+                            "source": "OPENING",
+                        })
+            elif prod.id in opening_rows_map:
+                o_row = opening_rows_map[prod.id]
+                if o_row.total_units > 0:
+                    batch_pools.append({
+                        "id": f"op-{o_row.id}",
+                        "batch_number": getattr(o_row, "batch_number", None) or "OPENING",
+                        "expiry_date": getattr(o_row, "expiry_date", None),
+                        "lot_date": o_row.opening_date,
+                        "initial_units": int(o_row.total_units),
                         "source": "OPENING",
                     })
-        elif prod.id in opening_rows_map:
-            o_row = opening_rows_map[prod.id]
-            if o_row.total_units > 0:
+
+            # 2. Verified Arrivals
+            for it, rec_date in arr_by_prod.get(prod.id, []):
                 batch_pools.append({
-                    "id": f"op-{o_row.id}",
-                    "batch_number": getattr(o_row, "batch_number", None) or "OPENING",
-                    "expiry_date": getattr(o_row, "expiry_date", None),
-                    "lot_date": o_row.opening_date,
-                    "initial_units": int(o_row.total_units),
-                    "source": "OPENING",
+                    "id": it.id,
+                    "batch_number": it.batch_number or "ARRIVAL",
+                    "expiry_date": it.expiry_date,
+                    "lot_date": rec_date,
+                    "initial_units": int(it.units_received or 0),
+                    "source": "ARRIVAL",
                 })
 
-        # 2. Verified Arrivals
-        for it, rec_date in arr_by_prod.get(prod.id, []):
-            batch_pools.append({
-                "id": it.id,
-                "batch_number": it.batch_number or "ARRIVAL",
-                "expiry_date": it.expiry_date,
-                "lot_date": rec_date,
-                "initial_units": int(it.units_received or 0),
-                "source": "ARRIVAL",
-            })
-
-        # 3. Approved Inward Transfers
-        for trf_item, app_at, trf_d in in_trf_by_prod.get(prod.id, []):
-            exp_date = getattr(trf_item, "expiry_date", None)
-            if not exp_date and trf_item.batch_number:
-                b_key = trf_item.batch_number.strip()
-                if b_key not in batch_exp_cache:
-                    orig = (
-                        db.query(ShipmentArrivalItem.expiry_date)
-                        .filter(
-                            ShipmentArrivalItem.batch_number == b_key,
-                            ShipmentArrivalItem.expiry_date.isnot(None),
+            # 3. Approved Inward Transfers
+            for trf_item, app_at, trf_d in in_trf_by_prod.get(prod.id, []):
+                exp_date = getattr(trf_item, "expiry_date", None)
+                if not exp_date and trf_item.batch_number:
+                    b_key = trf_item.batch_number.strip()
+                    if b_key not in batch_exp_cache:
+                        orig = (
+                            db.query(ShipmentArrivalItem.expiry_date)
+                            .filter(
+                                ShipmentArrivalItem.batch_number == b_key,
+                                ShipmentArrivalItem.expiry_date.isnot(None),
+                            )
+                            .first()
                         )
-                        .first()
-                    )
-                    batch_exp_cache[b_key] = orig[0] if orig else None
-                exp_date = batch_exp_cache[b_key]
-            if not exp_date and fallback_transfer_expiry:
-                exp_date = today + timedelta(days=365)
+                        batch_exp_cache[b_key] = orig[0] if orig else None
+                    exp_date = batch_exp_cache[b_key]
+                if not exp_date and fallback_transfer_expiry:
+                    exp_date = today + timedelta(days=365)
 
-            qty_in = int(trf_item.received_qty or trf_item.dispatched_qty or 0)
-            if qty_in > 0:
-                lot_d = app_at.date() if app_at else (trf_d or today)
-                batch_pools.append({
-                    "id": f"trf-{trf_item.id}",
-                    "batch_number": trf_item.batch_number or "TRF-BATCH",
-                    "expiry_date": exp_date,
-                    "lot_date": lot_d,
-                    "initial_units": qty_in,
-                    "source": "TRANSFER_IN",
-                })
+                qty_in = int(trf_item.received_qty or trf_item.dispatched_qty or 0)
+                if qty_in > 0:
+                    lot_d = app_at.date() if app_at else (trf_d or today)
+                    batch_pools.append({
+                        "id": f"trf-{trf_item.id}",
+                        "batch_number": trf_item.batch_number or "TRF-BATCH",
+                        "expiry_date": exp_date,
+                        "lot_date": lot_d,
+                        "initial_units": qty_in,
+                        "source": "TRANSFER_IN",
+                    })
+
+            # Active-cycle fallback: if no dated lots exist yet from opening/arrivals/transfers,
+            # surface expiries already entered during the ACTIVE Monthly Inventory cycle.
+            if not any(b.get("expiry_date") for b in batch_pools) and prod.id in active_lots_by_prod:
+                batch_pools = [dict(l) for l in active_lots_by_prod[prod.id]]
+                total_outflow = 0
 
         # Sort strictly by FEFO (earliest expiry first; un-dated opening stock last)
         batch_pools.sort(

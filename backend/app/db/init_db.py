@@ -225,6 +225,33 @@ def ensure_feature_tiles(db: Session):
             db.add(TileRolePermission(tile_id=hist_tile.id, role_id=role_sa.id))
             db.add(RoleSubPermission(role_id=role_sa.id, sub_permission_id=view_sub.id))
 
+    cross_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_CROSS_WH_DEMAND").first()
+    if not cross_tile:
+        cross_tile = DashboardTile(
+            tile_key="DAILY_BOOK_CROSS_WH_DEMAND",
+            title="Daily Book Stock - Cross-Warehouse Demand Comparison",
+            route_path="/reconciliation",
+            category="Reconciliation",
+            icon="ArrowLeftRight",
+            sort_order=6,
+        )
+        db.add(cross_tile)
+        db.flush()
+
+        view_cross_sub = TileSubPermission(
+            tile_id=cross_tile.id,
+            code="VIEW",
+            label="View Cross-Warehouse Stock & Sales Demand Comparison",
+        )
+        db.add(view_cross_sub)
+        db.flush()
+
+        for r_code in ("SUPER_ADMIN", "HQ_ADMIN"):
+            role_obj = db.query(Role).filter(Role.code == r_code).first()
+            if role_obj:
+                db.add(TileRolePermission(tile_id=cross_tile.id, role_id=role_obj.id))
+                db.add(RoleSubPermission(role_id=role_obj.id, sub_permission_id=view_cross_sub.id))
+
     db.commit()
 
 
@@ -343,6 +370,7 @@ def init_db():
                 {"key": "DISPLAY_COUNTING", "title": "Display Counting", "path": "/counting/display", "cat": "Floor Counting", "icon": "Store", "order": 3, "roles": [role_sa, role_sup, role_display]},
                 {"key": "RECONCILIATION", "title": "Daily Book Stock", "path": "/reconciliation", "cat": "Reconciliation", "icon": "FileSpreadsheet", "order": 4, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "DAILY_BOOK_HISTORY", "title": "Daily Book Stock - Historical View", "path": "/reconciliation", "cat": "Reconciliation", "icon": "History", "order": 5, "roles": [role_sa]},
+                {"key": "DAILY_BOOK_CROSS_WH_DEMAND", "title": "Daily Book Stock - Cross-Warehouse Demand Comparison", "path": "/reconciliation", "cat": "Reconciliation", "icon": "ArrowLeftRight", "order": 6, "roles": [role_sa, role_hq]},
                 {"key": "SHIPMENTS_ARRIVALS", "title": "Arrivals & Sea Shipments", "path": "/shipments/arrivals", "cat": "Shipments", "icon": "Ship", "order": 5, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "TRANSFERS", "title": "Inter-Warehouse Transfers", "path": "/shipments/transfers", "cat": "Shipments", "icon": "ArrowLeftRight", "order": 6, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "PRODUCT_DIFFERENCES", "title": "Product Differences", "path": "/alerts/differences", "cat": "Alerts & Quality", "icon": "AlertTriangle", "order": 7, "roles": [role_sa, role_hq, role_sup]},

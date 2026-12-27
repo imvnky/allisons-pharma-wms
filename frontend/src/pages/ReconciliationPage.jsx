@@ -6,6 +6,7 @@ import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
+import { exportToXlsx } from "../utils/exportUtils";
 import {
   FileSpreadsheet,
   Download,
@@ -13,20 +14,27 @@ import {
   Search,
   CheckCircle2,
   ChevronRight,
+  ChevronDown,
   Send,
   Info,
   X,
   Lock,
-  History
+  History,
+  Layers,
+  Building2,
+  TrendingUp,
+  ArrowRightLeft,
+  Clock
 } from "lucide-react";
 
 export default function ReconciliationPage() {
-  const { user, activeWarehouse, canAccessTile } = useAuth();
+  const { user, activeWarehouse, setActiveWarehouse, canAccessTile } = useAuth();
   const { language, t } = useLanguage();
   const { toast } = useDialog();
   const isPt = language === "pt";
   const todayStr = new Date().toISOString().split("T")[0];
   const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
+  const isAdminViewer = ["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code);
   const canViewHistory =
     isSuperAdmin ||
     (typeof canAccessTile === "function" && canAccessTile("DAILY_BOOK_HISTORY"));
@@ -35,6 +43,10 @@ export default function ReconciliationPage() {
   const [selectedDate, setSelectedDate] = useState(todayStr);
   // Red box: optional read-only historical view date (permission-gated)
   const [historyDate, setHistoryDate] = useState("");
+  const [viewMode, setViewMode] = useState("consolidated"); // "consolidated" | "detailed"
+  const [rebalanceOnly, setRebalanceOnly] = useState(false);
+  const [warehouses, setWarehouses] = useState([]);
+  const [expandedRows, setExpandedRows] = useState({});
   const [sheetData, setSheetData] = useState(null);
   const [search, setSearch] = useState("");
   const [finalizeModal, setFinalizeModal] = useState(false);
@@ -45,7 +57,9 @@ export default function ReconciliationPage() {
   const effectiveDate = isSuperAdmin ? selectedDate : todayStr;
   const isHistoryMode = Boolean(canViewHistory && historyDate);
   const queryDate = isHistoryMode ? historyDate : effectiveDate;
-  const isConsolidated = sheetData?.is_consolidated || activeWarehouse?.id === "ALL";
+  const isDetailed = viewMode === "detailed";
+  const canViewCrossWhDemand = Boolean(sheetData?.can_view_cross_warehouse_demand);
+  const isConsolidated = sheetData?.is_consolidated || activeWarehouse?.id === "ALL" || activeWarehouse?.code === "ALL";
   const isAlreadyUploadedToday = Boolean(sheetData?.daily_sales_uploaded);
 
   useEffect(() => {
@@ -55,14 +69,25 @@ export default function ReconciliationPage() {
   }, [isSuperAdmin, todayStr]);
 
   useEffect(() => {
+    if (isAdminViewer) {
+      apiRequest("/auth/warehouses")
+        .then((res) => setWarehouses(Array.isArray(res) ? res : []))
+        .catch(() => {});
+    }
+  }, [isAdminViewer]);
+
+  useEffect(() => {
+    setExpandedRows({});
+    setSelectedDetailIdx(null);
     loadSheet();
-  }, [queryDate, isHistoryMode, activeWarehouse?.id]);
+  }, [queryDate, isHistoryMode, activeWarehouse?.id, viewMode]);
 
   function loadSheet() {
     setLoading(true);
-    const whId = activeWarehouse?.id || (["SUPER_ADMIN", "HQ_ADMIN"].includes(user?.role?.code) ? "ALL" : 1);
+    const whId = activeWarehouse?.id || (isAdminViewer ? "ALL" : 1);
     const histQs = isHistoryMode ? "&history_mode=true" : "";
-    apiRequest(`/reconciliation/sheet?target_date=${queryDate}&warehouse_id=${whId}${histQs}`)
+    const detailQs = viewMode === "detailed" ? "&include_details=true" : "";
+    apiRequest(`/reconciliation/sheet?target_date=${queryDate}&warehouse_id=${whId}${histQs}${detailQs}`)
       .then((data) => {
         setSheetData(data);
       })
@@ -86,13 +111,193 @@ export default function ReconciliationPage() {
   }
 
   const records = sheetData?.records || [];
-  const filteredRecords = records.filter((r) => {
-    const q = search.toLowerCase();
+  const filteredRecords = [...records]
+    .filter((r) => {
+      const q = search.trim().toLowerCase();
+      if (q) {
+        const matchesSearch =
+          (r.product_name || "").toLowerCase().includes(q) ||
+          (r.sku || "").toLowerCase().includes(q);
+        if (!matchesSearch) return false;
+      }
+      if (isDetailed && rebalanceOnly && canViewCrossWhDemand) {
+        return Boolean(r.rebalance_hint);
+      }
+      return true;
+    })
+    .sort((a, b) => {
+      const nameCmp = (a.product_name || "").localeCompare(b.product_name || "", undefined, {
+        sensitivity: "base",
+      });
+      if (nameCmp !== 0) return nameCmp;
+      return (a.sku || "").localeCompare(b.sku || "");
+    });
+
+  const formatRunwayBadge = (avgDaily, daysLeft) => {
+    const avg = Number(avgDaily || 0);
+    if (avg <= 0) {
+      return (
+        <span className="inline-flex items-center px-2 py-0.5 rounded-md bg-slate-100 text-slate-500 text-[10px] font-semibold">
+          {t("dashboard.noMovement", "No movement")}
+        </span>
+      );
+    }
+    const d = daysLeft === null || daysLeft === undefined ? 999 : Number(daysLeft);
+    const tone =
+      d <= 7
+        ? "bg-rose-50 text-rose-700 border-rose-200"
+        : d <= 15
+        ? "bg-amber-50 text-amber-800 border-amber-200"
+        : "bg-emerald-50 text-emerald-700 border-emerald-200";
     return (
-      (r.product_name || "").toLowerCase().includes(q) ||
-      (r.sku || "").toLowerCase().includes(q)
+      <span className={`inline-flex items-center gap-1 px-2 py-0.5 rounded-md border text-[10px] font-bold font-mono ${tone}`}>
+        <span>{avg.toFixed(1)}/{t("reconciliation.daysSuffix", "d")}</span>
+        <span>•</span>
+        <span>{daysLeft !== null && daysLeft !== undefined ? `${d}${t("reconciliation.daysSuffix", "d")}` : "—"}</span>
+      </span>
     );
-  });
+  };
+
+  const renderRebalanceBadge = (hint) => {
+    if (!hint) return <span className="text-slate-300 text-[11px]">—</span>;
+    if (hint.action === "REBALANCE") {
+      return (
+        <span
+          title={`${hint.from_warehouse_name} (${hint.from_stock}u, ${hint.from_avg_daily_sales}/d) → ${hint.to_warehouse_name} (${hint.to_stock}u, ${hint.to_avg_daily_sales}/d)`}
+          className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold"
+        >
+          <ArrowRightLeft className="w-3 h-3 shrink-0" />
+          <span>
+            {t("reconciliation.moveSuggestionLabel", "Move")} {hint.from_warehouse_code?.slice(0, 3)} → {hint.to_warehouse_code?.slice(0, 3)}
+          </span>
+        </span>
+      );
+    }
+    const labelKey =
+      hint.action === "HIGH_DEMAND"
+        ? t("reconciliation.highDemandLabel", "High Demand")
+        : t("reconciliation.monitorDemandLabel", "Monitor Demand");
+    const targetCode = hint.to_warehouse_code || hint.top_demand_warehouse_code || "";
+    const targetDays = hint.to_days_remaining ?? hint.top_days_remaining;
+    return (
+      <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+        <TrendingUp className="w-3 h-3 shrink-0" />
+        <span>
+          {labelKey}: {targetCode} {targetDays !== null && targetDays !== undefined ? `(${targetDays}${t("reconciliation.daysSuffix", "d")})` : ""}
+        </span>
+      </span>
+    );
+  };
+
+  const formatExpiryText = (lots) => {
+    if (!Array.isArray(lots) || lots.length === 0) return "-";
+    return lots
+      .map((l) => `${l.expiry_date || "NoExp"}${l.batch_number ? ` [${l.batch_number}]` : ""}: ${l.remaining_units}u`)
+      .join(" | ");
+  };
+
+  const handleExportExcel = () => {
+    const scopeCode = isConsolidated ? "ALL" : (activeWarehouse?.code || "WH");
+    const headers = [
+      t("reconciliation.colSku", "SKU"),
+      t("reconciliation.colDescription", "Product"),
+      isPt ? "Embalagem" : "Pack Size",
+      t("reconciliation.colOpening", "Opening"),
+      t("reconciliation.colSeaArrival", "Sea Arrival"),
+      t("reconciliation.colAirArrival", "Air Arrival"),
+      t("reconciliation.colInternalArrival", "Internal WH Arrivals"),
+      t("reconciliation.colTransfers", "Transfers Out"),
+      t("reconciliation.colSalesReadOnly", "Sales"),
+      t("reconciliation.colApprox", "Book Stock"),
+      ...(isDetailed
+        ? [
+            t("reconciliation.colAvgSales", "Avg/Day"),
+            t("reconciliation.colRunway", "Runway (Days)"),
+            ...(canViewCrossWhDemand ? [t("reconciliation.colRebalance", "Transfer / Demand")] : []),
+          ]
+        : []),
+      t("reconciliation.colExpiryFefo", "Expiry (FEFO)"),
+    ];
+    const rows = filteredRecords.map((r) => [
+      r.sku,
+      r.product_name,
+      r.units_per_carton || 1,
+      r.opening_stock || 0,
+      r.sea_arrivals_qty || 0,
+      r.air_arrivals_qty || 0,
+      r.internal_arrivals_qty || 0,
+      r.transfers_qty || 0,
+      r.sales_qty || 0,
+      r.required_stock || 0,
+      ...(isDetailed
+        ? [
+            r.avg_daily_sales ?? 0,
+            r.days_remaining ?? "-",
+            ...(canViewCrossWhDemand
+              ? [
+                  r.rebalance_hint
+                    ? r.rebalance_hint.action === "REBALANCE"
+                      ? `Move ${r.rebalance_hint.from_warehouse_code} -> ${r.rebalance_hint.to_warehouse_code}`
+                      : `${r.rebalance_hint.action}: ${r.rebalance_hint.to_warehouse_code || r.rebalance_hint.top_demand_warehouse_code || ""} (${r.rebalance_hint.to_days_remaining ?? r.rebalance_hint.top_days_remaining ?? "-"}d)`
+                    : "-",
+                ]
+              : []),
+          ]
+        : []),
+      formatExpiryText(r.expiry_lots),
+    ]);
+
+    const sheets = [
+      {
+        name: "Daily Book Stock",
+        headers,
+        rows,
+      },
+    ];
+
+    if (isDetailed && isConsolidated) {
+      const branchHeaders = [
+        "SKU",
+        "Product",
+        t("reconciliation.colBranch", "Branch"),
+        t("reconciliation.colOpening", "Opening"),
+        t("reconciliation.colSeaArrival", "Sea Arrival"),
+        t("reconciliation.colAirArrival", "Air Arrival"),
+        t("reconciliation.colInternalArrival", "Internal WH Arrivals"),
+        t("reconciliation.colTransfers", "Transfers Out"),
+        t("reconciliation.colSalesReadOnly", "Sales"),
+        t("reconciliation.colApprox", "Book Stock"),
+        t("reconciliation.colAvgSales", "Avg/Day"),
+        t("reconciliation.colRunway", "Runway (Days)"),
+        t("reconciliation.colExpiryFefo", "Expiry (FEFO)"),
+      ];
+      const branchRows = [];
+      filteredRecords.forEach((r) => {
+        (r.warehouse_breakdown || []).forEach((wb) => {
+          branchRows.push([
+            r.sku,
+            r.product_name,
+            wb.warehouse_name,
+            wb.opening_stock || 0,
+            wb.sea_arrivals_qty || 0,
+            wb.air_arrivals_qty || 0,
+            wb.internal_arrivals_qty || 0,
+            wb.transfers_qty || 0,
+            wb.sales_qty || 0,
+            wb.required_stock || 0,
+            wb.avg_daily_sales ?? 0,
+            wb.days_remaining ?? "-",
+            formatExpiryText(wb.expiry_lots),
+          ]);
+        });
+      });
+      if (branchRows.length > 0) {
+        sheets.push({ name: "Branch Breakdown", headers: branchHeaders, rows: branchRows });
+      }
+    }
+
+    exportToXlsx(`Daily_Book_Stock_${scopeCode}_${queryDate}.xlsx`, sheets);
+  };
 
   const totalOpening = records.reduce((acc, r) => acc + (r.opening_stock || 0), 0);
   const totalSeaArrivals = records.reduce((acc, r) => acc + (r.sea_arrivals_qty || 0), 0);
@@ -209,6 +414,14 @@ export default function ReconciliationPage() {
                 </button>
               )
             )}
+
+          <button
+            onClick={handleExportExcel}
+            className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5" />
+            <span>{t("reconciliation.exportExcelBtn", "Export Excel")}</span>
+          </button>
 
           <button
             onClick={() => window.print()}
@@ -375,48 +588,141 @@ export default function ReconciliationPage() {
       </div>
 
       {/* Table Toolbar */}
-      <div className="shrink-0 bento-card p-3 sm:p-3.5 flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 sm:gap-3">
-        <div className="relative flex-1 max-w-md">
-          <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
-          <input
-            type="text"
-            placeholder={t("reconciliation.filterPlaceholder", "Filter SKU or Product Description...")}
-            value={search}
-            onChange={(e) => setSearch(e.target.value)}
-            className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 placeholder:text-slate-400"
-          />
-        </div>
-        <div className="flex flex-wrap items-center gap-3">
-          {canViewHistory && (
-            <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
-              <History className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-              <span className="text-[11px] font-bold text-slate-600">
-                {t("reconciliation.historyFilterLabel", "Historical View:")}
-              </span>
+      <div className="shrink-0 bento-card p-3 sm:p-3.5 flex flex-col gap-2.5">
+        <div className="flex flex-col lg:flex-row lg:items-center justify-between gap-2.5">
+          <div className="flex flex-wrap items-center gap-2.5 flex-1">
+            <div className="relative flex-1 min-w-[200px] max-w-md">
+              <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
               <input
-                type="date"
-                max={todayStr}
-                value={historyDate}
-                onChange={(e) => setHistoryDate(e.target.value)}
-                title={t("reconciliation.historyFilterLabel", "Historical View")}
-                className="text-xs font-mono font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+                type="text"
+                placeholder={t("reconciliation.filterPlaceholder", "Filter SKU or Product Description...")}
+                value={search}
+                onChange={(e) => setSearch(e.target.value)}
+                className="w-full pl-9 pr-4 py-1.5 bg-slate-50 border border-slate-200 rounded-xl text-xs focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-800 placeholder:text-slate-400"
               />
-              {historyDate && (
+            </div>
+
+            {/* Consolidated vs Detailed View Mode Toggle */}
+            <div className="inline-flex p-0.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold">
+              <button
+                type="button"
+                onClick={() => {
+                  setViewMode("consolidated");
+                  setRebalanceOnly(false);
+                }}
+                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === "consolidated"
+                    ? "bg-white text-indigo-700 shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Building2 className="w-3.5 h-3.5" />
+                <span>{t("reconciliation.consolidatedView", "Consolidated")}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setViewMode("detailed")}
+                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                  viewMode === "detailed"
+                    ? "bg-indigo-600 text-white shadow-xs"
+                    : "text-slate-600 hover:text-slate-900"
+                }`}
+              >
+                <Layers className="w-3.5 h-3.5" />
+                <span>{t("reconciliation.detailedView", "Detailed")}</span>
+              </button>
+            </div>
+
+            {isDetailed && canViewCrossWhDemand && (
+              <button
+                type="button"
+                onClick={() => setRebalanceOnly((v) => !v)}
+                className={`px-3 py-1.5 rounded-xl border text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer ${
+                  rebalanceOnly
+                    ? "bg-indigo-600 text-white border-indigo-700 shadow-xs"
+                    : "bg-indigo-50 text-indigo-700 border-indigo-200 hover:bg-indigo-100"
+                }`}
+              >
+                <ArrowRightLeft className="w-3.5 h-3.5" />
+                <span>{t("reconciliation.rebalanceOnlyBtn", "Rebalance / High Demand")}</span>
+              </button>
+            )}
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5">
+            {isAdminViewer && warehouses.length > 0 && (
+              <div className="flex flex-wrap items-center gap-1 bg-slate-50 border border-slate-200 rounded-xl p-1 text-[11px] font-bold">
                 <button
                   type="button"
-                  onClick={() => setHistoryDate("")}
-                  title={t("reconciliation.returnToToday", "Back to Today")}
-                  className="p-0.5 rounded hover:bg-slate-200 text-slate-500 cursor-pointer"
+                  onClick={() => setActiveWarehouse({ id: "ALL", code: "ALL", name: "All Warehouses (Consolidated)" })}
+                  className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                    activeWarehouse?.id === "ALL" || activeWarehouse?.code === "ALL"
+                      ? "bg-slate-900 text-white shadow-2xs"
+                      : "text-slate-600 hover:bg-white"
+                  }`}
                 >
-                  <X className="w-3 h-3" />
+                  {t("reconciliation.allWarehousesBtn", "All")}
                 </button>
-              )}
+                {warehouses.map((w) => (
+                  <button
+                    key={w.id}
+                    type="button"
+                    onClick={() => setActiveWarehouse(w)}
+                    className={`px-2.5 py-1 rounded-lg transition-colors cursor-pointer ${
+                      String(activeWarehouse?.id) === String(w.id)
+                        ? "bg-indigo-600 text-white shadow-2xs"
+                        : "text-slate-600 hover:bg-white"
+                    }`}
+                  >
+                    {(w.name || "").split(" ")[0]}
+                  </button>
+                ))}
+              </div>
+            )}
+
+            {canViewHistory && (
+              <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200 text-xs">
+                <History className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+                <span className="text-[11px] font-bold text-slate-600">
+                  {t("reconciliation.historyFilterLabel", "Historical View:")}
+                </span>
+                <input
+                  type="date"
+                  max={todayStr}
+                  value={historyDate}
+                  onChange={(e) => setHistoryDate(e.target.value)}
+                  title={t("reconciliation.historyFilterLabel", "Historical View")}
+                  className="text-xs font-mono font-bold text-slate-800 bg-transparent focus:outline-none cursor-pointer"
+                />
+                {historyDate && (
+                  <button
+                    type="button"
+                    onClick={() => setHistoryDate("")}
+                    title={t("reconciliation.returnToToday", "Back to Today")}
+                    className="p-0.5 rounded hover:bg-slate-200 text-slate-500 cursor-pointer"
+                  >
+                    <X className="w-3 h-3" />
+                  </button>
+                )}
+              </div>
+            )}
+            <div className="text-xs text-slate-500 font-semibold">
+              {filteredRecords.length} / {records.length} {t("common.skus", "SKUs")}
             </div>
-          )}
-          <div className="text-xs text-slate-500 font-semibold">
-            {filteredRecords.length} / {records.length} {t("common.skus", "SKUs")}
           </div>
         </div>
+
+        {isDetailed && (
+          <div className="px-3 py-2 rounded-xl bg-indigo-50/70 border border-indigo-200/80 text-[11px] text-indigo-900 flex items-center gap-2">
+            <Layers className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
+            <span>
+              {t(
+                "reconciliation.detailedBanner",
+                "Detailed View — Showing per-warehouse demand velocity, estimated stock runway, FEFO batches, and transfer rebalancing insights."
+              )}
+            </span>
+          </div>
+        )}
       </div>
 
       {/* Mobile & Portrait Tablet Summary Cards (< 1024px) — zero horizontal scrolling */}
@@ -473,9 +779,16 @@ export default function ReconciliationPage() {
                 <ChevronRight className="w-4 h-4 text-indigo-500 shrink-0" />
               </div>
 
+              {isDetailed && (
+                <div className="flex flex-wrap items-center gap-1.5 pt-1">
+                  {formatRunwayBadge(r.avg_daily_sales, r.days_remaining)}
+                  {canViewCrossWhDemand && renderRebalanceBadge(r.rebalance_hint)}
+                </div>
+              )}
+
               {Array.isArray(r.expiry_lots) && r.expiry_lots.length > 0 && (
                 <div className="pt-1">
-                  <FefoExpiryBadges lots={r.expiry_lots.slice(0, 2)} isPt={isPt} showCartons={false} />
+                  <FefoExpiryBadges lots={r.expiry_lots.slice(0, 2)} isPt={isPt} showCartons={isDetailed} />
                 </div>
               )}
             </button>
@@ -492,24 +805,48 @@ export default function ReconciliationPage() {
       <div className="hidden lg:flex print:flex bento-card overflow-hidden print:overflow-visible print:border-0 print:shadow-none lg:flex-1 lg:min-h-0 flex-col">
         <div className="flex-1 min-h-0 overflow-auto print:overflow-visible">
           <table className="w-full text-left text-xs border-collapse">
-            <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
+            <thead className="sticky top-0 z-20 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/90 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                <th className="p-3 sticky left-0 bg-slate-50 z-20 w-32">{t("reconciliation.colSku", "SKU")}</th>
-                <th className="p-3 min-w-52">{t("reconciliation.colDescription", "Description & Pack")}</th>
-                <th className="p-3 text-right">{t("reconciliation.colOpening", "Opening")}</th>
-                <th className="p-3 text-right text-emerald-700 bg-emerald-50/50">{t("reconciliation.colSeaArrival", "Sea Arrival")}</th>
-                <th className="p-3 text-right text-sky-700 bg-sky-50/50">{t("reconciliation.colAirArrival", "Air Arrival")}</th>
-                <th className="p-3 text-right text-teal-700 bg-teal-50/50">{t("reconciliation.colInternalArrival", "Internal WH Arrivals")}</th>
-                <th className="p-3 text-right text-amber-700 bg-amber-50/50">{t("reconciliation.colTransfers", "Transfers Out")}</th>
-                <th className="p-3 text-right bg-indigo-50/70 text-indigo-900 font-black">
+                <th className="p-3 sticky top-0 left-0 bg-slate-50 z-30 w-32 border-r border-slate-200/70">
+                  {t("reconciliation.colSku", "SKU")}
+                </th>
+                <th className="p-3 sticky top-0 bg-slate-50 z-20 min-w-52">
+                  {t("reconciliation.colDescription", "Description & Pack")}
+                </th>
+                <th className="p-3 sticky top-0 bg-slate-50 z-20 text-right">
+                  {t("reconciliation.colOpening", "Opening")}
+                </th>
+                <th className="p-3 sticky top-0 text-right text-emerald-700 bg-emerald-50 z-20">
+                  {t("reconciliation.colSeaArrival", "Sea Arrival")}
+                </th>
+                <th className="p-3 sticky top-0 text-right text-sky-700 bg-sky-50 z-20">
+                  {t("reconciliation.colAirArrival", "Air Arrival")}
+                </th>
+                <th className="p-3 sticky top-0 text-right text-teal-700 bg-teal-50 z-20">
+                  {t("reconciliation.colInternalArrival", "Internal WH Arrivals")}
+                </th>
+                <th className="p-3 sticky top-0 text-right text-amber-700 bg-amber-50 z-20">
+                  {t("reconciliation.colTransfers", "Transfers Out")}
+                </th>
+                <th className="p-3 sticky top-0 text-right bg-indigo-50 z-20 text-indigo-900 font-black">
                   {t("reconciliation.colSalesReadOnly", "Sales")}
                 </th>
-                <th className="p-3 text-right bg-slate-100/90 font-black text-slate-900">
+                <th className="p-3 sticky top-0 text-right bg-slate-100 z-20 font-black text-slate-900">
                   {t("reconciliation.colApprox", "Book Stock")}
                 </th>
-                <th className="p-3 min-w-[165px]">
+                <th className="p-3 sticky top-0 bg-slate-50 z-20 min-w-[175px]">
                   {t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}
                 </th>
+                {isDetailed && (
+                  <th className="p-3 sticky top-0 bg-slate-50 z-20 min-w-[130px]">
+                    {t("reconciliation.colAvgSales", "Avg/Day")} • {t("reconciliation.colRunway", "Runway")}
+                  </th>
+                )}
+                {isDetailed && canViewCrossWhDemand && (
+                  <th className="p-3 sticky top-0 bg-slate-50 z-20 min-w-[165px]">
+                    {t("reconciliation.colRebalance", "Transfer / Demand")}
+                  </th>
+                )}
               </tr>
             </thead>
             <tbody className="divide-y divide-slate-100 text-slate-700">
@@ -519,61 +856,201 @@ export default function ReconciliationPage() {
                 const seaQty = r.sea_arrivals_qty || 0;
                 const airQty = r.air_arrivals_qty || 0;
                 const internalQty = r.internal_arrivals_qty || 0;
+                const isRowExpanded = Boolean(expandedRows[r.record_id]);
+                const totalCols = 10 + (isDetailed ? 1 : 0) + (isDetailed && canViewCrossWhDemand ? 1 : 0);
                 return (
-                  <tr key={r.record_id} className="hover:bg-slate-50/80 transition-colors">
-                    {/* SKU */}
-                    <td className="p-3 font-mono font-bold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-100">
-                      {r.sku}
-                    </td>
+                  <React.Fragment key={r.record_id}>
+                    <tr
+                      onClick={() => {
+                        if (isDetailed && !isConsolidated) {
+                          setExpandedRows((prev) => ({ ...prev, [r.record_id]: !prev[r.record_id] }));
+                        }
+                      }}
+                      className={`hover:bg-slate-50/80 transition-colors ${
+                        isDetailed && !isConsolidated ? "cursor-pointer" : ""
+                      }`}
+                    >
+                      {/* SKU */}
+                      <td className="p-3 font-mono font-bold text-slate-900 sticky left-0 bg-white z-10 border-r border-slate-100">
+                        <div className="flex items-center gap-1.5">
+                          {isDetailed && !isConsolidated && (
+                            <ChevronDown
+                              className={`w-3.5 h-3.5 text-indigo-500 shrink-0 transition-transform ${
+                                isRowExpanded ? "rotate-180" : ""
+                              }`}
+                            />
+                          )}
+                          <span>{r.sku}</span>
+                        </div>
+                      </td>
 
-                    {/* Description & Pack */}
-                    <td className="p-3">
-                      <div className="font-bold text-slate-900">{r.product_name}</div>
-                      <div className="text-[10px] text-slate-400">
-                        {isPt ? `Emb. de ${packSize} unid.` : `Pack of ${packSize} units`}
-                      </div>
-                    </td>
+                      {/* Description & Pack */}
+                      <td className="p-3">
+                        <div className="font-bold text-slate-900">{r.product_name}</div>
+                        <div className="text-[10px] text-slate-400">
+                          {isPt ? `Emb. de ${packSize} unid.` : `Pack of ${packSize} units`}
+                        </div>
+                      </td>
 
-                    {/* Opening */}
-                    <td className="p-3 text-right font-mono text-slate-600">
-                      {(r.opening_stock || 0).toLocaleString()}
-                    </td>
+                      {/* Opening */}
+                      <td className="p-3 text-right font-mono text-slate-600">
+                        {(r.opening_stock || 0).toLocaleString()}
+                      </td>
 
-                    {/* Sea Arrival */}
-                    <td className="p-3 text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
-                      {seaQty > 0 ? `+${seaQty.toLocaleString()}` : "0"}
-                    </td>
+                      {/* Sea Arrival */}
+                      <td className="p-3 text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
+                        {seaQty > 0 ? `+${seaQty.toLocaleString()}` : "0"}
+                      </td>
 
-                    {/* Air Arrival */}
-                    <td className="p-3 text-right font-mono font-bold text-sky-700 bg-sky-50/30">
-                      {airQty > 0 ? `+${airQty.toLocaleString()}` : "0"}
-                    </td>
+                      {/* Air Arrival */}
+                      <td className="p-3 text-right font-mono font-bold text-sky-700 bg-sky-50/30">
+                        {airQty > 0 ? `+${airQty.toLocaleString()}` : "0"}
+                      </td>
 
-                    {/* Internal WH Arrivals */}
-                    <td className="p-3 text-right font-mono font-bold text-teal-700 bg-teal-50/30">
-                      {internalQty > 0 ? `+${internalQty.toLocaleString()}` : "0"}
-                    </td>
+                      {/* Internal WH Arrivals */}
+                      <td className="p-3 text-right font-mono font-bold text-teal-700 bg-teal-50/30">
+                        {internalQty > 0 ? `+${internalQty.toLocaleString()}` : "0"}
+                      </td>
 
-                    {/* Transfers */}
-                    <td className="p-3 text-right font-mono font-bold text-amber-700 bg-amber-50/30">
-                      {transfersOut > 0 ? `-${transfersOut.toLocaleString()}` : "0"}
-                    </td>
+                      {/* Transfers */}
+                      <td className="p-3 text-right font-mono font-bold text-amber-700 bg-amber-50/30">
+                        {transfersOut > 0 ? `-${transfersOut.toLocaleString()}` : "0"}
+                      </td>
 
-                    {/* Sales (Read-only, updated via Daily Sales Excel) */}
-                    <td className="p-3 text-right font-mono font-bold text-indigo-800 bg-indigo-50/30">
-                      {(r.sales_qty || 0).toLocaleString()}
-                    </td>
+                      {/* Sales (Read-only, updated via Daily Sales Excel) */}
+                      <td className="p-3 text-right font-mono font-bold text-indigo-800 bg-indigo-50/30">
+                        {(r.sales_qty || 0).toLocaleString()}
+                      </td>
 
-                    {/* Book Stock Total */}
-                    <td className="p-3 text-right font-mono font-black text-slate-900 bg-slate-50/80">
-                      {(r.required_stock || 0).toLocaleString()}
-                    </td>
+                      {/* Book Stock Total */}
+                      <td className="p-3 text-right font-mono font-black text-slate-900 bg-slate-50/80">
+                        {(r.required_stock || 0).toLocaleString()}
+                      </td>
 
-                    {/* 8. FEFO Expiry Lots */}
-                    <td className="p-3">
-                      <FefoExpiryBadges lots={r.expiry_lots} isPt={isPt} showCartons={false} />
-                    </td>
-                  </tr>
+                      {/* 8. FEFO Expiry Lots */}
+                      <td className="p-3">
+                        <FefoExpiryBadges lots={r.expiry_lots} isPt={isPt} showCartons={isDetailed} />
+                      </td>
+
+                      {isDetailed && (
+                        <td className="p-3">{formatRunwayBadge(r.avg_daily_sales, r.days_remaining)}</td>
+                      )}
+                      {isDetailed && canViewCrossWhDemand && (
+                        <td className="p-3">{renderRebalanceBadge(r.rebalance_hint)}</td>
+                      )}
+                    </tr>
+
+                    {/* Consolidated Detailed Mode: Per-Warehouse Branch Breakdown Sub-Rows */}
+                    {isDetailed && isConsolidated && Array.isArray(r.warehouse_breakdown) &&
+                      r.warehouse_breakdown.map((wb) => (
+                        <tr
+                          key={`${r.record_id}-wh-${wb.warehouse_id}`}
+                          className="bg-slate-50/70 text-[11px] text-slate-600"
+                        >
+                          <td className="py-1.5 px-3 sticky left-0 bg-slate-50 z-10 border-r border-slate-100 font-mono text-[10px] text-slate-400 pl-6">
+                            ↳ {wb.warehouse_code}
+                          </td>
+                          <td className="py-1.5 px-3 font-semibold text-slate-700">
+                            {wb.warehouse_name}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono">{(wb.opening_stock || 0).toLocaleString()}</td>
+                          <td className="py-1.5 px-3 text-right font-mono text-emerald-700">
+                            {(wb.sea_arrivals_qty || 0) > 0 ? `+${wb.sea_arrivals_qty.toLocaleString()}` : "0"}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono text-sky-700">
+                            {(wb.air_arrivals_qty || 0) > 0 ? `+${wb.air_arrivals_qty.toLocaleString()}` : "0"}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono text-teal-700">
+                            {(wb.internal_arrivals_qty || 0) > 0 ? `+${wb.internal_arrivals_qty.toLocaleString()}` : "0"}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono text-amber-700">
+                            {(wb.transfers_qty || 0) > 0 ? `-${wb.transfers_qty.toLocaleString()}` : "0"}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono text-indigo-700">
+                            {(wb.sales_qty || 0).toLocaleString()}
+                          </td>
+                          <td className="py-1.5 px-3 text-right font-mono font-bold text-slate-900">
+                            {(wb.required_stock || 0).toLocaleString()}
+                          </td>
+                          <td className="py-1.5 px-3">
+                            <FefoExpiryBadges lots={wb.expiry_lots} isPt={isPt} showCartons={true} />
+                          </td>
+                          <td className="py-1.5 px-3">
+                            {formatRunwayBadge(wb.avg_daily_sales, wb.days_remaining)}
+                          </td>
+                          {canViewCrossWhDemand && <td className="py-1.5 px-3" />}
+                        </tr>
+                      ))}
+
+                    {/* Single-Warehouse Detailed Drawer Row (Lots, Today's Movements & Permission-Gated Cross-WH Comparison) */}
+                    {isDetailed && !isConsolidated && isRowExpanded && (
+                      <tr className="bg-indigo-50/35">
+                        <td colSpan={totalCols} className="p-3 sm:p-4">
+                          <div className="grid grid-cols-1 lg:grid-cols-3 gap-3 text-xs">
+                            {/* Panel 1: Active FEFO Batch Breakdown */}
+                            <div className="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
+                              <div className="text-[11px] font-bold text-slate-700 flex items-center gap-1.5">
+                                <Clock className="w-3.5 h-3.5 text-indigo-600" />
+                                <span>{t("reconciliation.batchLotsTitle", "Active FEFO Batch & Expiry Breakdown")}</span>
+                              </div>
+                              <FefoExpiryBadges lots={r.expiry_lots} isPt={isPt} showCartons={true} />
+                            </div>
+
+                            {/* Panel 2: Today's Movement Docs */}
+                            <div className="bg-white rounded-xl border border-slate-200 p-3 space-y-2">
+                              <div className="text-[11px] font-bold text-slate-700">
+                                {t("reconciliation.dayMovementsTitle", "Today's Movements & Documents")}
+                              </div>
+                              {Array.isArray(r.day_movements) && r.day_movements.length > 0 ? (
+                                <div className="space-y-1.5 max-h-40 overflow-y-auto">
+                                  {r.day_movements.map((mv, mIdx) => (
+                                    <div key={mIdx} className="flex items-center justify-between gap-2 text-[11px] px-2 py-1 rounded-lg bg-slate-50 border border-slate-100">
+                                      <span className="truncate font-mono text-slate-700">
+                                        {mv.kind}: {mv.ref || mv.doc || "-"} {mv.batch ? `(${mv.batch})` : ""}
+                                      </span>
+                                      <span className={`font-mono font-bold shrink-0 ${mv.direction === "IN" ? "text-emerald-700" : "text-amber-700"}`}>
+                                        {mv.direction === "IN" ? `+${mv.units}` : `-${mv.units}`}
+                                      </span>
+                                    </div>
+                                  ))}
+                                </div>
+                              ) : (
+                                <div className="text-[11px] text-slate-400 italic">
+                                  {t("reconciliation.noMovementsToday", "No arrivals or transfers recorded on this date.")}
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Panel 3: Permission-gated Cross-Warehouse Demand Comparison */}
+                            {canViewCrossWhDemand && Array.isArray(r.cross_warehouse_comparison) && (
+                              <div className="bg-white rounded-xl border border-indigo-200 p-3 space-y-2">
+                                <div className="text-[11px] font-bold text-indigo-800 flex items-center justify-between gap-2">
+                                  <span>{t("reconciliation.crossWhComparisonTitle", "Cross-Warehouse Stock & Demand")}</span>
+                                  {renderRebalanceBadge(r.rebalance_hint)}
+                                </div>
+                                <div className="space-y-1.5">
+                                  {r.cross_warehouse_comparison.map((cw) => (
+                                    <div
+                                      key={cw.warehouse_id}
+                                      className={`flex items-center justify-between gap-2 px-2 py-1 rounded-lg border text-[11px] ${
+                                        cw.is_current ? "bg-indigo-50/70 border-indigo-200 font-bold" : "bg-slate-50 border-slate-100"
+                                      }`}
+                                    >
+                                      <span className="text-slate-800 truncate">{cw.warehouse_name}</span>
+                                      <div className="flex items-center gap-2 font-mono shrink-0">
+                                        <span className="text-slate-900 font-bold">{(cw.required_stock || 0).toLocaleString()}u</span>
+                                        {formatRunwayBadge(cw.avg_daily_sales, cw.days_remaining)}
+                                      </div>
+                                    </div>
+                                  ))}
+                                </div>
+                              </div>
+                            )}
+                          </div>
+                        </td>
+                      </tr>
+                    )}
+                  </React.Fragment>
                 );
               })}
             </tbody>
@@ -731,8 +1208,87 @@ export default function ReconciliationPage() {
               <div className="text-xs font-bold text-slate-600">
                 {t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}
               </div>
-              <FefoExpiryBadges lots={activeDetailRec.expiry_lots} isPt={isPt} showCartons={false} />
+              <FefoExpiryBadges lots={activeDetailRec.expiry_lots} isPt={isPt} showCartons={isDetailed} />
             </div>
+
+            {isDetailed && (
+              <div className="space-y-2.5 pt-2 border-t border-slate-100">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-bold text-slate-700">
+                    {t("reconciliation.colAvgSales", "Avg/Day")} • {t("reconciliation.colRunway", "Runway")}
+                  </span>
+                  {formatRunwayBadge(activeDetailRec.avg_daily_sales, activeDetailRec.days_remaining)}
+                </div>
+
+                {canViewCrossWhDemand && activeDetailRec.rebalance_hint && (
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <span className="text-xs font-bold text-slate-700">
+                      {t("reconciliation.colRebalance", "Transfer / Demand")}
+                    </span>
+                    {renderRebalanceBadge(activeDetailRec.rebalance_hint)}
+                  </div>
+                )}
+
+                {isConsolidated && Array.isArray(activeDetailRec.warehouse_breakdown) && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-slate-700">
+                      {t("reconciliation.crossWhComparisonTitle", "Cross-Warehouse Stock & Demand")}
+                    </div>
+                    {activeDetailRec.warehouse_breakdown.map((wb) => (
+                      <div key={wb.warehouse_id} className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 space-y-1 text-[11px]">
+                        <div className="flex items-center justify-between font-bold text-slate-800">
+                          <span>{wb.warehouse_name}</span>
+                          <span className="font-mono text-indigo-700">{(wb.required_stock || 0).toLocaleString()} {t("common.units", "units")}</span>
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-1 text-slate-500 font-mono">
+                          <span>Open:{wb.opening_stock || 0} | Sales:{wb.sales_qty || 0}</span>
+                          {formatRunwayBadge(wb.avg_daily_sales, wb.days_remaining)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {!isConsolidated && Array.isArray(activeDetailRec.day_movements) && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-slate-700">
+                      {t("reconciliation.dayMovementsTitle", "Today's Movements & Documents")}
+                    </div>
+                    {activeDetailRec.day_movements.length > 0 ? (
+                      activeDetailRec.day_movements.map((mv, mIdx) => (
+                        <div key={mIdx} className="flex items-center justify-between text-[11px] px-2.5 py-1.5 rounded-lg bg-slate-50 border border-slate-200">
+                          <span className="font-mono text-slate-700 truncate">{mv.kind}: {mv.ref || mv.doc || "-"}</span>
+                          <span className={`font-mono font-bold ${mv.direction === "IN" ? "text-emerald-700" : "text-amber-700"}`}>
+                            {mv.direction === "IN" ? `+${mv.units}` : `-${mv.units}`}
+                          </span>
+                        </div>
+                      ))
+                    ) : (
+                      <div className="text-[11px] text-slate-400 italic">
+                        {t("reconciliation.noMovementsToday", "No arrivals or transfers recorded on this date.")}
+                      </div>
+                    )}
+                  </div>
+                )}
+
+                {!isConsolidated && canViewCrossWhDemand && Array.isArray(activeDetailRec.cross_warehouse_comparison) && (
+                  <div className="space-y-1.5">
+                    <div className="text-xs font-bold text-indigo-800">
+                      {t("reconciliation.crossWhComparisonTitle", "Cross-Warehouse Stock & Demand")}
+                    </div>
+                    {activeDetailRec.cross_warehouse_comparison.map((cw) => (
+                      <div key={cw.warehouse_id} className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg bg-indigo-50/50 border border-indigo-200 text-[11px]">
+                        <span className="font-bold text-slate-800 truncate">{cw.warehouse_name}</span>
+                        <div className="flex items-center gap-2 font-mono shrink-0">
+                          <span className="font-bold text-slate-900">{(cw.required_stock || 0).toLocaleString()}u</span>
+                          {formatRunwayBadge(cw.avg_daily_sales, cw.days_remaining)}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+            )}
           </>
         )}
       </ResponsiveDetailSheet>

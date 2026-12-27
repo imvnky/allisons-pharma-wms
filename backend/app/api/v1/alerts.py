@@ -1,6 +1,6 @@
 import calendar
 from datetime import date, timedelta
-from typing import Optional, List, Tuple
+from typing import Optional, List, Tuple, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy import func
@@ -8,7 +8,8 @@ from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
     User, DailyReconciliationRecord, InventorySession, ShipmentArrivalItem,
-    ShipmentArrival, Product, Transfer, TransferItem, Warehouse
+    ShipmentArrival, Product, Transfer, TransferItem, Warehouse,
+    MonthlyInventoryCycle, MonthlyInventoryItem
 )
 from app.api.v1.reconciliation import get_or_create_session, sync_session_calculations
 from app.services.fefo_service import calculate_warehouse_fefo_state
@@ -132,6 +133,83 @@ def calculate_warehouse_fefo_batches(
     return result
 
 
+def get_latest_completed_monthly_snapshot(db: Session, warehouse_id: int) -> Dict[str, Any]:
+    """
+    Returns variances and totals from the latest COMPLETED MonthlyInventoryCycle
+    for a warehouse. Remains unchanged between monthly physical inventories.
+    """
+    cycle = (
+        db.query(MonthlyInventoryCycle)
+        .filter(
+            MonthlyInventoryCycle.warehouse_id == warehouse_id,
+            MonthlyInventoryCycle.status == "COMPLETED",
+        )
+        .order_by(
+            MonthlyInventoryCycle.stopped_at.desc().nullslast(),
+            MonthlyInventoryCycle.period_end_date.desc().nullslast(),
+            MonthlyInventoryCycle.id.desc(),
+        )
+        .first()
+    )
+    if not cycle:
+        return {
+            "cycle": None,
+            "total_book_stock": 0,
+            "total_physical_stock": 0,
+            "total_abs_variance": 0,
+            "net_variance": 0,
+            "discrepancy_items": [],
+            "variance_by_product": {},
+        }
+
+    items = (
+        db.query(MonthlyInventoryItem)
+        .options(joinedload(MonthlyInventoryItem.product))
+        .filter(MonthlyInventoryItem.cycle_id == cycle.id)
+        .all()
+    )
+    total_book = 0
+    total_phys = 0
+    total_abs = 0
+    net_var = 0
+    diff_items = []
+    var_by_prod: Dict[int, int] = {}
+
+    for it in items:
+        b = int(it.book_stock or 0)
+        ph = int(it.physical_stock or 0)
+        v = int(it.variance or 0)
+        total_book += b
+        total_phys += ph
+        net_var += v
+        total_abs += abs(v)
+        var_by_prod[it.product_id] = v
+        if v != 0 and it.product:
+            price = float(it.product.unit_price or 0.0)
+            diff_items.append({
+                "item_id": it.id,
+                "product_id": it.product.id,
+                "sku": it.product.sku,
+                "product_name": it.product.name,
+                "category": it.product.category,
+                "book_stock": b,
+                "physical_stock": ph,
+                "variance": v,
+                "financial_impact_usd": v * price,
+                "remarks": it.rectified_reason or it.remarks or "",
+            })
+
+    return {
+        "cycle": cycle,
+        "total_book_stock": total_book,
+        "total_physical_stock": total_phys,
+        "total_abs_variance": total_abs,
+        "net_variance": net_var,
+        "discrepancy_items": diff_items,
+        "variance_by_product": var_by_prod,
+    }
+
+
 @router.get("/differences")
 def get_product_differences(
     warehouse_id: Optional[str] = None,
@@ -139,60 +217,44 @@ def get_product_differences(
     db: Session = Depends(get_db)
 ):
     warehouses, is_consolidated = resolve_warehouse_scope(warehouse_id, current_user, db)
-    today = date.today()
     result = []
     by_warehouse = []
 
     for wh in warehouses:
-        session = get_or_create_session(db, wh.id, today)
-        if session.status != "INVENTORY_DONE":
-            sync_session_calculations(db, session)
-
-        records = (
-            db.query(DailyReconciliationRecord)
-            .options(joinedload(DailyReconciliationRecord.product))
-            .filter(
-                DailyReconciliationRecord.session_id == session.id,
-                DailyReconciliationRecord.difference != 0,
-            )
-            .all()
-        )
+        snap = get_latest_completed_monthly_snapshot(db, wh.id)
+        cyc = snap["cycle"]
         fefo_map = calculate_warehouse_fefo_state(db, wh.id, include_depleted=False, include_undated=False)
 
-        wh_items_count = 0
-        wh_net_diff = 0
-        for r in records:
-            price = float(r.product.unit_price or 0) if r.product else 0.0
-            impact = r.difference * price
-            var_pct = round((r.difference / r.required_stock * 100), 2) if r.required_stock else 0
-            wh_items_count += 1
-            wh_net_diff += int(r.difference or 0)
-
+        for d in snap["discrepancy_items"]:
+            var_pct = round((d["variance"] / d["book_stock"] * 100), 2) if d["book_stock"] else 0
             result.append({
-                "record_id": r.id,
+                "record_id": d["item_id"],
                 "warehouse_id": wh.id,
                 "warehouse_code": wh.code,
                 "warehouse_name": wh.name,
-                "product_id": r.product.id,
-                "sku": r.product.sku,
-                "product_name": r.product.name,
-                "category": r.product.category,
-                "required_stock": r.required_stock,
-                "physical_stock": r.physical_stock,
-                "difference": r.difference,
+                "cycle_code": cyc.cycle_code if cyc else None,
+                "cycle_month": cyc.cycle_month if cyc else None,
+                "product_id": d["product_id"],
+                "sku": d["sku"],
+                "product_name": d["product_name"],
+                "category": d["category"],
+                "required_stock": d["book_stock"],
+                "physical_stock": d["physical_stock"],
+                "difference": d["variance"],
                 "variance_pct": var_pct,
-                "financial_impact_usd": impact,
-                "remarks": r.remarks or "Remarks pending",
-                "status": "Documented" if r.remarks else "Pending Review",
-                "expiry_lots": fefo_map.get(r.product.id, []),
+                "financial_impact_usd": d["financial_impact_usd"],
+                "remarks": d["remarks"] or "Remarks pending",
+                "status": "Documented" if d["remarks"] else "Pending Review",
+                "expiry_lots": fefo_map.get(d["product_id"], []),
             })
 
         by_warehouse.append({
             "warehouse_id": wh.id,
             "warehouse_code": wh.code,
             "warehouse_name": wh.name,
-            "discrepancy_count": wh_items_count,
-            "net_difference": wh_net_diff,
+            "cycle_code": cyc.cycle_code if cyc else None,
+            "discrepancy_count": len(snap["discrepancy_items"]),
+            "net_difference": snap["net_variance"],
         })
 
     result.sort(key=lambda x: (-abs(int(x["difference"] or 0)), x["product_name"], x["warehouse_id"]))
