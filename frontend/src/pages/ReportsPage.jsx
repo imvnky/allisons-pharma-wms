@@ -586,7 +586,7 @@ export default function ReportsPage() {
                 )}
               </div>
 
-              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
@@ -787,7 +787,7 @@ export default function ReportsPage() {
                 )}
               </div>
 
-              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
@@ -950,7 +950,7 @@ export default function ReportsPage() {
               </div>
 
               {/* Desktop Day-by-Day Sales Matrix */}
-              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-20 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
@@ -1130,7 +1130,7 @@ export default function ReportsPage() {
               </div>
 
               {/* Desktop Monthly Stock Balance Summary Table */}
-              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-20 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
@@ -1330,7 +1330,7 @@ export default function ReportsPage() {
               </div>
 
               {/* Desktop Expiries Table */}
-              <div className="hidden lg:block overflow-auto max-h-[56vh] border border-slate-200 rounded-xl">
+              <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">

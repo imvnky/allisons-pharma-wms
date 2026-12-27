@@ -1781,7 +1781,7 @@ export default function ShipmentsTransfersPage() {
             )}
           </div>
 
-          <div className="hidden lg:block overflow-auto max-h-[58vh]">
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
@@ -2166,7 +2166,7 @@ export default function ShipmentsTransfersPage() {
             )}
           </div>
 
-          <div className="hidden lg:block overflow-auto max-h-[58vh]">
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50/80 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">

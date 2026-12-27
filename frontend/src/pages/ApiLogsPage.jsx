@@ -360,7 +360,7 @@ export default function ApiLogsPage() {
       {/* Full Audit Logs Table */}
       <div className="bento-card overflow-hidden">
         {/* Mobile & Portrait Tablet Log Cards (< 1024px) */}
-        <div className="lg:hidden p-3 space-y-2.5 max-h-[65vh] overflow-y-auto">
+        <div className="lg:hidden p-3 space-y-2.5">
           {logs.map((log) => {
             const reqId = log.request_id || `REQ-${log.id}`;
             return (
@@ -423,7 +423,7 @@ export default function ApiLogsPage() {
           })}
         </div>
 
-        <div className="hidden lg:block overflow-auto max-h-[58vh]">
+        <div className="hidden lg:block overflow-x-auto">
           <table className="w-full text-left border-collapse text-xs">
             <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
               <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

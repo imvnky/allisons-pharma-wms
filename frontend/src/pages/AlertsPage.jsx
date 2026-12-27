@@ -216,7 +216,7 @@ export default function AlertsPage() {
             )}
           </div>
 
-          <div className="hidden lg:block overflow-auto max-h-[58vh]">
+          <div className="hidden lg:block overflow-x-auto">
             <table className="w-full text-left text-xs border-collapse">
               <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
@@ -398,7 +398,7 @@ export default function AlertsPage() {
               )}
             </div>
 
-            <div className="hidden lg:block overflow-auto max-h-[58vh]">
+            <div className="hidden lg:block overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">

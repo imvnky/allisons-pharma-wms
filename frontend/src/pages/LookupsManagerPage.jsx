@@ -226,7 +226,7 @@ export default function LookupsManagerPage() {
                 ))}
               </div>
 
-              <div className="hidden md:block overflow-auto max-h-[60vh]">
+              <div className="hidden md:block overflow-x-auto">
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
