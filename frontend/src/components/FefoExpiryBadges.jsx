@@ -152,7 +152,7 @@ export function formatFefoLotsForExcel(lots = [], isPt = false, showCartons = fa
     .join(" | ");
 }
 
-export default function FefoExpiryBadges({ lots = [], isPt = false, showCartons = false }) {
+export default function FefoExpiryBadges({ lots = [], isPt = false, showCartons = false, hideQuantities = false }) {
   if (!lots || lots.length === 0) {
     return <span className="text-slate-400 font-mono text-[11px]">—</span>;
   }
@@ -167,14 +167,17 @@ export default function FefoExpiryBadges({ lots = [], isPt = false, showCartons 
           showCartons && (lot.remaining_cartons || 0) > 0
             ? `${lot.remaining_cartons} ${ctnLabel} (${(lot.remaining_units || 0).toLocaleString()} ${unitLabel})`
             : `${(lot.remaining_units || 0).toLocaleString()} ${unitLabel}`;
+        const tooltip = hideQuantities
+          ? `${formatExpiryMonthYear(lot.expiry_date)}${lot.days_remaining != null ? ` • ${lot.days_remaining}d` : ""}`
+          : `${lot.batch_number || "Lot"} • ${lot.remaining_units || 0} units${lot.days_remaining != null ? ` • ${lot.days_remaining}d` : ""}`;
         return (
           <div
             key={`${lot.expiry_date || "none"}-${lot.batch_number || idx}-${idx}`}
-            title={`${lot.batch_number || "Lot"} • ${lot.remaining_units || 0} units${lot.days_remaining != null ? ` • ${lot.days_remaining}d` : ""}`}
+            title={tooltip}
             className={`inline-flex items-center justify-between gap-2 px-2 py-0.5 rounded-md border text-[10px] font-mono font-bold whitespace-nowrap ${cls}`}
           >
             <span>{formatExpiryMonthYear(lot.expiry_date)}</span>
-            <span className="opacity-85">{qtyDisplay}</span>
+            {!hideQuantities && <span className="opacity-85">{qtyDisplay}</span>}
           </div>
         );
       })}

@@ -489,3 +489,170 @@ def test_daily_book_stock_alphabetical_order_detailed_views_and_rbac(client, db_
     amx_sup_g = next(r for r in payload_sup_g["records"] if r["sku"] == "SKU-AMX-500")
     assert len(amx_sup_g["cross_warehouse_comparison"]) == 3
     assert amx_sup_g["rebalance_hint"]["action"] == "REBALANCE"
+    assert "transfers_qty" in amx_sup_g["cross_warehouse_comparison"][0]
+
+
+def test_monthly_inventory_remarks_and_differences_integration(client, db_session):
+    ensure_feature_tiles(db_session)
+    mulemba = db_session.query(Warehouse).filter(Warehouse.code == "MULEMBA").first()
+    sa = db_session.query(User).filter(User.username == "admin.test").first()
+    sup_m = db_session.query(User).filter(User.username == "supervisor.mulemba").first()
+    sup_p = db_session.query(User).filter(User.username == "supervisor.palanca").first()
+    p_amx = db_session.query(Product).filter(Product.sku == "SKU-AMX-500").first()
+
+    today = date.today()
+    h_sa = make_auth_headers(sa.username, "SUPER_ADMIN", sa.id, None)
+    h_sup_m = make_auth_headers(sup_m.username, "SUPERVISOR", sup_m.id, mulemba.id)
+    h_sup_p = make_auth_headers(sup_p.username, "SUPERVISOR", sup_p.id, mulemba.id + 1)
+
+    cyc = MonthlyInventoryCycle(
+        warehouse_id=mulemba.id,
+        cycle_month=today.strftime("%Y-%m"),
+        period_start_date=today - timedelta(days=5),
+        period_end_date=today,
+        cycle_code=f"INV-MUL-REM-{today.strftime('%Y%m')}-01",
+        status="ACTIVE",
+        started_by=sa.id,
+    )
+    db_session.add(cyc)
+    db_session.flush()
+    m_item = MonthlyInventoryItem(
+        cycle_id=cyc.id,
+        product_id=p_amx.id,
+        opening_stock=240,
+        book_stock=240,
+        physical_stock=216,
+        variance=-24,
+    )
+    db_session.add(m_item)
+    db_session.commit()
+
+    # Cross-warehouse supervisor rejected (403); own-warehouse supervisor allowed (200)
+    r_deny = client.put(
+        f"/api/v1/inventory-cycles/{cyc.id}/items/{m_item.id}/remarks",
+        json={"remarks": "Wrong WH"},
+        headers=h_sup_p,
+    )
+    assert r_deny.status_code == 403
+
+    r_ok = client.put(
+        f"/api/v1/inventory-cycles/{cyc.id}/items/{m_item.id}/remarks",
+        json={"remarks": "1 damaged carton during audit"},
+        headers=h_sup_m,
+    )
+    assert r_ok.status_code == 200
+    assert r_ok.json()["remarks"] == "1 damaged carton during audit"
+
+    # Complete cycle and confirm Product Differences surfaces remark & marks Documented
+    cyc.status = "COMPLETED"
+    cyc.stopped_by = sa.id
+    db_session.commit()
+
+    diff_res = client.get(f"/api/v1/alerts/differences?warehouse_id={mulemba.id}", headers=h_sa)
+    assert diff_res.status_code == 200
+    amx_diff = next(d for d in diff_res.json()["items"] if d["sku"] == "SKU-AMX-500")
+    assert amx_diff["remarks"] == "1 damaged carton during audit"
+    assert amx_diff["status"] == "Documented"
+
+    # Completed cycle remarks restricted to SUPER_ADMIN only
+    r_sup_comp = client.put(
+        f"/api/v1/inventory-cycles/{cyc.id}/items/{m_item.id}/remarks",
+        json={"remarks": "Attempt by supervisor"},
+        headers=h_sup_m,
+    )
+    assert r_sup_comp.status_code == 403
+
+    r_sa_comp = client.put(
+        f"/api/v1/inventory-cycles/{cyc.id}/items/{m_item.id}/remarks",
+        json={"remarks": "Verified write-off by HQ"},
+        headers=h_sa,
+    )
+    assert r_sa_comp.status_code == 200
+    diff_res2 = client.get(f"/api/v1/alerts/differences?warehouse_id={mulemba.id}", headers=h_sa)
+    amx_diff2 = next(d for d in diff_res2.json()["items"] if d["sku"] == "SKU-AMX-500")
+    assert amx_diff2["remarks"] == "Verified write-off by HQ"
+
+
+def test_near_expiry_merges_same_batch_and_expiry_while_keeping_distinct_lots_separate(client, db_session):
+    ensure_feature_tiles(db_session)
+    lobito = db_session.query(Warehouse).filter(Warehouse.code == "LOBITO").first()
+    sa = db_session.query(User).filter(User.username == "admin.test").first()
+    p_amx = db_session.query(Product).filter(Product.sku == "SKU-AMX-500").first()
+
+    today = date.today()
+    exp_same = today + timedelta(days=90)
+    exp_other = today + timedelta(days=150)
+    h_sa = make_auth_headers(sa.username, "SUPER_ADMIN", sa.id, None)
+
+    cyc = MonthlyInventoryCycle(
+        warehouse_id=lobito.id,
+        cycle_month=today.strftime("%Y-%m"),
+        period_start_date=today - timedelta(days=10),
+        period_end_date=today - timedelta(days=1),
+        cycle_code=f"INV-LOB-MERGE-{today.strftime('%Y%m')}-01",
+        status="COMPLETED",
+        started_by=sa.id,
+        stopped_by=sa.id,
+    )
+    db_session.add(cyc)
+    db_session.flush()
+    db_session.add(
+        MonthlyInventoryItem(
+            cycle_id=cyc.id,
+            product_id=p_amx.id,
+            opening_stock=82,
+            book_stock=82,
+            carton_count=3,
+            loose_count=10,
+            physical_stock=82,
+            variance=0,
+            is_rectified=True,
+            rectified_carton_lots=[
+                {"cartons": 2, "expiry_date": exp_same.isoformat()},
+                {"cartons": 1, "expiry_date": exp_other.isoformat()},
+            ],
+            rectified_loose_lots=[
+                {"loose": 10, "expiry_date": exp_same.isoformat()},
+            ],
+        )
+    )
+
+    # Also add a post-cycle arrival with a distinct batch_number on exp_same -> must remain separate!
+    arr = ShipmentArrival(
+        warehouse_id=lobito.id,
+        shipment_number="SEA-MERGE-1",
+        arrival_type="SEA_SHIPMENT",
+        freight_type="CONTAINER",
+        container_number="CONT-M1",
+        received_by=sa.id,
+        received_date=today,
+        status="VERIFIED",
+    )
+    db_session.add(arr)
+    db_session.flush()
+    db_session.add(
+        ShipmentArrivalItem(
+            arrival_id=arr.id,
+            product_id=p_amx.id,
+            batch_number="BAT-DISTINCT-99",
+            expiry_date=exp_same,
+            total_cartons=1,
+            total_units=24,
+            cartons_received=1,
+            units_received=24,
+        )
+    )
+    db_session.commit()
+
+    dash_exp = client.get(f"/api/v1/dashboard/near-expiry?months=8&warehouse_id={lobito.id}", headers=h_sa)
+    assert dash_exp.status_code == 200
+    amx_entries = [i for i in dash_exp.json()["consolidated_items"] if i["sku"] == "SKU-AMX-500"]
+    # Expect 3 entries total (NOT 4!):
+    #  1) MONTHLY-... exp_same merged: 2*24 + 10 = 58 units
+    #  2) BAT-DISTINCT-99 exp_same: 24 units (distinct batch_number!)
+    #  3) MONTHLY-... exp_other: 24 units (distinct expiry_date!)
+    assert len(amx_entries) == 3, amx_entries
+    by_batch_exp = {(e["batch_number"], e["expiry_date"]): e["remaining_units"] for e in amx_entries}
+    assert by_batch_exp[(f"MONTHLY-{cyc.cycle_month}", exp_same.isoformat())] == 58
+    assert by_batch_exp[("BAT-DISTINCT-99", exp_same.isoformat())] == 24
+    assert by_batch_exp[(f"MONTHLY-{cyc.cycle_month}", exp_other.isoformat())] == 24

@@ -289,6 +289,10 @@ class MonthlyItemRectifyRequest(BaseModel):
     reason: Optional[str] = "Manual Inventory Rectification"
 
 
+class MonthlyItemRemarksRequest(BaseModel):
+    remarks: str = ""
+
+
 class CountingExpiryRulesUpdate(BaseModel):
     mandatory_expiry_carton: Optional[bool] = None
     mandatory_expiry_loose: Optional[bool] = None

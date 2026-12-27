@@ -517,3 +517,142 @@ export function exportToXlsx(filename, headersOrSheets, rows, sheetName = "Sheet
   });
   triggerBlobDownload(blob, finalName);
 }
+
+function fmtShortDate(iso) {
+  if (!iso) return "—";
+  const parts = String(iso).slice(0, 10).split("-");
+  return parts.length === 3 ? `${parts[2]}/${parts[1]}/${parts[0]}` : iso;
+}
+
+function fmtMonthYear(iso) {
+  if (!iso) return "—";
+  const s = String(iso).trim();
+  if (/^\d{4}-\d{2}/.test(s)) {
+    const [y, m] = s.slice(0, 7).split("-");
+    return `${m}/${y}`;
+  }
+  return s;
+}
+
+/**
+ * Shared styled Excel export for a Monthly Physical Inventory cycle sheet
+ * (used by both MonthlyInventoryPage and ReportsPage).
+ */
+export function exportMonthlyPhysicalSheetXlsx(sheet, { warehouseName = "", isPt = false } = {}) {
+  if (!sheet || !sheet.cycle) return;
+  const S = XLSX_STYLE;
+  const whName = sheet.cycle?.warehouse_name || warehouseName || "Warehouse";
+  const code = sheet.cycle?.cycle_code || "MONTHLY";
+  const headers = isPt
+    ? [
+        "SKU",
+        "Produto",
+        "Categoria",
+        "Unid./Cx",
+        "Abertura",
+        "Chegada Mar",
+        "Chegada Ar",
+        "Entradas Internas",
+        "Saídas Mês",
+        "Vendas Mês",
+        "Razão",
+        "Caixas",
+        "Validade Caixas",
+        "Avulso",
+        "Validade Avulso",
+        "Vitrine",
+        "Físico",
+        "Variação",
+        "Retificado Por",
+        "Observações"
+      ]
+    : [
+        "SKU",
+        "Product",
+        "Category",
+        "Units/Ctn",
+        "Opening",
+        "Sea Arrival",
+        "Air Arrival",
+        "Internal WH Arrivals",
+        "Month Out",
+        "Monthly Sales",
+        "Book Stock",
+        "Cartons",
+        "Carton Expiry",
+        "Loose",
+        "Loose Expiry",
+        "Display",
+        "Physical",
+        "Variance",
+        "Rectified By",
+        "Remarks"
+      ];
+
+  const richRows = [
+    {
+      height: 22,
+      cells: [
+        { v: `${whName} — ${code}`, s: S.BANNER_CENTER_BOLD },
+        { v: `${isPt ? "Mês" : "Month"}: ${sheet.cycle?.cycle_month || ""}`, s: S.BANNER_INFO },
+        {
+          v: `${fmtShortDate(sheet.cycle?.period_start_date)} - ${fmtShortDate(sheet.cycle?.period_end_date)}`,
+          s: S.BANNER_INFO
+        },
+        { v: sheet.cycle?.status || "", s: S.BANNER_CENTER_BOLD },
+        ...Array.from({ length: headers.length - 4 }, () => ({ v: "", s: S.BANNER_INFO }))
+      ]
+    },
+    {
+      height: 23,
+      cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+    }
+  ];
+
+  (sheet.items || []).forEach((it) => {
+    richRows.push({
+      height: 19,
+      cells: [
+        { v: it.sku || "", s: S.CELL_CENTER },
+        { v: it.product_name || "", s: S.CELL_LEFT },
+        { v: it.category || "", s: S.CELL_LEFT },
+        { v: Number(it.units_per_carton) || 1, s: S.CELL_RIGHT },
+        { v: Number(it.opening_stock) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.sea_arrivals_qty) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.air_arrivals_qty) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.internal_arrivals_qty) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.transfers_qty) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.sales_qty) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.book_stock) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.carton_count) || 0, s: S.CELL_RIGHT },
+        {
+          v: (it.carton_expiry_lots || [])
+            .map((l) => `${l.cartons ?? 0} ${isPt ? "cx" : "ctn"} • ${fmtMonthYear(l.expiry_date)}`)
+            .join(" | ") || "—",
+          s: S.CELL_LEFT
+        },
+        { v: Number(it.loose_count) || 0, s: S.CELL_RIGHT },
+        {
+          v: (it.loose_expiry_lots || [])
+            .map((l) => `${l.loose ?? 0} ${isPt ? "un" : "pcs"} • ${fmtMonthYear(l.expiry_date)}`)
+            .join(" | ") || "—",
+          s: S.CELL_LEFT
+        },
+        { v: Number(it.display_count) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.physical_stock) || 0, s: S.CELL_RIGHT },
+        { v: Number(it.variance) || 0, s: S.CELL_RIGHT },
+        { v: it.is_rectified ? (it.rectified_by_name || "Admin") : "—", s: S.CELL_LEFT },
+        { v: it.remarks || it.rectified_reason || "—", s: S.CELL_LEFT }
+      ]
+    });
+  });
+
+  const filename = isPt ? `Inventario_Fisico_${code}.xlsx` : `Physical_Inventory_${code}.xlsx`;
+  exportToXlsx(filename, [
+    {
+      name: sheet.cycle?.cycle_month || "Physical",
+      colWidths: [16, 32, 18, 10, 12, 12, 12, 18, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 22, 28],
+      richRows
+    }
+  ]);
+}

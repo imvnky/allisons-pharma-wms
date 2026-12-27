@@ -6,12 +6,14 @@ import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
+import { exportMonthlyPhysicalSheetXlsx } from "../utils/exportUtils";
 import { formatShortDate, formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
 import {
   ClipboardCheck,
   Play,
   Square,
   FileSpreadsheet,
+  Download,
   RefreshCw,
   Building2,
   Lock,
@@ -98,6 +100,8 @@ export default function MonthlyInventoryPage() {
   const [showSalesModal, setShowSalesModal] = useState(false);
   const [search, setSearch] = useState("");
   const [onlyMissingExpiry, setOnlyMissingExpiry] = useState(false);
+  const [remarkDrafts, setRemarkDrafts] = useState({});
+  const [savingRemarkId, setSavingRemarkId] = useState(null);
   const [rectifyItem, setRectifyItem] = useState(null);
   const [rectCartons, setRectCartons] = useState(0);
   const [rectLoose, setRectLoose] = useState(0);
@@ -228,6 +232,46 @@ export default function MonthlyInventoryPage() {
       setSheetData(null);
     }
   }, [selectedCycleId]);
+
+  useEffect(() => {
+    if (sheetData?.items) {
+      const init = {};
+      for (const it of sheetData.items) {
+        init[it.item_id] = it.remarks || "";
+      }
+      setRemarkDrafts(init);
+    }
+  }, [sheetData]);
+
+  async function handleSaveRemark(it) {
+    if (!sheetData?.cycle?.id || !canRectifyCycle(sheetData.cycle)) return;
+    const draft = (remarkDrafts[it.item_id] ?? "").trim();
+    const existing = (it.remarks || "").trim();
+    if (draft === existing) return;
+    setSavingRemarkId(it.item_id);
+    try {
+      const res = await apiRequest(
+        `/inventory-cycles/${sheetData.cycle.id}/items/${it.item_id}/remarks`,
+        "PUT",
+        { remarks: draft }
+      );
+      setSheetData((prev) =>
+        prev
+          ? {
+              ...prev,
+              items: (prev.items || []).map((row) =>
+                row.item_id === it.item_id ? { ...row, remarks: res.remarks || "" } : row
+              ),
+            }
+          : prev
+      );
+      toast.success(isPt ? "Observação guardada." : "Remark saved.");
+    } catch (err) {
+      toast.error((isPt ? "Erro ao guardar observação: " : "Failed to save remark: ") + err.message);
+    } finally {
+      setSavingRemarkId(null);
+    }
+  }
 
   async function loadStatus(fromDate = historyFrom, toDate = historyTo, preserveSelection = false) {
     setLoading(true);
@@ -744,6 +788,28 @@ export default function MonthlyInventoryPage() {
                 onChange={(e) => setSearch(e.target.value)}
                 className="px-3 py-1.5 border border-slate-200 rounded-xl text-xs bg-slate-50 focus:bg-white w-full sm:w-56"
               />
+              <button
+                type="button"
+                onClick={() =>
+                  exportMonthlyPhysicalSheetXlsx(
+                    {
+                      ...sheetData,
+                      items: (sheetData.items || []).map((it) => ({
+                        ...it,
+                        remarks: remarkDrafts[it.item_id] ?? it.remarks ?? "",
+                      })),
+                    },
+                    {
+                      warehouseName: sheetData.cycle.warehouse_name,
+                      isPt,
+                    }
+                  )
+                }
+                className="px-3 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>{t("monthlyInventory.exportExcelBtn", "Export Excel")}</span>
+              </button>
               {canUploadSales && sheetData.cycle.status === "ACTIVE" && (
                 <button
                   onClick={() => setShowSalesModal(true)}
@@ -858,6 +924,7 @@ export default function MonthlyInventoryPage() {
                     <th className="py-3 px-3 text-center">{isPt ? "Vitrine" : "Display"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Físico" : "Physical"}</th>
                     <th className="py-3 px-3 text-right">{isPt ? "Diferença" : "Variance"}</th>
+                    <th className="py-3 px-3 min-w-[165px]">{t("monthlyInventory.remarksCol", "Remarks")}</th>
                     {canRectifyCycle(sheetData.cycle) && (
                       <th className="py-3 px-3 text-right">{t("common.actions", "Actions")}</th>
                     )}
@@ -917,6 +984,26 @@ export default function MonthlyInventoryPage() {
                         >
                           {it.variance > 0 ? `+${it.variance}` : it.variance}
                         </span>
+                      </td>
+                      <td className="py-2 px-3">
+                        <input
+                          type="text"
+                          disabled={!canRectifyCycle(sheetData.cycle) || savingRemarkId === it.item_id}
+                          placeholder={t("monthlyInventory.remarksPlaceholder", "Add audit remark...")}
+                          value={remarkDrafts[it.item_id] ?? it.remarks ?? ""}
+                          onChange={(e) =>
+                            setRemarkDrafts((prev) => ({ ...prev, [it.item_id]: e.target.value }))
+                          }
+                          onBlur={() => handleSaveRemark(it)}
+                          onKeyDown={(e) => {
+                            if (e.key === "Enter") {
+                              e.preventDefault();
+                              handleSaveRemark(it);
+                              e.currentTarget.blur();
+                            }
+                          }}
+                          className="w-full min-w-[140px] px-2.5 py-1 border border-slate-200 rounded-lg text-[11px] bg-slate-50 focus:bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-400 disabled:bg-slate-100 disabled:text-slate-500"
+                        />
                       </td>
                       {canRectifyCycle(sheetData.cycle) && (
                         <td className="py-2.5 px-3 text-right">
@@ -1385,6 +1472,24 @@ export default function MonthlyInventoryPage() {
                 <div className="text-[11px] font-semibold text-slate-600 pt-1">{isPt ? "Lotes Soltos:" : "Loose Lots:"}</div>
                 {renderLotExpiryPills(activeMonthlyDetail.loose_expiry_lots, isPt ? "un" : "pcs", "loose")}
               </div>
+            </div>
+
+            <div className="p-3 rounded-xl bg-slate-50 border border-slate-200 space-y-1.5 text-xs">
+              <div className="font-bold text-slate-800">{t("monthlyInventory.remarksCol", "Remarks")}</div>
+              <input
+                type="text"
+                disabled={!canRectifyCycle(sheetData?.cycle) || savingRemarkId === activeMonthlyDetail.item_id}
+                placeholder={t("monthlyInventory.remarksPlaceholder", "Add audit remark...")}
+                value={remarkDrafts[activeMonthlyDetail.item_id] ?? activeMonthlyDetail.remarks ?? ""}
+                onChange={(e) =>
+                  setRemarkDrafts((prev) => ({
+                    ...prev,
+                    [activeMonthlyDetail.item_id]: e.target.value,
+                  }))
+                }
+                onBlur={() => handleSaveRemark(activeMonthlyDetail)}
+                className="w-full px-3 py-2 border border-slate-200 rounded-xl text-xs bg-white focus:outline-none focus:ring-2 focus:ring-indigo-500/20"
+              />
             </div>
           </>
         )}

@@ -440,6 +440,15 @@ export default function StockCountingPage() {
     return { footerTotalQty: fQty, footerTotalPieces: fPieces, readySubmitCount: readyCount };
   })();
 
+  const submittedByProd = {};
+  for (const sub of mySubmissions) {
+    if (!sub?.product_id) continue;
+    const prev = submittedByProd[sub.product_id] || { totalQty: 0, lotsCount: 0 };
+    prev.totalQty += Number(sub.quantity || 0);
+    prev.lotsCount += 1;
+    submittedByProd[sub.product_id] = prev;
+  }
+
   const rowModels = filteredProducts.map((p) => {
     const packSize = p.units_per_carton || 1;
     const isBusy = submittingId === p.id || submittingAll;
@@ -473,6 +482,7 @@ export default function StockCountingPage() {
       totalPieces,
       needsMandatoryExpiry,
       canSubmitMulti,
+      submittedInfo: submittedByProd[p.id] || null,
     };
   });
 
@@ -779,7 +789,7 @@ export default function StockCountingPage() {
               </div>
             ) : (
               <div className="grid grid-cols-1 md:grid-cols-2 gap-3.5">
-                {rowModels.map(({ p, packSize, isBusy, isMedicine, rawVal, entries, totalPieces, canSubmitMulti }) => (
+                {rowModels.map(({ p, packSize, isBusy, isMedicine, rawVal, entries, totalPieces, canSubmitMulti, submittedInfo }) => (
                   <div key={p.id} className="bento-card p-3.5 sm:p-4 space-y-3 flex flex-col justify-between">
                     <div className="space-y-2.5">
                       {/* Card Header */}
@@ -797,15 +807,25 @@ export default function StockCountingPage() {
                         <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[11px] font-bold border border-slate-200">
                           {p.category}
                         </span>
+                        {submittedInfo && (
+                          <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
+                            <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                            <span>
+                              {t("counting.submittedBadge", "Submitted")} ({submittedInfo.totalQty}{" "}
+                              {countMode === "CARTON" ? (isPt ? "cx" : "ctns") : isPt ? "un" : "pcs"}
+                              {submittedInfo.lotsCount > 1 ? ` • ${submittedInfo.lotsCount} ${isPt ? "lotes" : "lots"}` : ""})
+                            </span>
+                          </span>
+                        )}
                       </div>
 
-                      {/* System Expiry (FEFO) when present */}
+                      {/* System Expiry (FEFO) when present (blind counting: hide expected quantities) */}
                       {p.expiry_lots && p.expiry_lots.length > 0 && (
                         <div className="pt-1 space-y-1">
                           <div className="text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                             {t("counting.systemExpiryFefo", "System Expiry (FEFO)")}
                           </div>
-                          <FefoExpiryBadges lots={p.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />
+                          <FefoExpiryBadges lots={p.expiry_lots} isPt={isPt} hideQuantities={true} />
                         </div>
                       )}
 
@@ -891,15 +911,6 @@ export default function StockCountingPage() {
                                       <Lock className="w-3.5 h-3.5 text-amber-600 shrink-0" />
                                       <span>{formatExpiryMonthYear(en.expiry_date)}</span>
                                     </span>
-                                    {countMode === "CARTON" && en.remaining_cartons > 0 ? (
-                                      <span className="text-xs font-semibold text-amber-700">
-                                        ({en.remaining_cartons} {isPt ? "cx" : "ctns"})
-                                      </span>
-                                    ) : countMode === "LOOSE" && en.remaining_units > 0 ? (
-                                      <span className="text-xs font-semibold text-amber-700">
-                                        ({en.remaining_units} {isPt ? "unid." : "pcs"})
-                                      </span>
-                                    ) : null}
                                   </div>
                                 ) : (
                                   <MonthYearInput
@@ -1050,19 +1061,31 @@ export default function StockCountingPage() {
                       </td>
                     </tr>
                   ) : (
-                    rowModels.map(({ p, packSize, isBusy, isMedicine, rawVal, entries, totalPieces, canSubmitMulti }) => (
+                    rowModels.map(({ p, packSize, isBusy, isMedicine, rawVal, entries, totalPieces, canSubmitMulti, submittedInfo }) => (
                         <tr key={p.id} className="hover:bg-slate-50/70 transition-colors align-top">
                           <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">
                             {p.sku}
                           </td>
-                          <td className="py-2.5 px-4 font-bold text-slate-900">{p.name}</td>
+                          <td className="py-2.5 px-4">
+                            <div className="font-bold text-slate-900">{p.name}</div>
+                            {submittedInfo && (
+                              <span className="mt-1 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold whitespace-nowrap">
+                                <CheckCircle2 className="w-3 h-3 text-emerald-600 shrink-0" />
+                                <span>
+                                  {t("counting.submittedBadge", "Submitted")} ({submittedInfo.totalQty}{" "}
+                                  {countMode === "CARTON" ? (isPt ? "cx" : "ctns") : isPt ? "un" : "pcs"}
+                                  {submittedInfo.lotsCount > 1 ? ` • ${submittedInfo.lotsCount} ${isPt ? "lotes" : "lots"}` : ""})
+                                </span>
+                              </span>
+                            )}
+                          </td>
                           <td className="py-2.5 px-4">
                             <span className="px-2 py-0.5 rounded-full bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
                               {p.category}
                             </span>
                           </td>
                           <td className="py-2.5 px-4">
-                            <FefoExpiryBadges lots={p.expiry_lots} isPt={isPt} showCartons={countMode === "CARTON"} />
+                            <FefoExpiryBadges lots={p.expiry_lots} isPt={isPt} hideQuantities={true} />
                           </td>
                           <td className="py-2.5 px-4 text-center font-mono font-bold text-slate-700">
                             {packSize}
@@ -1143,21 +1166,12 @@ export default function StockCountingPage() {
                                         <div
                                           title={t(
                                             "counting.lockedExpiryTip",
-                                            "Locked from prior count until remaining stock reaches 0"
+                                            "Locked from prior count"
                                           )}
                                           className="px-2.5 py-1.5 rounded-lg border border-amber-200 bg-amber-50/70 text-[11px] font-mono font-bold text-amber-900 inline-flex items-center gap-1.5 select-none whitespace-nowrap"
                                         >
                                           <Lock className="w-3 h-3 text-amber-600 shrink-0" />
                                           <span>{formatExpiryMonthYear(en.expiry_date)}</span>
-                                          {countMode === "CARTON" && en.remaining_cartons > 0 ? (
-                                            <span className="text-[10px] font-semibold text-amber-700">
-                                              ({en.remaining_cartons} {isPt ? "cx" : "ctns"})
-                                            </span>
-                                          ) : countMode === "LOOSE" && en.remaining_units > 0 ? (
-                                            <span className="text-[10px] font-semibold text-amber-700">
-                                              ({en.remaining_units} {isPt ? "unid." : "pcs"})
-                                            </span>
-                                          ) : null}
                                         </div>
                                       ) : (
                                         <MonthYearInput

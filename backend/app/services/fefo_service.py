@@ -161,7 +161,15 @@ def _extract_monthly_cycle_expiry_pools(
                     })
 
         if lots:
-            pools_by_prod[pid] = lots
+            # Consolidate Carton + Loose entries that share the same (batch_number, expiry_date)
+            merged_by_key: Dict[tuple, Dict[str, Any]] = {}
+            for lt in lots:
+                m_key = (lt.get("batch_number") or "", lt.get("expiry_date"))
+                if m_key not in merged_by_key:
+                    merged_by_key[m_key] = dict(lt)
+                else:
+                    merged_by_key[m_key]["initial_units"] += int(lt.get("initial_units") or 0)
+            pools_by_prod[pid] = list(merged_by_key.values())
 
     return pools_by_prod
 
@@ -541,6 +549,27 @@ def calculate_warehouse_fefo_state(
             if not any(b.get("expiry_date") for b in batch_pools) and prod.id in active_lots_by_prod:
                 batch_pools = [dict(l) for l in active_lots_by_prod[prod.id]]
                 total_outflow = 0
+
+        # Merge dated lots sharing exact same (batch_number, expiry_date) so Carton & Loose never split
+        merged_pools: List[Dict[str, Any]] = []
+        dated_merged: Dict[tuple, Dict[str, Any]] = {}
+        for b in batch_pools:
+            if b["expiry_date"] is None:
+                merged_pools.append(b)
+                continue
+            b_norm = (b.get("batch_number") or "").strip().upper()
+            m_key = (b_norm, b["expiry_date"])
+            if m_key not in dated_merged:
+                dated_merged[m_key] = dict(b)
+            else:
+                dated_merged[m_key]["initial_units"] += int(b.get("initial_units") or 0)
+                if b.get("lot_date") and (
+                    not dated_merged[m_key].get("lot_date")
+                    or b["lot_date"] < dated_merged[m_key]["lot_date"]
+                ):
+                    dated_merged[m_key]["lot_date"] = b["lot_date"]
+        merged_pools.extend(dated_merged.values())
+        batch_pools = merged_pools
 
         # Sort strictly by FEFO (earliest expiry first; un-dated opening stock last)
         batch_pools.sort(

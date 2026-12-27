@@ -35,7 +35,11 @@ import {
   Lock
 } from "lucide-react";
 
+let _lineUidSeq = 0;
+const nextLineUid = () => `ln-${++_lineUidSeq}`;
+
 const createEmptyArrivalLine = () => ({
+  uid: nextLineUid(),
   product_id: "",
   sku: "",
   product_type: "Medicines",
@@ -54,6 +58,7 @@ const createEmptyArrivalLine = () => ({
 });
 
 const createEmptyTransferLine = () => ({
+  uid: nextLineUid(),
   product_id: "",
   product_name: "",
   sku: "",
@@ -307,6 +312,7 @@ export default function ShipmentsTransfersPage() {
       const totUnits = totCtns * pkg;
       const recUnits = recCtns * pkg;
       return {
+        uid: nextLineUid(),
         product_id: it.product_id,
         product_name: it.product_name || prod?.name || "",
         sku: it.sku || prod?.sku || "",
@@ -433,6 +439,7 @@ export default function ShipmentsTransfersPage() {
         prev.dispatched_qty += units;
       } else {
         groupedMeds.set(pid, {
+          uid: nextLineUid(),
           product_id: pid,
           product_name: it.product_name || prod?.name || "",
           sku: it.sku || prod?.sku || "",
@@ -544,20 +551,22 @@ export default function ShipmentsTransfersPage() {
     [products]
   );
 
-  // --- Dynamic Transfer Line Items Handlers ---
+  // --- Dynamic Transfer Line Items Handlers (prepend new lines at top so search bar is immediately accessible) ---
   function addTransferLine() {
-    setTransferLines([...transferLines, createEmptyTransferLine()]);
+    setTransferLines((prev) => [createEmptyTransferLine(), ...prev]);
   }
 
   function handleSelectTransferProduct(index, prod) {
     const updated = [...transferLines];
+    const rowUid = updated[index]?.uid || nextLineUid();
     if (!prod) {
-      updated[index] = createEmptyTransferLine();
+      updated[index] = { ...createEmptyTransferLine(), uid: rowUid };
     } else {
       const packing = parseInt(prod.units_per_carton, 10) || 1;
       const cartons = parseInt(updated[index].cartons_dispatched, 10) || 0;
       updated[index] = {
         ...updated[index],
+        uid: rowUid,
         product_id: prod.id,
         product_name: prod.name,
         sku: prod.sku,
@@ -618,9 +627,9 @@ export default function ShipmentsTransfersPage() {
     setGiftLines(giftLines.filter((_, i) => i !== index));
   }
 
-  // --- Dynamic Arrival Line Items Handlers ---
+  // --- Dynamic Arrival Line Items Handlers (prepend new lines at top so search bar is immediately accessible) ---
   function addArrivalLine() {
-    setArrivalLines([...arrivalLines, createEmptyArrivalLine()]);
+    setArrivalLines((prev) => [createEmptyArrivalLine(), ...prev]);
   }
 
   function buildLineFromProduct(prod, existingRow = {}) {
@@ -652,10 +661,11 @@ export default function ShipmentsTransfersPage() {
 
   function handleSelectArrivalProduct(index, prod) {
     const updated = [...arrivalLines];
+    const rowUid = updated[index]?.uid || nextLineUid();
     if (!prod) {
-      updated[index] = createEmptyArrivalLine();
+      updated[index] = { ...createEmptyArrivalLine(), uid: rowUid };
     } else {
-      updated[index] = buildLineFromProduct(prod, updated[index]);
+      updated[index] = buildLineFromProduct(prod, { ...updated[index], uid: rowUid });
     }
     setArrivalLines(updated);
   }
@@ -2621,7 +2631,7 @@ export default function ShipmentsTransfersPage() {
                       const isMedicine = !hasProduct || (line.product_type || "Medicines") !== "Promotional Articles";
 
                       return (
-                        <tr key={idx} className="hover:bg-slate-50/50 align-top">
+                        <tr key={line.uid || idx} className={`${!hasProduct ? "bg-indigo-50/25" : "hover:bg-slate-50/50"} align-top`}>
                           <td className="py-2 px-3 min-w-[300px] lg:min-w-[340px]">
                             <ProductSearchSelect
                               products={products}
@@ -2766,7 +2776,7 @@ export default function ShipmentsTransfersPage() {
                   const hasProduct = Boolean(line.product_id);
                   const isMedicine = !hasProduct || (line.product_type || "Medicines") !== "Promotional Articles";
                   return (
-                    <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-3">
+                    <div key={line.uid || idx} className={`p-3.5 rounded-xl border ${!hasProduct ? "border-indigo-300 bg-indigo-50/25" : "border-slate-200 bg-slate-50/50"} space-y-3`}>
                       <div className="flex items-center justify-between">
                         <span className="text-[11px] font-black text-slate-600 uppercase">#{idx + 1}</span>
                         {arrivalLines.length > 1 && (
@@ -3183,7 +3193,7 @@ export default function ShipmentsTransfersPage() {
                     {transferLines.map((line, idx) => {
                       const preview = getFefoSplitPreview(line.product_id, line.cartons_dispatched, line.carton_packing);
                       return (
-                      <tr key={idx} className="hover:bg-slate-50/50">
+                      <tr key={line.uid || idx} className={!line.product_id ? "bg-indigo-50/25" : "hover:bg-slate-50/50"}>
                         <td className="py-2 px-3 min-w-[360px] lg:min-w-[400px]">
                           <ProductSearchSelect
                             products={products}
@@ -3260,7 +3270,7 @@ export default function ShipmentsTransfersPage() {
               ) : (
               <div className="space-y-3">
                 {transferLines.map((line, idx) => (
-                  <div key={idx} className="p-3.5 rounded-xl border border-slate-200 bg-slate-50/50 space-y-2.5">
+                  <div key={line.uid || idx} className={`p-3.5 rounded-xl border ${!line.product_id ? "border-indigo-300 bg-indigo-50/25" : "border-slate-200 bg-slate-50/50"} space-y-2.5`}>
                     <div className="flex items-center justify-between">
                       <span className="text-[11px] font-black text-slate-600 uppercase">#{idx + 1}</span>
                       {transferLines.length > 1 && (

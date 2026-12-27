@@ -15,7 +15,7 @@ from app.models.entities import (
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem,
     Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock
 )
-from app.schemas.dto import MonthlyItemRectifyRequest
+from app.schemas.dto import MonthlyItemRectifyRequest, MonthlyItemRemarksRequest
 from app.services.excel_sales_parser import parse_sales_excel
 from app.services.fefo_service import calculate_warehouse_fefo_state, get_separated_arrivals_maps
 from app.api.v1.admin import get_counting_expiry_rules
@@ -1104,4 +1104,72 @@ def rectify_monthly_inventory_item(
         "physical_stock": item.physical_stock,
         "variance": item.variance,
         "message": f"Rectified {item.product.name} ({cycle.cycle_code}) — Rectified by {current_user.full_name}",
+    }
+
+
+@router.put("/{cycle_id}/items/{item_id}/remarks")
+def update_monthly_item_remarks(
+    cycle_id: int,
+    item_id: int,
+    payload: MonthlyItemRemarksRequest,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db)
+):
+    """
+    Saves product-level remarks directly on a Monthly Inventory item so managers can
+    document variance reasons (also surfaced on Alerts -> Product Differences and Excel exports).
+    """
+    role_code = current_user.role.code if current_user.role else ""
+    cycle = db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.id == cycle_id).first()
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Monthly inventory cycle not found.")
+
+    if cycle.status == "COMPLETED":
+        if role_code != "SUPER_ADMIN":
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin can update remarks on a COMPLETED monthly inventory cycle."
+            )
+    else:
+        if role_code not in ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"]:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin, HQ Admin, or Warehouse Supervisor can update monthly remarks."
+            )
+        if role_code == "SUPERVISOR" and current_user.warehouse_id != cycle.warehouse_id:
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Supervisors may only edit remarks for their assigned warehouse."
+            )
+
+    item = (
+        db.query(MonthlyInventoryItem)
+        .options(joinedload(MonthlyInventoryItem.product))
+        .filter(MonthlyInventoryItem.id == item_id, MonthlyInventoryItem.cycle_id == cycle.id)
+        .first()
+    )
+    if not item:
+        raise HTTPException(status_code=404, detail="Monthly inventory item not found.")
+
+    clean_remarks = (payload.remarks or "").strip()[:500]
+    item.remarks = clean_remarks or None
+
+    if cycle.status == "COMPLETED":
+        reset_sessions = db.query(InventorySession).filter(
+            InventorySession.warehouse_id == cycle.warehouse_id,
+            InventorySession.audit_cycle_number == cycle.cycle_code,
+        ).all()
+        for rs in reset_sessions:
+            rec = db.query(DailyReconciliationRecord).filter(
+                DailyReconciliationRecord.session_id == rs.id,
+                DailyReconciliationRecord.product_id == item.product_id,
+            ).first()
+            if rec:
+                rec.remarks = item.remarks
+
+    db.commit()
+    return {
+        "status": "success",
+        "item_id": item.id,
+        "remarks": item.remarks or "",
     }

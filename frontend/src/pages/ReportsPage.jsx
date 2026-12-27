@@ -4,7 +4,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
-import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import { exportToXlsx, exportMonthlyPhysicalSheetXlsx, XLSX_STYLE } from "../utils/exportUtils";
 import PortalSelect from "../components/PortalSelect";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate, formatExpiryMonthYear } from "../components/FefoExpiryBadges";
@@ -140,118 +140,8 @@ export default function ReportsPage() {
     setExportingCycleId(cycleSummary.cycle_id);
     try {
       const sheet = await _fetchCycleSheetPayload(cycleSummary);
-      const S = XLSX_STYLE;
       const whName = sheet.cycle?.warehouse_name || cycleSummary.warehouse_name || "Warehouse";
-      const code = sheet.cycle?.cycle_code || cycleSummary.cycle_code;
-      const headers = isPt
-        ? [
-            "SKU",
-            "Produto",
-            "Categoria",
-            "Unid./Cx",
-            "Abertura",
-            "Chegada Mar",
-            "Chegada Ar",
-            "Entradas Internas",
-            "Saídas Mês",
-            "Vendas Mês",
-            "Razão",
-            "Caixas",
-            "Validade Caixas",
-            "Avulso",
-            "Validade Avulso",
-            "Vitrine",
-            "Físico",
-            "Variação",
-            "Retificado Por"
-          ]
-        : [
-            "SKU",
-            "Product",
-            "Category",
-            "Units/Ctn",
-            "Opening",
-            "Sea Arrival",
-            "Air Arrival",
-            "Internal WH Arrivals",
-            "Month Out",
-            "Monthly Sales",
-            "Book Stock",
-            "Cartons",
-            "Carton Expiry",
-            "Loose",
-            "Loose Expiry",
-            "Display",
-            "Physical",
-            "Variance",
-            "Rectified By"
-          ];
-
-      const richRows = [
-        {
-          height: 22,
-          cells: [
-            { v: `${whName} — ${code}`, s: S.BANNER_CENTER_BOLD },
-            { v: `${isPt ? "Mês" : "Month"}: ${sheet.cycle?.cycle_month || ""}`, s: S.BANNER_INFO },
-            {
-              v: `${formatShortDate(sheet.cycle?.period_start_date)} - ${formatShortDate(sheet.cycle?.period_end_date)}`,
-              s: S.BANNER_INFO
-            },
-            { v: sheet.cycle?.status || "", s: S.BANNER_CENTER_BOLD },
-            ...Array.from({ length: headers.length - 4 }, () => ({ v: "", s: S.BANNER_INFO }))
-          ]
-        },
-        {
-          height: 23,
-          cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
-        }
-      ];
-
-      (sheet.items || []).forEach((it) => {
-        richRows.push({
-          height: 19,
-          cells: [
-            { v: it.sku || "", s: S.CELL_CENTER },
-            { v: it.product_name || "", s: S.CELL_LEFT },
-            { v: it.category || "", s: S.CELL_LEFT },
-            { v: Number(it.units_per_carton) || 1, s: S.CELL_RIGHT },
-            { v: Number(it.opening_stock) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.sea_arrivals_qty) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.air_arrivals_qty) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.internal_arrivals_qty) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.transfers_qty) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.sales_qty) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.book_stock) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.carton_count) || 0, s: S.CELL_RIGHT },
-            {
-              v: (it.carton_expiry_lots || [])
-                .map((l) => `${l.cartons ?? 0} ${isPt ? "cx" : "ctn"} • ${formatExpiryMonthYear(l.expiry_date)}`)
-                .join(" | ") || "—",
-              s: S.CELL_LEFT
-            },
-            { v: Number(it.loose_count) || 0, s: S.CELL_RIGHT },
-            {
-              v: (it.loose_expiry_lots || [])
-                .map((l) => `${l.loose ?? 0} ${isPt ? "un" : "pcs"} • ${formatExpiryMonthYear(l.expiry_date)}`)
-                .join(" | ") || "—",
-              s: S.CELL_LEFT
-            },
-            { v: Number(it.display_count) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.physical_stock) || 0, s: S.CELL_RIGHT },
-            { v: Number(it.variance) || 0, s: S.CELL_RIGHT },
-            { v: it.is_rectified ? (it.rectified_by_name || "Admin") : "—", s: S.CELL_LEFT }
-          ]
-        });
-      });
-
-      const filename = isPt ? `Inventario_Fisico_${code}.xlsx` : `Physical_Inventory_${code}.xlsx`;
-      exportToXlsx(filename, [
-        {
-          name: sheet.cycle?.cycle_month || "Physical",
-          colWidths: [16, 32, 18, 10, 12, 12, 12, 18, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 24],
-          richRows
-        }
-      ]);
+      exportMonthlyPhysicalSheetXlsx(sheet, { warehouseName: whName, isPt });
     } catch (err) {
       toast.error((isPt ? "Erro ao exportar: " : "Export failed: ") + err.message);
     } finally {
