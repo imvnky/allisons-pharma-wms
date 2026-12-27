@@ -552,7 +552,8 @@ export default function EmailConfigPage() {
   const eventRules = (overview?.rules || []).filter((r) => r.rule_type === "EVENT_TRIGGER");
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+    <div className="flex-1 min-h-0 overflow-y-auto w-full">
+      <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
       {/* Header */}
       <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -851,6 +852,7 @@ export default function EmailConfigPage() {
           </div>
         </div>
       )}
+      </div>
     </div>
   );
 }
