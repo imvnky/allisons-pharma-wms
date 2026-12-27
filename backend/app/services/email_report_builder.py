@@ -2,6 +2,7 @@ import io
 import os
 import calendar
 from datetime import date, datetime
+from zoneinfo import ZoneInfo
 from typing import Dict, Any, List, Optional, Tuple
 from sqlalchemy.orm import Session
 import openpyxl
@@ -110,7 +111,13 @@ def _wrap_html_email(title: str, intro: str, kpis: List[Tuple[str, str]], table_
 
 def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """Builds subject, HTML body, and optional Excel attachment bytes for any NotificationRule."""
-    today = date.today()
+    tz_name = rule.timezone or "Africa/Luanda"
+    try:
+        tz = ZoneInfo(tz_name)
+    except Exception:
+        tz = ZoneInfo("UTC")
+    now_local = datetime.now(tz)
+    today = now_local.date()
     month_str = today.strftime("%Y-%m")
     wh_name = "All Warehouses (Consolidated)"
     wh_filter_id = None
@@ -123,13 +130,21 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
         except ValueError:
             wh_filter_id = None
 
+    portal_url = (settings.FRONTEND_URL or "https://inventory.amaldina.com").strip().rstrip("/")
     ctx = {
         "warehouse_name": wh_name,
         "date": str(today),
+        "time": now_local.strftime("%H:%M %Z"),
         "period": month_str,
+        "rule_name": rule.rule_name,
+        "sender_name": rule.sender_name or settings.SMTP_FROM_NAME or "Amaldina WMS",
+        "company_name": "Amaldina Comércio Geral, Lda",
+        "portal_url": portal_url,
         "cycle_code": f"INV-SAMPLE-{today.strftime('%d%m%Y')}",
         "status": "ACTIVE",
         "reference": "TR-2026-0001",
+        "user_name": "System Scheduler",
+        "username": "system",
     }
     if extra_ctx:
         ctx.update(extra_ctx)

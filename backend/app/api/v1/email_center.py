@@ -1,8 +1,8 @@
 import os
 import asyncio
 from datetime import datetime
-from zoneinfo import ZoneInfo
-from typing import Optional, List
+from zoneinfo import ZoneInfo, available_timezones
+from typing import Optional, List, Dict, Any
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from starlette.requests import Request
@@ -16,21 +16,149 @@ from app.models.entities import (
     User, Warehouse, NotificationRule, NotificationRecipient,
     EmailDispatchJob, EmailDispatchRecipient
 )
-from app.services.email_service import is_smtp_configured
+from app.services.email_service import is_smtp_configured, send_email
 from app.services.email_report_builder import (
     build_rule_email_content, dispatch_notification_job
 )
 
 router = APIRouter(prefix="/email-center", tags=["SMTP & Email Notification Center"])
 
-COMMON_TIMEZONES = [
-    "Africa/Luanda",
-    "UTC",
-    "Europe/Lisbon",
-    "Europe/London",
-    "Europe/Paris",
-    "Asia/Kolkata",
-    "America/New_York",
+FEATURED_TIMEZONES: List[tuple] = [
+    ("Africa/Luanda", "West Africa Time — Luanda (WAT)"),
+    ("Asia/Kolkata", "India Standard Time — Kolkata / Mumbai (IST)"),
+    ("UTC", "Coordinated Universal Time (UTC)"),
+    ("Europe/Lisbon", "Western European Time — Lisbon (WET/WEST)"),
+    ("Europe/London", "Greenwich Mean Time — London (GMT/BST)"),
+    ("Europe/Paris", "Central European Time — Paris (CET/CEST)"),
+    ("Africa/Johannesburg", "South Africa Standard Time — Johannesburg (SAST)"),
+    ("Asia/Dubai", "Gulf Standard Time — Dubai (GST)"),
+    ("Asia/Singapore", "Singapore Standard Time (SGT)"),
+    ("Asia/Tokyo", "Japan Standard Time — Tokyo (JST)"),
+    ("America/New_York", "Eastern Time — New York (EST/EDT)"),
+    ("America/Chicago", "Central Time — Chicago (CST/CDT)"),
+    ("America/Los_Angeles", "Pacific Time — Los Angeles (PST/PDT)"),
+    ("America/Sao_Paulo", "Brasilia Time — Sao Paulo (BRT)"),
+    ("Australia/Sydney", "Australian Eastern Time — Sydney (AEST/AEDT)"),
+]
+
+
+def _format_tz_entry(tz_id: str, friendly: Optional[str] = None) -> Dict[str, Any]:
+    now_tz = datetime.now(ZoneInfo(tz_id))
+    offset = now_tz.utcoffset()
+    total_mins = int(offset.total_seconds() // 60) if offset is not None else 0
+    sign = "+" if total_mins >= 0 else "-"
+    abs_m = abs(total_mins)
+    hh, mm = divmod(abs_m, 60)
+    utc_str = f"UTC{sign}{hh:02d}:{mm:02d}"
+    abbr = now_tz.strftime("%Z")
+    label = f"({utc_str}) {friendly}" if friendly else f"({utc_str}) {tz_id.replace('_', ' ')} ({abbr})"
+    return {"value": tz_id, "label": label, "offset_minutes": total_mins}
+
+
+def get_standard_timezones() -> List[Dict[str, Any]]:
+    result: List[Dict[str, Any]] = []
+    featured_ids = set()
+    for tz_id, friendly in FEATURED_TIMEZONES:
+        try:
+            result.append(_format_tz_entry(tz_id, friendly))
+            featured_ids.add(tz_id)
+        except Exception:
+            pass
+
+    all_zones = sorted(
+        z for z in available_timezones()
+        if "/" in z and not z.startswith(("Etc/", "SystemV/", "posix/", "right/")) and z not in featured_ids
+    )
+    dynamic_entries: List[Dict[str, Any]] = []
+    for tz_id in all_zones:
+        try:
+            dynamic_entries.append(_format_tz_entry(tz_id))
+        except Exception:
+            pass
+    dynamic_entries.sort(key=lambda x: (x["offset_minutes"], x["value"]))
+    result.extend(dynamic_entries)
+    return [{"value": r["value"], "label": r["label"]} for r in result]
+
+
+TEMPLATE_PARAMETERS: List[Dict[str, str]] = [
+    {
+        "token": "{{date}}",
+        "description": "Current date in the rule's configured timezone (YYYY-MM-DD).",
+        "example": "2026-12-28",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{time}}",
+        "description": "Current dispatch time with timezone abbreviation.",
+        "example": "04:05 IST",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{period}}",
+        "description": "Current inventory/billing month (YYYY-MM).",
+        "example": "2026-12",
+        "applies_to": "Monthly Reports",
+    },
+    {
+        "token": "{{warehouse_name}}",
+        "description": "Selected warehouse scope name, or 'All Warehouses (Consolidated)'.",
+        "example": "Palanca Warehouse",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{rule_name}}",
+        "description": "Display title of the report or operational alert rule.",
+        "example": "Daily Book Stock Summary",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{sender_name}}",
+        "description": "Configured Sender Display Name for this rule.",
+        "example": "Amaldina WMS Reports",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{company_name}}",
+        "description": "Organization legal name.",
+        "example": "Amaldina Comércio Geral, Lda",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{portal_url}}",
+        "description": "Direct URL link to the WMS web portal.",
+        "example": "https://inventory.amaldina.com",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{cycle_code}}",
+        "description": "Monthly Physical Inventory cycle identifier.",
+        "example": "INV-PALANCA-26122026-01",
+        "applies_to": "Inventory Cycle Alerts & Reports",
+    },
+    {
+        "token": "{{status}}",
+        "description": "Current status of the inventory cycle, arrival, or transfer.",
+        "example": "ACTIVE / COMPLETED / APPROVED",
+        "applies_to": "Operational Alerts",
+    },
+    {
+        "token": "{{reference}}",
+        "description": "Document / Request / Transfer / GRN tracking number.",
+        "example": "TR-2026-0001",
+        "applies_to": "Arrivals, Transfers & Sales Alerts",
+    },
+    {
+        "token": "{{user_name}}",
+        "description": "Full name of the user who triggered the action (or 'System Scheduler').",
+        "example": "Viren Joshi",
+        "applies_to": "Operational Alerts",
+    },
+    {
+        "token": "{{username}}",
+        "description": "Username of the user who triggered the action.",
+        "example": "superadmin",
+        "applies_to": "Operational Alerts",
+    },
 ]
 
 
@@ -160,7 +288,8 @@ def get_email_center_overview(
             if u.email
         ],
         "warehouses": [{"id": w.id, "code": w.code, "name": w.name} for w in warehouses],
-        "timezones": COMMON_TIMEZONES,
+        "timezones": get_standard_timezones(),
+        "template_parameters": TEMPLATE_PARAMETERS,
     }
 
 
@@ -306,6 +435,33 @@ def send_rule_test_draft(
         "failed_count": job.failed_count,
         "message": f"Test draft dispatched to {target} ({job.sent_count} sent, {job.failed_count} failed).",
     }
+
+
+@router.post("/smtp-test")
+def test_smtp_connectivity(
+    payload: SendTestPayload,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "SEND_TEST")),
+):
+    _ensure_super_admin(current_user)
+    target = (payload.test_email or "").strip()
+    if not target or "@" not in target:
+        raise HTTPException(status_code=400, detail="Valid test email address is required.")
+
+    ok, err = send_email(
+        to_email=target,
+        subject="Amaldina WMS — SMTP Connectivity Test",
+        html_body=(
+            f"<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0;border-radius:12px;'>"
+            f"<h2 style='color:#1e3a8a;margin-top:0;'>Amaldina • Alisons WMS SMTP Test</h2>"
+            f"<p>This confirms your SMTP transport (<strong>{settings.SMTP_HOST}:{settings.SMTP_PORT}</strong>) "
+            f"is connected and authorized to send from <code>{settings.SMTP_FROM_EMAIL}</code>.</p>"
+            f"<p style='font-size:12px;color:#64748b;'>Triggered by: {current_user.full_name} ({current_user.username})</p>"
+            f"</div>"
+        ),
+    )
+    if not ok:
+        raise HTTPException(status_code=500, detail=f"SMTP send failed: {err}")
+    return {"status": "success", "message": f"SMTP test email sent successfully to {target}."}
 
 
 @router.post("/rules/{rule_id}/run-now")

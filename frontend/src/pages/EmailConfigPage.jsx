@@ -19,7 +19,10 @@ import {
   Download,
   Save,
   X,
-  Play
+  Play,
+  HelpCircle,
+  Copy,
+  Check
 } from "lucide-react";
 
 const WEEKDAYS = [
@@ -49,6 +52,12 @@ export default function EmailConfigPage() {
   // Modals
   const [previewModal, setPreviewModal] = useState(null);
   const [viewEmailHtmlModal, setViewEmailHtmlModal] = useState(null);
+  const [showParamsModal, setShowParamsModal] = useState(false);
+  const [copiedParam, setCopiedParam] = useState(null);
+  const [sendTestModal, setSendTestModal] = useState(null);
+  const [smtpTestEmail, setSmtpTestEmail] = useState("");
+  const [smtpTesting, setSmtpTesting] = useState(false);
+  const [smtpTestResult, setSmtpTestResult] = useState(null);
 
   useEffect(() => {
     loadOverview();
@@ -174,19 +183,61 @@ export default function EmailConfigPage() {
     }
   }
 
-  async function handleSendTest(ruleId) {
-    const defaultEmail = user?.email || "";
-    const target = prompt("Enter email address to send the test draft to:", defaultEmail);
-    if (!target) return;
+  function handleSendTest(ruleId) {
+    const rule = (overview?.rules || []).find((r) => r.id === ruleId);
+    if (!rule) return;
+    const defaultEmail = user?.email || rule.recipients?.[0]?.email || "";
+    setSendTestModal({
+      rule,
+      email: defaultEmail,
+      sending: false,
+      result: null,
+    });
+  }
+
+  async function submitSendTest(e) {
+    e.preventDefault();
+    if (!sendTestModal?.email?.trim()) return;
+    setSendTestModal((prev) => ({ ...prev, sending: true, result: null }));
     try {
-      const res = await apiRequest(`/email-center/rules/${ruleId}/send-test`, "POST", {
-        test_email: target.trim(),
+      const res = await apiRequest(`/email-center/rules/${sendTestModal.rule.id}/send-test`, "POST", {
+        test_email: sendTestModal.email.trim(),
       });
-      alert(res.message);
+      setSendTestModal((prev) => ({
+        ...prev,
+        sending: false,
+        result: { ok: res.sent_count > 0, message: res.message },
+      }));
       loadJobs();
     } catch (err) {
-      alert("Test send failed: " + err.message);
+      setSendTestModal((prev) => ({
+        ...prev,
+        sending: false,
+        result: { ok: false, message: "Test send failed: " + err.message },
+      }));
     }
+  }
+
+  async function handleSmtpConnectivityTest(e) {
+    e.preventDefault();
+    const target = (smtpTestEmail || user?.email || "").trim();
+    if (!target) return;
+    setSmtpTesting(true);
+    setSmtpTestResult(null);
+    try {
+      const res = await apiRequest("/email-center/smtp-test", "POST", { test_email: target });
+      setSmtpTestResult({ ok: true, message: res.message });
+    } catch (err) {
+      setSmtpTestResult({ ok: false, message: err.message });
+    } finally {
+      setSmtpTesting(false);
+    }
+  }
+
+  function copyParamToken(token) {
+    navigator.clipboard.writeText(token);
+    setCopiedParam(token);
+    setTimeout(() => setCopiedParam(null), 1500);
   }
 
   async function handleRunNow(ruleId) {
@@ -412,11 +463,15 @@ export default function EmailConfigPage() {
                 onChange={(e) => updateField(rule.id, "timezone", e.target.value)}
                 className="w-full px-2.5 py-1.5 rounded-lg border border-slate-200 bg-white text-xs font-semibold"
               >
-                {(overview?.timezones || ["Africa/Luanda", "UTC"]).map((tz) => (
-                  <option key={tz} value={tz}>
-                    {tz}
-                  </option>
-                ))}
+                {(overview?.timezones || [{ value: "Africa/Luanda", label: "(UTC+01:00) West Africa Time — Luanda (WAT)" }, { value: "Asia/Kolkata", label: "(UTC+05:30) India Standard Time — Kolkata / Mumbai (IST)" }, { value: "UTC", label: "(UTC+00:00) Coordinated Universal Time (UTC)" }]).map((tz) => {
+                  const val = typeof tz === "string" ? tz : tz.value;
+                  const lbl = typeof tz === "string" ? tz : tz.label;
+                  return (
+                    <option key={val} value={val}>
+                      {lbl}
+                    </option>
+                  );
+                })}
               </select>
             </div>
 
@@ -438,7 +493,18 @@ export default function EmailConfigPage() {
         {/* Draft Subject & Body Intro */}
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
           <div>
-            <label className="block text-[11px] font-bold text-slate-600 mb-1">Email Subject Template</label>
+            <div className="flex items-center justify-between mb-1">
+              <label className="block text-[11px] font-bold text-slate-600">Email Subject Template</label>
+              <button
+                type="button"
+                onClick={() => setShowParamsModal(true)}
+                className="inline-flex items-center gap-1 text-[10px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                title="View all supported template parameters"
+              >
+                <HelpCircle className="w-3 h-3" />
+                <span>Parameters Guide</span>
+              </button>
+            </div>
             <input
               type="text"
               value={ed.subject_template || ""}
@@ -578,7 +644,16 @@ export default function EmailConfigPage() {
         </div>
 
         {/* Navigation Tabs */}
-        <div className="flex flex-wrap items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold">
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={() => setShowParamsModal(true)}
+            className="px-3 py-1.5 rounded-xl border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-indigo-700 text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+          >
+            <HelpCircle className="w-3.5 h-3.5" />
+            <span>Template Parameters</span>
+          </button>
+          <div className="flex flex-wrap items-center p-1 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold">
           {[
             { id: "reports", label: `Scheduled Reports (${reportRules.length})`, icon: FileSpreadsheet },
             { id: "events", label: `Operational Alerts (${eventRules.length})`, icon: AlertTriangle },
@@ -602,6 +677,7 @@ export default function EmailConfigPage() {
               </button>
             );
           })}
+          </div>
         </div>
       </div>
 
@@ -649,6 +725,42 @@ export default function EmailConfigPage() {
               </div>
             </div>
           </div>
+
+          <form onSubmit={handleSmtpConnectivityTest} className="pt-3 border-t border-slate-100 space-y-2.5">
+            <div className="font-bold text-slate-800">Send Quick SMTP Connectivity Test</div>
+            <p className="text-[11px] text-slate-500">
+              Verify that the server can authenticate with Resend SMTP and deliver an email right now.
+            </p>
+            <div className="flex items-center gap-2">
+              <input
+                type="email"
+                required
+                placeholder={user?.email || "Enter test recipient email..."}
+                value={smtpTestEmail || user?.email || ""}
+                onChange={(e) => setSmtpTestEmail(e.target.value)}
+                className="flex-1 px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+              />
+              <button
+                type="submit"
+                disabled={smtpTesting}
+                className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+              >
+                <Send className="w-3.5 h-3.5" />
+                <span>{smtpTesting ? "Sending..." : "Test SMTP"}</span>
+              </button>
+            </div>
+            {smtpTestResult && (
+              <div
+                className={`p-2.5 rounded-xl border text-[11px] font-semibold ${
+                  smtpTestResult.ok
+                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                    : "bg-rose-50 text-rose-800 border-rose-200"
+                }`}
+              >
+                {smtpTestResult.message}
+              </div>
+            )}
+          </form>
         </div>
       ) : (
         /* Expandable Parent-Child Email Audit Logs */
@@ -848,6 +960,150 @@ export default function EmailConfigPage() {
             </div>
             <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl bg-slate-50 p-3">
               <div dangerouslySetInnerHTML={{ __html: viewEmailHtmlModal.rendered_html }} />
+            </div>
+          </div>
+        </div>
+      )}
+      {/* Send Test Email Modal */}
+      {sendTestModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bento-card max-w-lg w-full p-5 space-y-4">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+              <div>
+                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <Send className="w-4 h-4 text-indigo-600" />
+                  <span>Send Test Email — {sendTestModal.rule.rule_name}</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Renders the live draft and sends a real test email via Resend SMTP (logged in Email Audit Logs).
+                </p>
+              </div>
+              <button onClick={() => setSendTestModal(null)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <form onSubmit={submitSendTest} className="space-y-3 text-xs">
+              <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200 text-[11px] space-y-0.5">
+                <div><strong>From:</strong> {ruleEdits[sendTestModal.rule.id]?.sender_name || sendTestModal.rule.sender_name} &lt;{ruleEdits[sendTestModal.rule.id]?.sender_email || sendTestModal.rule.sender_email}&gt;</div>
+                <div><strong>Attachment:</strong> {sendTestModal.rule.rule_type === "SCHEDULED_REPORT" && (ruleEdits[sendTestModal.rule.id]?.attach_excel ?? sendTestModal.rule.attach_excel) ? ".xlsx Excel Report Included" : "HTML Email Only"}</div>
+              </div>
+
+              <div>
+                <label className="block text-[11px] font-bold text-slate-600 mb-1">Test Recipient Email</label>
+                <input
+                  type="email"
+                  required
+                  value={sendTestModal.email}
+                  onChange={(e) => setSendTestModal((prev) => ({ ...prev, email: e.target.value }))}
+                  placeholder="Enter email address..."
+                  className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                />
+              </div>
+
+              {(sendTestModal.rule.recipients || []).length > 0 && (
+                <div className="space-y-1">
+                  <div className="text-[10px] font-bold text-slate-400 uppercase">Quick-Fill from Configured Recipients</div>
+                  <div className="flex flex-wrap gap-1.5">
+                    {sendTestModal.rule.recipients.map((r) => (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setSendTestModal((prev) => ({ ...prev, email: r.email }))}
+                        className="px-2 py-0.5 rounded-full bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[10px] font-semibold cursor-pointer"
+                      >
+                        {r.email}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              )}
+
+              {sendTestModal.result && (
+                <div
+                  className={`p-2.5 rounded-xl border text-[11px] font-semibold ${
+                    sendTestModal.result.ok
+                      ? "bg-emerald-50 text-emerald-800 border-emerald-200"
+                      : "bg-rose-50 text-rose-800 border-rose-200"
+                  }`}
+                >
+                  {sendTestModal.result.message}
+                </div>
+              )}
+
+              <div className="flex justify-end gap-2 pt-2">
+                <button
+                  type="button"
+                  onClick={() => setSendTestModal(null)}
+                  className="px-3 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-bold text-slate-600 cursor-pointer"
+                >
+                  Close
+                </button>
+                <button
+                  type="submit"
+                  disabled={sendTestModal.sending}
+                  className="px-4 py-1.5 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                >
+                  <Send className="w-3.5 h-3.5" />
+                  <span>{sendTestModal.sending ? "Sending..." : "Send Test Now"}</span>
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {/* Template Parameters & Usage Guide Modal */}
+      {showParamsModal && (
+        <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bento-card max-w-3xl w-full p-5 space-y-4 max-h-[90vh] flex flex-col">
+            <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
+              <div>
+                <h3 className="text-sm font-black text-slate-900 flex items-center gap-2">
+                  <HelpCircle className="w-4 h-4 text-indigo-600" />
+                  <span>Supported Email Template Parameters</span>
+                </h3>
+                <p className="text-[11px] text-slate-500 mt-0.5">
+                  Use any <code className="px-1 py-0.5 rounded bg-slate-100 text-indigo-700 font-mono">{"{{parameter}}"}</code> inside <strong>Email Subject Template</strong> or <strong>Draft Intro Message</strong>. Click Copy to insert.
+                </p>
+              </div>
+              <button onClick={() => setShowParamsModal(false)} className="text-slate-400 hover:text-slate-600 cursor-pointer">
+                <X className="w-5 h-5" />
+              </button>
+            </div>
+
+            <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-left text-xs border-collapse">
+                <thead className="sticky top-0 bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
+                  <tr>
+                    <th className="py-2.5 px-3">Parameter</th>
+                    <th className="py-2.5 px-3">Description</th>
+                    <th className="py-2.5 px-3">Example Output</th>
+                    <th className="py-2.5 px-3">Scope</th>
+                    <th className="py-2.5 px-3 text-right">Copy</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {(overview?.template_parameters || []).map((p) => (
+                    <tr key={p.token} className="hover:bg-slate-50/70">
+                      <td className="py-2.5 px-3 font-mono font-bold text-indigo-700 whitespace-nowrap">{p.token}</td>
+                      <td className="py-2.5 px-3 text-slate-700">{p.description}</td>
+                      <td className="py-2.5 px-3 font-mono text-[11px] text-slate-500">{p.example}</td>
+                      <td className="py-2.5 px-3 text-[11px] text-slate-500 whitespace-nowrap">{p.applies_to}</td>
+                      <td className="py-2.5 px-3 text-right">
+                        <button
+                          type="button"
+                          onClick={() => copyParamToken(p.token)}
+                          className="inline-flex items-center gap-1 px-2 py-1 rounded-lg border border-slate-200 bg-white hover:bg-indigo-50 text-[10px] font-bold text-slate-700 cursor-pointer"
+                        >
+                          {copiedParam === p.token ? <Check className="w-3 h-3 text-emerald-600" /> : <Copy className="w-3 h-3" />}
+                          <span>{copiedParam === p.token ? "Copied" : "Copy"}</span>
+                        </button>
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
             </div>
           </div>
         </div>
