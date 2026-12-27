@@ -7,7 +7,7 @@ from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
     TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
     WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot,
-    MonthlyInventoryRectificationLog, SystemSetting
+    MonthlyInventoryRectificationLog, SystemSetting, NotificationRule
 )
 
 def run_migrations():
@@ -251,6 +251,71 @@ def ensure_feature_tiles(db: Session):
             if role_obj:
                 db.add(TileRolePermission(tile_id=cross_tile.id, role_id=role_obj.id))
                 db.add(RoleSubPermission(role_id=role_obj.id, sub_permission_id=view_cross_sub.id))
+
+    # Email & Notification Center RBAC Tile (Super Admin only by default)
+    email_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "EMAIL_CONFIG").first()
+    if not email_tile:
+        email_tile = DashboardTile(
+            tile_key="EMAIL_CONFIG",
+            title="SMTP & Email Notifications",
+            route_path="/email-config",
+            category="System & Audit",
+            icon="Mail",
+            sort_order=95,
+        )
+        db.add(email_tile)
+        db.flush()
+
+        sub_defs = [
+            ("VIEW", "View SMTP Settings & Notification Rules"),
+            ("MANAGE_RULES", "Configure Senders, Recipients & Schedules"),
+            ("SEND_TEST", "Send Test Emails & Sample Drafts"),
+            ("VIEW_LOGS", "View Email Dispatch Audit Logs & Attachments"),
+        ]
+        role_sa = db.query(Role).filter(Role.code == "SUPER_ADMIN").first()
+        if role_sa:
+            db.add(TileRolePermission(tile_id=email_tile.id, role_id=role_sa.id))
+        for s_code, s_label in sub_defs:
+            sp = TileSubPermission(tile_id=email_tile.id, code=s_code, label=s_label)
+            db.add(sp)
+            db.flush()
+            if role_sa:
+                db.add(RoleSubPermission(role_id=role_sa.id, sub_permission_id=sp.id))
+
+    # Seed default Notification Rules idempotently
+    default_rules = [
+        # 6 Scheduled Reports
+        ("REPORT_DAILY_BOOK", "Daily Book Stock Summary", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "DAILY", "19:00", "Amaldina WMS — Daily Book Stock Summary ({{date}})", "Attached is the Daily Book Stock Summary for {{warehouse_name}} as of {{date}}."),
+        ("REPORT_PHYSICAL_MONTHLY", "Physical Monthly Inventory Report", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "MONTHLY", "09:00", "Amaldina WMS — Physical Monthly Inventory ({{period}})", "Please find attached the Physical Monthly Inventory reconciliation report for {{warehouse_name}}."),
+        ("REPORT_NET_MONTHLY", "Net Monthly Inventory Report", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "MONTHLY", "09:30", "Amaldina WMS — Net Monthly Inventory ({{period}})", "Attached is the Net Monthly Inventory movement breakdown for {{warehouse_name}}."),
+        ("REPORT_MONTHLY_SALES", "Monthly Sales Matrix Report", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "DAILY", "20:00", "Amaldina WMS — Monthly Sales Matrix ({{period}})", "Attached is the date-by-date Monthly Sales Matrix for {{warehouse_name}}."),
+        ("REPORT_STOCK_SUMMARY", "Monthly Stock Balance Summary", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "MONTHLY", "10:00", "Amaldina WMS — Stock Balance Summary ({{period}})", "Attached is the Monthly Stock Balance Summary across {{warehouse_name}}."),
+        ("REPORT_ALL_EXPIRIES", "All Expiries & FEFO Report", "SCHEDULED_REPORT", "alerts@amaldina.com", "Amaldina Quality & FEFO", "WEEKLY", "08:30", "Amaldina WMS — FEFO Expiry & Quarantine Digest ({{date}})", "Please review the near-expiry (<90d / <30d) and quarantined batches attached."),
+        # 5 Operational Event Notifications
+        ("EVENT_PASSWORD_RESET", "Password Reset & Account Security", "EVENT_TRIGGER", "security@amaldina.com", "Amaldina WMS Security", "DAILY", "00:00", "Amaldina • Alisons WMS — Temporary Password", "Security notification triggered by password reset or user governance action."),
+        ("EVENT_INVENTORY_CYCLE", "Monthly Physical Inventory Start / Stop", "EVENT_TRIGGER", "inventory@amaldina.com", "Amaldina Inventory Control", "DAILY", "00:00", "Amaldina WMS — Monthly Inventory {{status}} ({{cycle_code}})", "Monthly Physical Inventory cycle status update for {{warehouse_name}}."),
+        ("EVENT_SHIPMENTS_TRANSFERS", "Arrivals & Inter-Warehouse Transfers", "EVENT_TRIGGER", "logistics@amaldina.com", "Amaldina Logistics & Dispatch", "DAILY", "00:00", "Amaldina WMS — Logistics Update ({{reference}})", "Container arrival or inter-warehouse transfer update for {{warehouse_name}}."),
+        ("EVENT_DISCREPANCY_ALERTS", "Variance & Expiry Alerts", "EVENT_TRIGGER", "alerts@amaldina.com", "Amaldina Quality Alerts", "DAILY", "00:00", "Amaldina WMS — Quality / Discrepancy Alert ({{warehouse_name}})", "Immediate alert for stock variance or near-expiry lot detection."),
+        ("EVENT_SALES_UPLOAD", "Daily Sales Excel Upload Confirmation", "EVENT_TRIGGER", "sales@amaldina.com", "Amaldina Sales Sync", "DAILY", "00:00", "Amaldina WMS — Daily Sales Uploaded ({{warehouse_name}})", "Daily sales Excel upload summary for {{warehouse_name}} on {{date}}."),
+    ]
+    for r_code, r_name, r_type, s_email, s_name, freq, t_str, subj, intro in default_rules:
+        if not db.query(NotificationRule).filter(NotificationRule.rule_code == r_code).first():
+            db.add(NotificationRule(
+                rule_code=r_code,
+                rule_name=r_name,
+                rule_type=r_type,
+                is_enabled=(r_code == "EVENT_PASSWORD_RESET"),
+                sender_email=s_email,
+                sender_name=s_name,
+                warehouse_scope="ALL",
+                schedule_frequency=freq,
+                schedule_time=t_str,
+                schedule_day=1 if freq in ("WEEKLY", "MONTHLY") else None,
+                timezone="Africa/Luanda",
+                subject_template=subj,
+                body_intro_template=intro,
+                attach_excel=(r_type == "SCHEDULED_REPORT"),
+            ))
 
     db.commit()
 

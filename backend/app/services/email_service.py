@@ -1,5 +1,6 @@
 import smtplib
 import ssl
+from typing import Optional
 from email.message import EmailMessage
 from app.core.config import settings
 
@@ -9,6 +10,59 @@ def is_smtp_configured() -> bool:
     host = (settings.SMTP_HOST or "").strip()
     sender = (settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "").strip()
     return bool(host and sender)
+
+
+def send_email(
+    to_email: str,
+    subject: str,
+    html_body: str,
+    plain_body: Optional[str] = None,
+    from_email: Optional[str] = None,
+    from_name: Optional[str] = None,
+    attachment_bytes: Optional[bytes] = None,
+    attachment_filename: Optional[str] = None,
+) -> None:
+    """Generic transactional SMTP sender supporting custom sender identity and optional attachment."""
+    if not is_smtp_configured():
+        raise RuntimeError("SMTP is not configured.")
+
+    eff_from_email = (from_email or settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "").strip()
+    eff_from_name = (from_name or settings.SMTP_FROM_NAME or "Amaldina • Alisons WMS").strip()
+
+    msg = EmailMessage()
+    msg["Subject"] = subject
+    msg["From"] = f"{eff_from_name} <{eff_from_email}>"
+    msg["To"] = to_email
+
+    msg.set_content(plain_body or "Please view this email in an HTML-compatible mail client.")
+    msg.add_alternative(html_body, subtype="html")
+
+    if attachment_bytes and attachment_filename:
+        msg.add_attachment(
+            attachment_bytes,
+            maintype="application",
+            subtype="vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+            filename=attachment_filename,
+        )
+
+    host = settings.SMTP_HOST.strip()
+    port = int(settings.SMTP_PORT or 587)
+    smtp_user = (settings.SMTP_USER or "").strip() or None
+    smtp_password = settings.SMTP_PASSWORD or None
+    context = ssl.create_default_context()
+
+    if settings.SMTP_USE_SSL or port == 465:
+        with smtplib.SMTP_SSL(host, port, timeout=15, context=context) as server:
+            if smtp_user and smtp_password:
+                server.login(smtp_user, smtp_password)
+            server.send_message(msg)
+    else:
+        with smtplib.SMTP(host, port, timeout=15) as server:
+            if settings.SMTP_USE_TLS:
+                server.starttls(context=context)
+            if smtp_user and smtp_password:
+                server.login(smtp_user, smtp_password)
+            server.send_message(msg)
 
 
 def send_temp_password_email(

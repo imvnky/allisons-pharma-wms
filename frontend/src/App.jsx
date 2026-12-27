@@ -21,6 +21,7 @@ import ProductsPage from "./pages/ProductsPage";
 import MonthlyInventoryPage from "./pages/MonthlyInventoryPage";
 import OpeningStockSetupPage from "./pages/OpeningStockSetupPage";
 import ReportsPage from "./pages/ReportsPage";
+import EmailConfigPage from "./pages/EmailConfigPage";
 
 function MainApp() {
   const [currentView, setCurrentView] = useState("dashboard");
@@ -96,6 +97,8 @@ function MainApp() {
         return <RolesManagerPage />;
       case "lookups":
         return <LookupsManagerPage />;
+      case "email_config":
+        return <EmailConfigPage />;
       case "logs":
         return <ApiLogsPage />;
       default:

@@ -20,6 +20,7 @@ import {
   ClipboardCheck,
   Database,
   FileBarChart2,
+  Mail,
   X
 } from "lucide-react";
 
@@ -79,6 +80,7 @@ export default function Sidebar({ currentView, setCurrentView, isOpen = false, o
       items: [
         { id: "opening_stock", label: t("nav.openingStock", "Initial Opening Stock"), icon: Database, visible: isSuperAdmin },
         { id: "roles", label: t("nav.rolesAuth", "Roles & Authorization"), icon: ShieldCheck, visible: isSuperAdmin },
+        { id: "email_config", label: t("nav.emailConfig", "SMTP & Email Center"), icon: Mail, visible: isSuperAdmin },
         { id: "lookups", label: t("nav.masterDropdowns", "Master Dropdowns"), icon: ListFilter, visible: isSuperAdmin },
         { id: "logs", label: t("nav.apiLogs", "API Observability Logs"), icon: Terminal, visible: isSuperAdmin },
       ],

@@ -546,3 +546,83 @@ class SystemSetting(Base):
 
     updater = relationship("User", foreign_keys=[updated_by])
 
+
+class NotificationRule(Base):
+    __tablename__ = "notification_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_code = Column(String(80), unique=True, index=True, nullable=False)
+    rule_name = Column(String(150), nullable=False)
+    rule_type = Column(String(30), nullable=False) # 'SCHEDULED_REPORT' or 'EVENT_TRIGGER'
+    is_enabled = Column(Boolean, default=False, nullable=False)
+    sender_email = Column(String(150), default="noreply@amaldina.com", nullable=False)
+    sender_name = Column(String(150), default="Amaldina • Alisons WMS", nullable=False)
+    warehouse_scope = Column(String(30), default="ALL", nullable=False) # 'ALL' or warehouse_id string
+    schedule_frequency = Column(String(30), default="DAILY", nullable=False) # 'DAILY', 'WEEKLY', 'MONTHLY', 'INTERVAL_HOURS'
+    schedule_time = Column(String(10), default="08:00", nullable=False) # 'HH:MM'
+    schedule_day = Column(Integer, nullable=True) # 0-6 for WEEKLY, 1-28 for MONTHLY
+    interval_hours = Column(Integer, default=24, nullable=False)
+    timezone = Column(String(64), default="Africa/Luanda", nullable=False)
+    subject_template = Column(String(255), nullable=False)
+    body_intro_template = Column(Text, nullable=True)
+    attach_excel = Column(Boolean, default=True, nullable=False)
+    auto_include_supervisor = Column(Boolean, default=False, nullable=False)
+    last_run_slot = Column(String(64), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    recipients = relationship("NotificationRecipient", back_populates="rule", cascade="all, delete-orphan")
+
+
+class NotificationRecipient(Base):
+    __tablename__ = "notification_recipients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_id = Column(Integer, ForeignKey("notification_rules.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    email = Column(String(150), nullable=False)
+    display_name = Column(String(150), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    rule = relationship("NotificationRule", back_populates="recipients")
+    user = relationship("User")
+
+
+class EmailDispatchJob(Base):
+    __tablename__ = "email_dispatch_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_code = Column(String(80), index=True, nullable=False)
+    job_title = Column(String(200), nullable=False)
+    triggered_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    triggered_by_name = Column(String(150), default="System Scheduler", nullable=False)
+    trigger_mode = Column(String(30), default="SCHEDULER", nullable=False) # 'SCHEDULER', 'EVENT', 'TEST_DRAFT'
+    sender_email = Column(String(150), nullable=False)
+    sender_name = Column(String(150), nullable=False)
+    subject = Column(String(255), nullable=False)
+    rendered_html = Column(Text, nullable=True)
+    attachment_filename = Column(String(255), nullable=True)
+    attachment_path = Column(String(500), nullable=True)
+    total_recipients = Column(Integer, default=0, nullable=False)
+    sent_count = Column(Integer, default=0, nullable=False)
+    failed_count = Column(Integer, default=0, nullable=False)
+    request_id = Column(String(50), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+    recipients = relationship("EmailDispatchRecipient", back_populates="job", cascade="all, delete-orphan")
+
+
+class EmailDispatchRecipient(Base):
+    __tablename__ = "email_dispatch_recipients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("email_dispatch_jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    recipient_email = Column(String(150), nullable=False)
+    recipient_name = Column(String(150), nullable=True)
+    status = Column(String(20), default="SENT", nullable=False) # 'SENT', 'FAILED'
+    error_message = Column(Text, nullable=True)
+    sent_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    job = relationship("EmailDispatchJob", back_populates="recipients")
+
