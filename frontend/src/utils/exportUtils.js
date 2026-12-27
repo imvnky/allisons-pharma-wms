@@ -795,22 +795,37 @@ export function exportNetInventoryXlsx(netData, { filterItemsFn, formatLotsFn, i
   ]);
 }
 
+export function getMonthCalendarDates(monthStr, fallbackDates = []) {
+  const m = String(monthStr || "").match(/^(\d{4})-(\d{2})$/);
+  if (!m) return fallbackDates || [];
+  const year = parseInt(m[1], 10);
+  const month = parseInt(m[2], 10);
+  if (!year || month < 1 || month > 12) return fallbackDates || [];
+  const daysInMonth = new Date(year, month, 0).getDate();
+  const res = [];
+  for (let d = 1; d <= daysInMonth; d++) {
+    res.push(`${m[1]}-${m[2]}-${String(d).padStart(2, "0")}`);
+  }
+  return res;
+}
+
 function buildMonthlySalesSheetConfig({ warehouse, month, dates, items, sheetName, isPt }) {
   const S = XLSX_STYLE;
   const whCode = warehouse?.warehouse_code || "WH";
   const whName = warehouse?.warehouse_name || "Warehouse";
-  const dateHeaders = (dates || []).map((d) => fmtShortDate(d));
+  const fullDates = getMonthCalendarDates(month, dates);
+  const dateHeaders = fullDates.map((d) => fmtShortDate(d));
   const headers = [
-    "SKU",
+    isPt ? "Nº" : "Sr. No.",
     isPt ? "Nome do Produto" : "Product Name",
     ...dateHeaders,
     isPt ? "Total Vendas" : "Total Sales"
   ];
 
   const colWidths = [
-    20,
+    8,
     36,
-    ...dateHeaders.map(() => 13),
+    ...dateHeaders.map(() => 11),
     15
   ];
 
@@ -830,18 +845,18 @@ function buildMonthlySalesSheetConfig({ warehouse, month, dates, items, sheetNam
   ];
 
   const dateSums = {};
-  (dates || []).forEach((d) => {
+  fullDates.forEach((d) => {
     dateSums[d] = 0;
   });
   let grandTotal = 0;
 
-  (items || []).forEach((it) => {
+  (items || []).forEach((it, idx) => {
     const rowCells = [
-      { v: it.sku || "", s: S.CELL_CENTER },
+      { v: idx + 1, s: S.CELL_CENTER },
       { v: it.product_name || "", s: S.CELL_LEFT }
     ];
     let rowSum = 0;
-    (dates || []).forEach((d) => {
+    fullDates.forEach((d) => {
       const q = Number(it.sales_by_date?.[d] || 0);
       dateSums[d] += q;
       rowSum += q;
@@ -857,7 +872,7 @@ function buildMonthlySalesSheetConfig({ warehouse, month, dates, items, sheetNam
     cells: [
       { v: "", s: S.TOTAL_LABEL },
       { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
-      ...(dates || []).map((d) => ({ v: dateSums[d] || 0, s: S.TOTAL_PLAIN_RIGHT })),
+      ...fullDates.map((d) => ({ v: dateSums[d] || 0, s: S.TOTAL_PLAIN_RIGHT })),
       { v: grandTotal, s: S.TOTAL_PLAIN_RIGHT }
     ]
   });

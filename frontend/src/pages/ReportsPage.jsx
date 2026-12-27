@@ -9,7 +9,8 @@ import {
   exportNetInventoryXlsx,
   exportMonthlySalesMatrixXlsx,
   exportMonthlyStockSummaryXlsx,
-  exportAllExpiriesXlsx
+  exportAllExpiriesXlsx,
+  getMonthCalendarDates
 } from "../utils/exportUtils";
 import PortalSelect from "../components/PortalSelect";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
@@ -263,6 +264,10 @@ export default function ReportsPage() {
   }
 
   const filteredSalesItems = useMemo(() => filterSalesList(salesData?.items), [salesData, salesSearch, soldOnly]);
+  const salesMonthDates = useMemo(
+    () => getMonthCalendarDates(salesData?.month || salesMonth, salesData?.dates || []),
+    [salesData, salesMonth]
+  );
 
   function handleExportSalesExcel() {
     if (!salesData || !filteredSalesItems.length) return;
@@ -936,7 +941,7 @@ export default function ReportsPage() {
                         </div>
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
-                        <span>{(salesData?.dates || []).length} {t("reports.salesDatesTracked", "sales dates")}</span>
+                        <span>{salesMonthDates.length} {t("reports.salesDatesTracked", "sales dates")}</span>
                         <ChevronRight className="w-4 h-4 text-slate-400" />
                       </div>
                     </button>
@@ -949,43 +954,45 @@ export default function ReportsPage() {
                 <table className="w-full text-left text-xs border-collapse">
                   <thead className="sticky top-0 z-20 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                      <th className="py-3 px-4 sticky left-0 z-30 bg-slate-50">{t("products.cols.productCode", "SKU")}</th>
-                      <th className="py-3 px-4 min-w-[230px] sticky left-[140px] z-30 bg-slate-50 border-r border-slate-200">
+                      <th className="py-3 px-3 w-16 text-center sticky left-0 z-30 bg-slate-50">
+                        {isPt ? "Nº" : "Sr. No."}
+                      </th>
+                      <th className="py-3 px-4 min-w-[230px] sticky left-[64px] z-30 bg-slate-50 border-r border-slate-200">
                         {t("products.cols.productName", "Product Name")}
                       </th>
-                      {(salesData?.dates || []).map((d) => (
+                      {salesMonthDates.map((d) => (
                         <th key={d} className="py-3 px-3 text-right font-mono whitespace-nowrap">
                           {d.slice(8, 10)}/{d.slice(5, 7)}
                         </th>
                       ))}
                       <th className="py-3 px-4 text-right bg-indigo-50 text-indigo-950 font-black whitespace-nowrap">
-                        {t("reports.colTotalSales", "Total")}
+                        {t("reports.colTotalSales", "Total Sales")}
                       </th>
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loadingSales ? (
                       <tr>
-                        <td colSpan={3 + (salesData?.dates?.length || 0)} className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + salesMonthDates.length} className="p-8 text-center text-slate-400">
                           {t("common.loading", "Loading...")}
                         </td>
                       </tr>
                     ) : filteredSalesItems.length === 0 ? (
                       <tr>
-                        <td colSpan={3 + (salesData?.dates?.length || 0)} className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + salesMonthDates.length} className="p-8 text-center text-slate-400">
                           {t("reports.noSalesRecords", "No monthly sales entries found for this filter.")}
                         </td>
                       </tr>
                     ) : (
-                      filteredSalesItems.map((it) => (
+                      filteredSalesItems.map((it, idx) => (
                         <tr key={it.product_id} className="hover:bg-slate-50/60">
-                          <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap sticky left-0 bg-white">
-                            {it.sku}
+                          <td className="py-2.5 px-3 text-center font-mono font-bold text-slate-500 whitespace-nowrap sticky left-0 bg-white">
+                            {idx + 1}
                           </td>
-                          <td className="py-2.5 px-4 font-bold text-slate-900 sticky left-[140px] bg-white border-r border-slate-100">
+                          <td className="py-2.5 px-4 font-bold text-slate-900 sticky left-[64px] bg-white border-r border-slate-100">
                             {it.product_name}
                           </td>
-                          {(salesData?.dates || []).map((d) => {
+                          {salesMonthDates.map((d) => {
                             const qty = it.sales_by_date?.[d] || 0;
                             return (
                               <td
@@ -1008,11 +1015,11 @@ export default function ReportsPage() {
                   {filteredSalesItems.length > 0 && (
                     <tfoot className="sticky bottom-0 z-10 bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
                       <tr>
-                        <td className="py-2.5 px-4 sticky left-0 bg-slate-100">{t("common.total", "Total")}</td>
-                        <td className="py-2.5 px-4 sticky left-[140px] bg-slate-100 border-r border-slate-200">
+                        <td className="py-2.5 px-3 text-center sticky left-0 bg-slate-100">{t("common.total", "Total")}</td>
+                        <td className="py-2.5 px-4 sticky left-[64px] bg-slate-100 border-r border-slate-200">
                           {filteredSalesItems.length} {t("common.skus", "SKUs")}
                         </td>
-                        {(salesData?.dates || []).map((d) => (
+                        {salesMonthDates.map((d) => (
                           <td key={`tot-${d}`} className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
                             {filteredSalesItems.reduce((s, r) => s + (r.sales_by_date?.[d] || 0), 0).toLocaleString()}
                           </td>
@@ -1605,7 +1612,7 @@ export default function ReportsPage() {
               </span>
             </div>
             <div className="grid grid-cols-2 gap-2 text-xs font-mono">
-              {(salesData?.dates || []).map((d) => (
+              {salesMonthDates.map((d) => (
                 <div key={d} className="p-2 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between">
                   <span className="text-slate-500">{formatShortDate(d)}</span>
                   <strong className="text-slate-900">{(selectedSalesDetail.sales_by_date?.[d] || 0).toLocaleString()}</strong>
