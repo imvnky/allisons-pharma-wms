@@ -344,11 +344,15 @@ def start_monthly_inventory(
         if existing:
             continue
 
+        end_date_tag = last_day.strftime("%d%m%Y")
         seq = db.query(MonthlyInventoryCycle).filter(
             MonthlyInventoryCycle.warehouse_id == w.id,
-            MonthlyInventoryCycle.cycle_month == target_month
+            MonthlyInventoryCycle.period_end_date == last_day
         ).count() + 1
-        cycle_code = f"INV-{w.code}-{target_month.replace('-', '')}-{seq:02d}"
+        cycle_code = f"INV-{w.code}-{end_date_tag}-{seq:02d}"
+        while db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.cycle_code == cycle_code).first():
+            seq += 1
+            cycle_code = f"INV-{w.code}-{end_date_tag}-{seq:02d}"
 
         cycle = MonthlyInventoryCycle(
             warehouse_id=w.id,

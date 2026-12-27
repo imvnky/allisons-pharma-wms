@@ -459,8 +459,7 @@ def test_daily_book_stock_alphabetical_order_detailed_views_and_rbac(client, db_
     assert amx_hq["rebalance_hint"]["from_warehouse_code"] == "MULEMBA"
     assert amx_hq["rebalance_hint"]["to_warehouse_code"] == "PALANCA"
 
-    # 3. SUPERVISOR does NOT have DAILY_BOOK_CROSS_WH_DEMAND by default -> no cross_warehouse_comparison/rebalance_hint,
-    #    but DOES see own warehouse day_movements
+    # 3. SUPERVISOR is restricted from Detailed mode (and cross-warehouse breakdown) even if include_details=true
     res_sup_det = client.get(
         f"/api/v1/reconciliation/sheet?warehouse_id={mulemba.id}&target_date={today.isoformat()}&include_details=true",
         headers=headers_sup,
@@ -470,26 +469,21 @@ def test_daily_book_stock_alphabetical_order_detailed_views_and_rbac(client, db_
     assert payload_sup["can_view_cross_warehouse_demand"] is False
     amx_sup = next(r for r in payload_sup["records"] if r["sku"] == "SKU-AMX-500")
     assert amx_sup.get("cross_warehouse_comparison") is None
+    assert amx_sup.get("warehouse_breakdown") is None
     assert amx_sup.get("rebalance_hint") is None
-    assert any(m["kind"] == "ARRIVAL_SEA" and m["units"] == 120 for m in amx_sup["day_movements"])
+    assert amx_sup.get("day_movements") is None
 
-    # 4. Grant DAILY_BOOK_CROSS_WH_DEMAND tile to SUPERVISOR -> cross_warehouse_comparison unlocks
-    tile = db_session.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_CROSS_WH_DEMAND").first()
-    sup_role = db_session.query(Role).filter(Role.code == "SUPERVISOR").first()
-    db_session.add(TileRolePermission(tile_id=tile.id, role_id=sup_role.id))
-    db_session.commit()
-
-    res_sup_granted = client.get(
-        f"/api/v1/reconciliation/sheet?warehouse_id={mulemba.id}&target_date={today.isoformat()}&include_details=true",
-        headers=headers_sup,
+    # 4. HQ_ADMIN / SUPER_ADMIN with ALL + include_details=true sees cross-warehouse comparison + day_movements
+    res_sa_det = client.get(
+        f"/api/v1/reconciliation/sheet?warehouse_id=ALL&target_date={today.isoformat()}&include_details=true",
+        headers=headers_hq,
     )
-    assert res_sup_granted.status_code == 200
-    payload_sup_g = res_sup_granted.json()
-    assert payload_sup_g["can_view_cross_warehouse_demand"] is True
-    amx_sup_g = next(r for r in payload_sup_g["records"] if r["sku"] == "SKU-AMX-500")
-    assert len(amx_sup_g["cross_warehouse_comparison"]) == 3
-    assert amx_sup_g["rebalance_hint"]["action"] == "REBALANCE"
-    assert "transfers_qty" in amx_sup_g["cross_warehouse_comparison"][0]
+    assert res_sa_det.status_code == 200
+    payload_sa_d = res_sa_det.json()
+    assert payload_sa_d["can_view_cross_warehouse_demand"] is True
+    amx_sa_d = next(r for r in payload_sa_d["records"] if r["sku"] == "SKU-AMX-500")
+    assert len(amx_sa_d["warehouse_breakdown"]) == 3
+    assert amx_sa_d["rebalance_hint"]["action"] == "REBALANCE"
 
 
 def test_monthly_inventory_remarks_and_differences_integration(client, db_session):

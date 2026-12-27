@@ -515,7 +515,8 @@ def get_daily_sheet(
     target_date = target_date or date.today()
     today_date = date.today()
     is_admin = current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
-    can_cross_wh_demand = _has_cross_wh_demand_permission(db, current_user)
+    include_details = bool(include_details and is_admin)
+    can_cross_wh_demand = _has_cross_wh_demand_permission(db, current_user) if is_admin else False
     if history_mode or (target_date != today_date and current_user.role.code != "SUPER_ADMIN"):
         _require_history_permission(db, current_user)
     is_readonly_history = bool(history_mode)

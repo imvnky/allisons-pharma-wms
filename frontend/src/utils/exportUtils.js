@@ -535,11 +535,9 @@ function fmtMonthYear(iso) {
 }
 
 /**
- * Shared styled Excel export for a Monthly Physical Inventory cycle sheet
- * (used by both MonthlyInventoryPage and ReportsPage).
+ * Builds one Excel worksheet config for a Monthly Physical Inventory cycle sheet.
  */
-export function exportMonthlyPhysicalSheetXlsx(sheet, { warehouseName = "", isPt = false } = {}) {
-  if (!sheet || !sheet.cycle) return;
+function buildMonthlyPhysicalSheetConfig(sheet, { warehouseName = "", sheetName = "", isPt = false } = {}) {
   const S = XLSX_STYLE;
   const whName = sheet.cycle?.warehouse_name || warehouseName || "Warehouse";
   const code = sheet.cycle?.cycle_code || "MONTHLY";
@@ -647,12 +645,492 @@ export function exportMonthlyPhysicalSheetXlsx(sheet, { warehouseName = "", isPt
     });
   });
 
+  return {
+    name: sheetName || sheet.cycle?.cycle_month || "Physical",
+    colWidths: [16, 32, 18, 10, 12, 12, 12, 18, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 22, 28],
+    richRows
+  };
+}
+
+/**
+ * Shared styled Excel export for a Monthly Physical Inventory cycle sheet
+ * (used by both MonthlyInventoryPage and ReportsPage).
+ * Automatically generates multi-sheet workbooks when sheet.warehouse_sheets is present (All Warehouses).
+ */
+export function exportMonthlyPhysicalSheetXlsx(sheet, { warehouseName = "", isPt = false } = {}) {
+  if (!sheet || !sheet.cycle) return;
+  const code = sheet.cycle?.cycle_code || "MONTHLY";
   const filename = isPt ? `Inventario_Fisico_${code}.xlsx` : `Physical_Inventory_${code}.xlsx`;
-  exportToXlsx(filename, [
+
+  if (Array.isArray(sheet.warehouse_sheets) && sheet.warehouse_sheets.length > 0) {
+    const sheets = [
+      buildMonthlyPhysicalSheetConfig(sheet, {
+        warehouseName,
+        sheetName: isPt ? "Consolidado (Todos)" : "Consolidated (All WH)",
+        isPt
+      }),
+      ...sheet.warehouse_sheets.map((ws) =>
+        buildMonthlyPhysicalSheetConfig(
+          { cycle: ws.cycle, items: ws.items },
+          {
+            warehouseName: ws.warehouse_name,
+            sheetName: ws.warehouse_name || ws.warehouse_code,
+            isPt
+          }
+        )
+      )
+    ];
+    exportToXlsx(filename, sheets);
+    return;
+  }
+
+  exportToXlsx(filename, [buildMonthlyPhysicalSheetConfig(sheet, { warehouseName, isPt })]);
+}
+
+function buildNetSheetConfig({ warehouse, year, closing_date, items, sheetName, formatLotsFn, isPt }) {
+  const S = XLSX_STYLE;
+  const whCode = warehouse?.warehouse_code || "WH";
+  const whName = warehouse?.warehouse_name || "Warehouse";
+  const headers = isPt
+    ? ["SKU", "Produto", "Categoria", "Quantidade de Fecho (Unid.)", "Validade por Quantidade (FEFO)"]
+    : ["SKU", "Product", "Category", "Closing Quantity (Units)", "Expiry Breakdown (FEFO Qty)"];
+
+  const richRows = [
     {
-      name: sheet.cycle?.cycle_month || "Physical",
-      colWidths: [16, 32, 18, 10, 12, 12, 12, 18, 12, 14, 12, 10, 28, 10, 26, 10, 12, 12, 22, 28],
-      richRows
+      height: 22,
+      cells: [
+        { v: `${whName} (${whCode})`, s: S.BANNER_CENTER_BOLD },
+        { v: `${isPt ? "Inventário Líquido Ano" : "Net Inventory Year"}: ${year}`, s: S.BANNER_INFO },
+        { v: `${isPt ? "Data Base" : "As Of"}: ${fmtShortDate(closing_date)}`, s: S.BANNER_INFO },
+        { v: "", s: S.BANNER_INFO },
+        { v: "", s: S.BANNER_INFO }
+      ]
+    },
+    {
+      height: 23,
+      cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
     }
+  ];
+
+  let sumUnits = 0;
+  items.forEach((it) => {
+    const units = Number(it.closing_units) || 0;
+    sumUnits += units;
+    richRows.push({
+      height: 19,
+      cells: [
+        { v: it.sku || "", s: S.CELL_CENTER },
+        { v: it.product_name || "", s: S.CELL_LEFT },
+        { v: it.category || "", s: S.CELL_LEFT },
+        { v: units, s: S.CELL_RIGHT },
+        { v: formatLotsFn ? formatLotsFn(it.expiry_lots, isPt, false) : "—", s: S.CELL_LEFT }
+      ]
+    });
+  });
+
+  richRows.push({
+    height: 21,
+    cells: [
+      { v: "", s: S.TOTAL_LABEL },
+      { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+      { v: "", s: S.TOTAL_LABEL },
+      { v: sumUnits, s: S.TOTAL_PLAIN_RIGHT },
+      { v: "", s: S.TOTAL_LABEL }
+    ]
+  });
+
+  return {
+    name: sheetName || `${whCode}-${year}`,
+    colWidths: [20, 38, 26, 22, 46],
+    richRows
+  };
+}
+
+export function exportNetInventoryXlsx(netData, { filterItemsFn, formatLotsFn, isPt = false } = {}) {
+  if (!netData) return;
+  const whCode = netData.warehouse?.warehouse_code || "WH";
+  const filename = isPt
+    ? `Inventario_Liquido_${whCode}_${netData.year}.xlsx`
+    : `Net_Inventory_${whCode}_${netData.year}.xlsx`;
+
+  const applyFilter = typeof filterItemsFn === "function" ? filterItemsFn : (arr) => arr || [];
+  const mainItems = applyFilter(netData.items || []);
+
+  if (whCode === "ALL" && Array.isArray(netData.warehouse_breakdowns) && netData.warehouse_breakdowns.length > 0) {
+    const sheets = [
+      buildNetSheetConfig({
+        warehouse: netData.warehouse,
+        year: netData.year,
+        closing_date: netData.closing_date,
+        items: mainItems,
+        sheetName: isPt ? "Consolidado (Todos)" : "Consolidated (All WH)",
+        formatLotsFn,
+        isPt
+      }),
+      ...netData.warehouse_breakdowns.map((b) =>
+        buildNetSheetConfig({
+          warehouse: b.warehouse,
+          year: netData.year,
+          closing_date: b.closing_date,
+          items: applyFilter(b.items || []),
+          sheetName: b.warehouse?.warehouse_name || b.warehouse?.warehouse_code,
+          formatLotsFn,
+          isPt
+        })
+      )
+    ];
+    exportToXlsx(filename, sheets);
+    return;
+  }
+
+  exportToXlsx(filename, [
+    buildNetSheetConfig({
+      warehouse: netData.warehouse,
+      year: netData.year,
+      closing_date: netData.closing_date,
+      items: mainItems,
+      formatLotsFn,
+      isPt
+    })
+  ]);
+}
+
+function buildMonthlySalesSheetConfig({ warehouse, month, dates, items, sheetName, isPt }) {
+  const S = XLSX_STYLE;
+  const whCode = warehouse?.warehouse_code || "WH";
+  const whName = warehouse?.warehouse_name || "Warehouse";
+  const dateHeaders = (dates || []).map((d) => fmtShortDate(d));
+  const headers = [
+    "SKU",
+    isPt ? "Nome do Produto" : "Product Name",
+    ...dateHeaders,
+    isPt ? "Total Vendas" : "Total Sales"
+  ];
+
+  const colWidths = [
+    20,
+    36,
+    ...dateHeaders.map(() => 13),
+    15
+  ];
+
+  const richRows = [
+    {
+      height: 22,
+      cells: [
+        { v: `${whName} (${whCode})`, s: S.BANNER_CENTER_BOLD },
+        { v: `${isPt ? "Vendas Mensais" : "Monthly Sales"}: ${month}`, s: S.BANNER_INFO },
+        ...Array.from({ length: Math.max(0, headers.length - 2) }, () => ({ v: "", s: S.BANNER_INFO }))
+      ]
+    },
+    {
+      height: 23,
+      cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+    }
+  ];
+
+  const dateSums = {};
+  (dates || []).forEach((d) => {
+    dateSums[d] = 0;
+  });
+  let grandTotal = 0;
+
+  (items || []).forEach((it) => {
+    const rowCells = [
+      { v: it.sku || "", s: S.CELL_CENTER },
+      { v: it.product_name || "", s: S.CELL_LEFT }
+    ];
+    let rowSum = 0;
+    (dates || []).forEach((d) => {
+      const q = Number(it.sales_by_date?.[d] || 0);
+      dateSums[d] += q;
+      rowSum += q;
+      rowCells.push({ v: q, s: S.CELL_RIGHT });
+    });
+    grandTotal += rowSum;
+    rowCells.push({ v: rowSum, s: S.CELL_RIGHT });
+    richRows.push({ height: 19, cells: rowCells });
+  });
+
+  richRows.push({
+    height: 21,
+    cells: [
+      { v: "", s: S.TOTAL_LABEL },
+      { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+      ...(dates || []).map((d) => ({ v: dateSums[d] || 0, s: S.TOTAL_PLAIN_RIGHT })),
+      { v: grandTotal, s: S.TOTAL_PLAIN_RIGHT }
+    ]
+  });
+
+  return {
+    name: sheetName || whName,
+    colWidths,
+    richRows
+  };
+}
+
+export function exportMonthlySalesMatrixXlsx(salesData, { filterItemsFn, isPt = false } = {}) {
+  if (!salesData) return;
+  const whCode = salesData.warehouse?.warehouse_code || "WH";
+  const month = salesData.month || "MONTH";
+  const applyFilter = typeof filterItemsFn === "function" ? filterItemsFn : (arr) => arr || [];
+  const filename = isPt ? `Vendas_Mensais_${whCode}_${month}.xlsx` : `Monthly_Sales_${whCode}_${month}.xlsx`;
+
+  if (whCode === "ALL" && Array.isArray(salesData.warehouse_breakdowns) && salesData.warehouse_breakdowns.length > 0) {
+    const sheets = [
+      buildMonthlySalesSheetConfig({
+        warehouse: salesData.warehouse,
+        month,
+        dates: salesData.dates,
+        items: applyFilter(salesData.items || []),
+        sheetName: isPt ? "Consolidado (Todos)" : "Consolidated (All WH)",
+        isPt
+      }),
+      ...salesData.warehouse_breakdowns.map((b) =>
+        buildMonthlySalesSheetConfig({
+          warehouse: b.warehouse,
+          month,
+          dates: b.dates,
+          items: applyFilter(b.items || []),
+          sheetName: b.warehouse?.warehouse_name || b.warehouse?.warehouse_code,
+          isPt
+        })
+      )
+    ];
+    exportToXlsx(filename, sheets);
+    return;
+  }
+
+  exportToXlsx(filename, [
+    buildMonthlySalesSheetConfig({
+      warehouse: salesData.warehouse,
+      month,
+      dates: salesData.dates,
+      items: applyFilter(salesData.items || []),
+      sheetName: salesData.warehouse?.warehouse_name || whCode,
+      isPt
+    })
+  ]);
+}
+
+function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, isPt }) {
+  const S = XLSX_STYLE;
+  const whCode = warehouse?.warehouse_code || "WH";
+  const whName = warehouse?.warehouse_name || "Warehouse";
+  const colHeaders = (columns || []).map(
+    (c) => `${c.cycle_code || c.cycle_month} (${fmtShortDate(c.period_end_date)})`
+  );
+  const headers = [
+    "SKU",
+    isPt ? "Produto" : "Product Name",
+    isPt ? "Categoria" : "Category",
+    ...colHeaders
+  ];
+
+  const richRows = [
+    {
+      height: 22,
+      cells: [
+        { v: `${whName} (${whCode})`, s: S.BANNER_CENTER_BOLD },
+        { v: isPt ? "Resumo Mensal de Saldos de Stock" : "Monthly Stock Balance Summary", s: S.BANNER_INFO },
+        ...Array.from({ length: Math.max(0, headers.length - 2) }, () => ({ v: "", s: S.BANNER_INFO }))
+      ]
+    },
+    {
+      height: 23,
+      cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+    }
+  ];
+
+  const colSums = {};
+  (columns || []).forEach((c) => {
+    colSums[c.col_key] = 0;
+  });
+
+  (items || []).forEach((it) => {
+    const rowCells = [
+      { v: it.sku || "", s: S.CELL_CENTER },
+      { v: it.product_name || "", s: S.CELL_LEFT },
+      { v: it.category || "", s: S.CELL_LEFT }
+    ];
+    (columns || []).forEach((c) => {
+      const val = Number(it.balances_by_col?.[c.col_key] || 0);
+      colSums[c.col_key] += val;
+      rowCells.push({ v: val, s: S.CELL_RIGHT });
+    });
+    richRows.push({ height: 19, cells: rowCells });
+  });
+
+  richRows.push({
+    height: 21,
+    cells: [
+      { v: "", s: S.TOTAL_LABEL },
+      { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+      { v: "", s: S.TOTAL_LABEL },
+      ...(columns || []).map((c) => ({ v: colSums[c.col_key] || 0, s: S.TOTAL_PLAIN_RIGHT }))
+    ]
+  });
+
+  return {
+    name: sheetName || whName,
+    colWidths: [18, 36, 22, ...(columns || []).map(() => 24)],
+    richRows
+  };
+}
+
+export function exportMonthlyStockSummaryXlsx(summaryData, { filterItemsFn, yearLabel = "ALL", isPt = false } = {}) {
+  if (!summaryData) return;
+  const whCode = summaryData.warehouse?.warehouse_code || "WH";
+  const applyFilter = typeof filterItemsFn === "function" ? filterItemsFn : (arr) => arr || [];
+  const filename = isPt
+    ? `Resumo_Saldos_Mensais_${whCode}_${yearLabel}.xlsx`
+    : `Monthly_Stock_Balance_Summary_${whCode}_${yearLabel}.xlsx`;
+
+  if (whCode === "ALL" && Array.isArray(summaryData.warehouse_breakdowns) && summaryData.warehouse_breakdowns.length > 0) {
+    const sheets = [
+      buildStockSummarySheetConfig({
+        warehouse: summaryData.warehouse,
+        columns: summaryData.columns,
+        items: applyFilter(summaryData.items || []),
+        sheetName: isPt ? "Consolidado (Todos)" : "Consolidated (All WH)",
+        isPt
+      }),
+      ...summaryData.warehouse_breakdowns.map((b) =>
+        buildStockSummarySheetConfig({
+          warehouse: b.warehouse,
+          columns: b.columns,
+          items: applyFilter(b.items || []),
+          sheetName: b.warehouse?.warehouse_name || b.warehouse?.warehouse_code,
+          isPt
+        })
+      )
+    ];
+    exportToXlsx(filename, sheets);
+    return;
+  }
+
+  exportToXlsx(filename, [
+    buildStockSummarySheetConfig({
+      warehouse: summaryData.warehouse,
+      columns: summaryData.columns,
+      items: applyFilter(summaryData.items || []),
+      sheetName: summaryData.warehouse?.warehouse_name || whCode,
+      isPt
+    })
+  ]);
+}
+
+function buildExpiriesSheetConfig({ warehouse, items, sheetName, isPt }) {
+  const S = XLSX_STYLE;
+  const whCode = warehouse?.warehouse_code || "WH";
+  const whName = warehouse?.warehouse_name || "Warehouse";
+  const headers = isPt
+    ? ["SKU", "Produto", "Categoria", "Armazém", "Lote", "Validade", "Dias Rest.", "Nível", "Caixas", "Avulso", "Total Unid.", "Valor ($)", "Origem"]
+    : ["SKU", "Product Name", "Category", "Warehouse", "Batch #", "Expiry Date", "Days Left", "Urgency", "Cartons", "Loose", "Total Units", "Value ($)", "Source"];
+
+  const richRows = [
+    {
+      height: 22,
+      cells: [
+        { v: `${whName} (${whCode})`, s: S.BANNER_CENTER_BOLD },
+        { v: isPt ? "Relatório Completo de Validades (FEFO)" : "All Expiries Report (FEFO)", s: S.BANNER_INFO },
+        ...Array.from({ length: headers.length - 2 }, () => ({ v: "", s: S.BANNER_INFO }))
+      ]
+    },
+    {
+      height: 23,
+      cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+    }
+  ];
+
+  let sumCartons = 0;
+  let sumLoose = 0;
+  let sumUnits = 0;
+  let sumVal = 0;
+
+  (items || []).forEach((it) => {
+    const c = Number(it.remaining_cartons) || 0;
+    const l = Number(it.loose_units) || 0;
+    const u = Number(it.remaining_units) || 0;
+    const v = Number(it.value_usd) || 0;
+    sumCartons += c;
+    sumLoose += l;
+    sumUnits += u;
+    sumVal += v;
+    richRows.push({
+      height: 19,
+      cells: [
+        { v: it.sku || "", s: S.CELL_CENTER },
+        { v: it.product_name || "", s: S.CELL_LEFT },
+        { v: it.category || "", s: S.CELL_LEFT },
+        { v: it.warehouse_name || "", s: S.CELL_LEFT },
+        { v: it.batch_number || "—", s: S.CELL_CENTER },
+        { v: fmtShortDate(it.expiry_date), s: S.CELL_CENTER },
+        { v: it.days_remaining ?? "", s: S.CELL_RIGHT },
+        { v: it.urgency || "", s: S.CELL_CENTER },
+        { v: c, s: S.CELL_RIGHT },
+        { v: l, s: S.CELL_RIGHT },
+        { v: u, s: S.CELL_RIGHT },
+        { v: Number(v.toFixed(2)), s: S.CELL_RIGHT },
+        { v: it.source || "", s: S.CELL_CENTER }
+      ]
+    });
+  });
+
+  richRows.push({
+    height: 21,
+    cells: [
+      { v: "", s: S.TOTAL_LABEL },
+      { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+      ...Array.from({ length: 6 }, () => ({ v: "", s: S.TOTAL_LABEL })),
+      { v: sumCartons, s: S.TOTAL_PLAIN_RIGHT },
+      { v: sumLoose, s: S.TOTAL_PLAIN_RIGHT },
+      { v: sumUnits, s: S.TOTAL_PLAIN_RIGHT },
+      { v: Number(sumVal.toFixed(2)), s: S.TOTAL_PLAIN_RIGHT },
+      { v: "", s: S.TOTAL_LABEL }
+    ]
+  });
+
+  return {
+    name: sheetName || whName,
+    colWidths: [18, 34, 20, 20, 14, 14, 11, 12, 10, 10, 13, 13, 14],
+    richRows
+  };
+}
+
+export function exportAllExpiriesXlsx(expData, { filterItemsFn, isPt = false } = {}) {
+  if (!expData) return;
+  const whCode = expData.warehouse?.warehouse_code || "WH";
+  const applyFilter = typeof filterItemsFn === "function" ? filterItemsFn : (arr) => arr || [];
+  const filename = isPt ? `Relatorio_Validades_${whCode}.xlsx` : `All_Expiries_Report_${whCode}.xlsx`;
+
+  if (whCode === "ALL" && Array.isArray(expData.warehouse_breakdowns) && expData.warehouse_breakdowns.length > 0) {
+    const sheets = [
+      buildExpiriesSheetConfig({
+        warehouse: expData.warehouse,
+        items: applyFilter(expData.items || []),
+        sheetName: isPt ? "Consolidado (Todos)" : "All Warehouses",
+        isPt
+      }),
+      ...expData.warehouse_breakdowns.map((b) =>
+        buildExpiriesSheetConfig({
+          warehouse: b.warehouse,
+          items: applyFilter(b.items || []),
+          sheetName: b.warehouse?.warehouse_name || b.warehouse?.warehouse_code,
+          isPt
+        })
+      )
+    ];
+    exportToXlsx(filename, sheets);
+    return;
+  }
+
+  exportToXlsx(filename, [
+    buildExpiriesSheetConfig({
+      warehouse: expData.warehouse,
+      items: applyFilter(expData.items || []),
+      sheetName: expData.warehouse?.warehouse_name || whCode,
+      isPt
+    })
   ]);
 }

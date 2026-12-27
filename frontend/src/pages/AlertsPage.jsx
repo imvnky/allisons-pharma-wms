@@ -279,7 +279,7 @@ export default function AlertsPage() {
                         {d.remarks ? `"${d.remarks}"` : <span className="text-slate-400">{t("alerts.colsDifferences.noRemarks", "No remark logged")}</span>}
                       </td>
                       <td className="py-3 px-4 text-center">
-                        <span className="px-2 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
+                        <span className="inline-flex items-center whitespace-nowrap px-2.5 py-0.5 rounded-md bg-slate-100 text-slate-700 text-[10px] font-bold border border-slate-200">
                           {d.status || "PENDING"}
                         </span>
                       </td>

@@ -54,8 +54,8 @@ export default function ReconciliationPage() {
   const effectiveDate = isSuperAdmin ? selectedDate : todayStr;
   const isHistoryMode = Boolean(canViewHistory && historyDate);
   const queryDate = isHistoryMode ? historyDate : effectiveDate;
-  const isDetailed = viewMode === "detailed";
-  const canViewCrossWhDemand = Boolean(sheetData?.can_view_cross_warehouse_demand);
+  const isDetailed = isAdminViewer && viewMode === "detailed";
+  const canViewCrossWhDemand = isAdminViewer && Boolean(sheetData?.can_view_cross_warehouse_demand);
   const isConsolidated = sheetData?.is_consolidated || activeWarehouse?.id === "ALL" || activeWarehouse?.code === "ALL";
   const isAlreadyUploadedToday = Boolean(sheetData?.daily_sales_uploaded);
 
@@ -83,7 +83,7 @@ export default function ReconciliationPage() {
     setLoading(true);
     const whId = activeWarehouse?.id || (isAdminViewer ? "ALL" : 1);
     const histQs = isHistoryMode ? "&history_mode=true" : "";
-    const detailQs = viewMode === "detailed" ? "&include_details=true" : "";
+    const detailQs = isAdminViewer && viewMode === "detailed" ? "&include_details=true" : "";
     apiRequest(`/reconciliation/sheet?target_date=${queryDate}&warehouse_id=${whId}${histQs}${detailQs}`)
       .then((data) => {
         setSheetData(data);
@@ -605,33 +605,35 @@ export default function ReconciliationPage() {
               />
             </div>
 
-            {/* Consolidated vs Detailed View Mode Toggle */}
-            <div className="inline-flex p-0.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold">
-              <button
-                type="button"
-                onClick={() => setViewMode("consolidated")}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
-                  viewMode === "consolidated"
-                    ? "bg-white text-indigo-700 shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <Building2 className="w-3.5 h-3.5" />
-                <span>{t("reconciliation.consolidatedView", "Consolidated")}</span>
-              </button>
-              <button
-                type="button"
-                onClick={() => setViewMode("detailed")}
-                className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
-                  viewMode === "detailed"
-                    ? "bg-indigo-600 text-white shadow-xs"
-                    : "text-slate-600 hover:text-slate-900"
-                }`}
-              >
-                <Layers className="w-3.5 h-3.5" />
-                <span>{t("reconciliation.detailedView", "Detailed")}</span>
-              </button>
-            </div>
+            {/* Consolidated vs Detailed View Mode Toggle (HQ Admin & Super Admin only) */}
+            {isAdminViewer && (
+              <div className="inline-flex p-0.5 rounded-xl bg-slate-100 border border-slate-200 text-xs font-bold">
+                <button
+                  type="button"
+                  onClick={() => setViewMode("consolidated")}
+                  className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                    viewMode === "consolidated"
+                      ? "bg-white text-indigo-700 shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Building2 className="w-3.5 h-3.5" />
+                  <span>{t("reconciliation.consolidatedView", "Consolidated")}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setViewMode("detailed")}
+                  className={`px-3 py-1.5 rounded-lg flex items-center gap-1.5 transition-all cursor-pointer ${
+                    viewMode === "detailed"
+                      ? "bg-indigo-600 text-white shadow-xs"
+                      : "text-slate-600 hover:text-slate-900"
+                  }`}
+                >
+                  <Layers className="w-3.5 h-3.5" />
+                  <span>{t("reconciliation.detailedView", "Detailed")}</span>
+                </button>
+              </div>
+            )}
           </div>
 
           <div className="flex flex-wrap items-center gap-2.5">
