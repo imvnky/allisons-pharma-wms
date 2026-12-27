@@ -99,7 +99,7 @@ def _wrap_html_email(title: str, intro: str, kpis: List[Tuple[str, str]], table_
         <div style="font-size:18px;font-weight:900;color:#1e3a8a;">Amaldina • Alisons WMS</div>
         <div style="font-size:13px;font-weight:700;color:#475569;margin-top:2px;">{title}</div>
       </div>
-      <p style="font-size:13px;line-height:1.55;color:#334155;">{intro}</p>
+      <div style="font-size:13px;line-height:1.6;color:#334155;">{intro}</div>
       {f'<table style="width:100%;border-spacing:8px;margin:14px 0;"><tr>{kpi_html}</tr></table>' if kpis else ''}
       {table_block}
       <div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
