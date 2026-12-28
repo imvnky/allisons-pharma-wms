@@ -1,8 +1,25 @@
+import re
+import html as html_lib
 import smtplib
 import ssl
 from typing import Optional
 from email.message import EmailMessage
+from email.utils import formataddr, formatdate, make_msgid
 from app.core.config import settings
+
+
+def _html_to_plain_text(html_content: str) -> str:
+    """Converts HTML email body to clean readable plain text for multipart/alternative spam compliance."""
+    if not html_content:
+        return ""
+    text = re.sub(r"(?is)<(script|style).*?>.*?</\1>", "", html_content)
+    text = re.sub(r"(?i)<br\s*/?>", "\n", text)
+    text = re.sub(r"(?i)</(p|div|li|tr|h[1-6])>", "\n", text)
+    text = re.sub(r"<[^>]+>", "", text)
+    text = html_lib.unescape(text)
+    lines = [ln.strip() for ln in text.splitlines()]
+    cleaned = "\n".join(ln for ln in lines if ln)
+    return cleaned or "Amaldina • Alisons WMS Notification"
 
 
 def is_smtp_configured() -> bool:
@@ -28,13 +45,18 @@ def send_email(
 
     eff_from_email = (from_email or settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "").strip()
     eff_from_name = (from_name or settings.SMTP_FROM_NAME or "Amaldina • Alisons WMS").strip()
+    domain = eff_from_email.split("@")[-1] if "@" in eff_from_email else "amaldina.com"
 
     msg = EmailMessage()
     msg["Subject"] = subject
-    msg["From"] = f"{eff_from_name} <{eff_from_email}>"
+    msg["From"] = formataddr((eff_from_name, eff_from_email))
+    msg["Reply-To"] = formataddr((eff_from_name, eff_from_email))
     msg["To"] = to_email
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain)
 
-    msg.set_content(plain_body or "Please view this email in an HTML-compatible mail client.")
+    eff_plain = (plain_body or "").strip() or _html_to_plain_text(html_body)
+    msg.set_content(eff_plain)
     msg.add_alternative(html_body, subtype="html")
 
     if attachment_bytes and attachment_filename:
@@ -83,10 +105,14 @@ def send_temp_password_email(
     from_name = (settings.SMTP_FROM_NAME or "Amaldina • Alisons WMS").strip()
     portal_url = (settings.FRONTEND_URL or "https://inventory.amaldina.com").strip().rstrip("/")
 
+    domain = from_email.split("@")[-1] if "@" in from_email else "amaldina.com"
     msg = EmailMessage()
     msg["Subject"] = "Amaldina • Alisons WMS — Temporary Password (Valid 15 Minutes)"
-    msg["From"] = f"{from_name} <{from_email}>"
+    msg["From"] = formataddr((from_name, from_email))
+    msg["Reply-To"] = formataddr((from_name, from_email))
     msg["To"] = to_email
+    msg["Date"] = formatdate(localtime=True)
+    msg["Message-ID"] = make_msgid(domain=domain)
 
     plain_body = (
         f"Hello {full_name},\n\n"
