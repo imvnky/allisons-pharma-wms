@@ -793,7 +793,6 @@ export default function ReportsPage() {
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
                       <th className="py-3 px-4">{t("products.cols.productCode", "SKU")}</th>
                       <th className="py-3 px-4 min-w-[240px]">{t("products.cols.productName", "Product")}</th>
-                      <th className="py-3 px-4">{t("products.cols.category", "Category")}</th>
                       <th className="py-3 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black">
                         {t("reports.colClosingUnits", "Closing Quantity (Units)")}
                       </th>
@@ -803,13 +802,13 @@ export default function ReportsPage() {
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loadingNet ? (
                       <tr>
-                        <td colSpan="5" className="p-8 text-center text-slate-400">
+                        <td colSpan="4" className="p-8 text-center text-slate-400">
                           {t("common.loading", "Loading...")}
                         </td>
                       </tr>
                     ) : filteredNetItems.length === 0 ? (
                       <tr>
-                        <td colSpan="5" className="p-8 text-center text-slate-400">
+                        <td colSpan="4" className="p-8 text-center text-slate-400">
                           {t("reports.noNetItems", "No products found for the selected filter.")}
                         </td>
                       </tr>
@@ -818,7 +817,6 @@ export default function ReportsPage() {
                         <tr key={it.product_id} className="hover:bg-slate-50/60">
                           <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{it.sku}</td>
                           <td className="py-2.5 px-4 font-bold text-slate-900">{it.product_name}</td>
-                          <td className="py-2.5 px-4 text-slate-600">{it.category}</td>
                           <td className="py-2.5 px-4 text-right font-mono font-black text-slate-900 bg-indigo-50/30">
                             {(it.closing_units || 0).toLocaleString()} {t("common.units", "units")}
                           </td>

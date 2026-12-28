@@ -692,8 +692,8 @@ function buildNetSheetConfig({ warehouse, year, closing_date, items, sheetName, 
   const whCode = warehouse?.warehouse_code || "WH";
   const whName = warehouse?.warehouse_name || "Warehouse";
   const headers = isPt
-    ? ["SKU", "Produto", "Categoria", "Quantidade de Fecho (Unid.)", "Validade por Quantidade (FEFO)"]
-    : ["SKU", "Product", "Category", "Closing Quantity (Units)", "Expiry Breakdown (FEFO Qty)"];
+    ? ["SKU", "Produto", "Quantidade de Fecho (Unid.)", "Validade por Quantidade (FEFO)"]
+    : ["SKU", "Product", "Closing Quantity (Units)", "Expiry Breakdown (FEFO Qty)"];
 
   const richRows = [
     {
@@ -702,7 +702,6 @@ function buildNetSheetConfig({ warehouse, year, closing_date, items, sheetName, 
         { v: `${whName} (${whCode})`, s: S.BANNER_CENTER_BOLD },
         { v: `${isPt ? "Inventário Líquido Ano" : "Net Inventory Year"}: ${year}`, s: S.BANNER_INFO },
         { v: `${isPt ? "Data Base" : "As Of"}: ${fmtShortDate(closing_date)}`, s: S.BANNER_INFO },
-        { v: "", s: S.BANNER_INFO },
         { v: "", s: S.BANNER_INFO }
       ]
     },
@@ -721,7 +720,6 @@ function buildNetSheetConfig({ warehouse, year, closing_date, items, sheetName, 
       cells: [
         { v: it.sku || "", s: S.CELL_CENTER },
         { v: it.product_name || "", s: S.CELL_LEFT },
-        { v: it.category || "", s: S.CELL_LEFT },
         { v: units, s: S.CELL_RIGHT },
         { v: formatLotsFn ? formatLotsFn(it.expiry_lots, isPt, false) : "—", s: S.CELL_LEFT }
       ]
@@ -733,7 +731,6 @@ function buildNetSheetConfig({ warehouse, year, closing_date, items, sheetName, 
     cells: [
       { v: "", s: S.TOTAL_LABEL },
       { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
-      { v: "", s: S.TOTAL_LABEL },
       { v: sumUnits, s: S.TOTAL_PLAIN_RIGHT },
       { v: "", s: S.TOTAL_LABEL }
     ]
@@ -741,7 +738,7 @@ function buildNetSheetConfig({ warehouse, year, closing_date, items, sheetName, 
 
   return {
     name: sheetName || `${whCode}-${year}`,
-    colWidths: [20, 38, 26, 22, 46],
+    colWidths: [20, 38, 22, 46],
     richRows
   };
 }
