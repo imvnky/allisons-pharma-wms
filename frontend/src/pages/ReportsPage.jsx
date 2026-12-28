@@ -245,7 +245,8 @@ export default function ReportsPage() {
     const map = new Map();
     (filteredNetItems || []).forEach((it) => {
       (it.expiry_lots || []).forEach((lot) => {
-        if (!lot || (lot.units || 0) <= 0) return;
+        const qty = Number(lot?.remaining_units ?? lot?.units ?? 0);
+        if (!lot || qty <= 0) return;
         const raw = (lot.expiry_date || "").trim();
         let key = "9999-99";
         let label = "TBD";
@@ -264,14 +265,22 @@ export default function ReportsPage() {
   function getNetExpiryMap(lots) {
     const out = {};
     (lots || []).forEach((lot) => {
-      if (!lot || (lot.units || 0) <= 0) return;
+      const qty = Number(lot?.remaining_units ?? lot?.units ?? 0);
+      if (!lot || qty <= 0) return;
       const raw = (lot.expiry_date || "").trim();
       const key = raw && raw !== "TBD" && /^\d{4}-\d{2}/.test(raw) ? raw.slice(0, 7) : "9999-99";
       const prev = out[key] || { units: 0, tier: "GREEN" };
-      const tier = lot.expiry_tier || "GREEN";
+      let tier = lot.expiry_tier;
+      if (!tier && lot.days_remaining != null) {
+        if (lot.days_remaining <= 0) tier = "EXPIRED";
+        else if (lot.days_remaining <= 90) tier = "RED_3M";
+        else if (lot.days_remaining <= 240) tier = "AMBER_8M";
+        else tier = "GREEN";
+      }
+      tier = tier || "GREEN";
       const rank = { EXPIRED: 3, RED_3M: 3, AMBER_8M: 2, GREEN: 1 };
       const nextTier = (rank[tier] || 1) >= (rank[prev.tier] || 1) ? tier : prev.tier;
-      out[key] = { units: prev.units + Number(lot.units || 0), tier: nextTier };
+      out[key] = { units: prev.units + qty, tier: nextTier };
     });
     return out;
   }
