@@ -935,11 +935,10 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
   const activeCols = (columns || []).filter((c) =>
     (items || []).some((it) => Number(it.balances_by_col?.[c.col_key] || 0) > 0)
   );
-  const colHeaders = activeCols.map((c) => fmtShortDate(c.period_end_date));
+  const colHeaders = activeCols.map((c) => `${c.cycle_month} (${fmtShortDate(c.period_end_date)})`);
   const headers = [
     "SKU",
     isPt ? "Produto" : "Product Name",
-    isPt ? "Categoria" : "Category",
     ...colHeaders
   ];
 
@@ -966,8 +965,7 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
   (items || []).forEach((it) => {
     const rowCells = [
       { v: it.sku || "", s: S.CELL_CENTER },
-      { v: it.product_name || "", s: S.CELL_LEFT },
-      { v: it.category || "", s: S.CELL_LEFT }
+      { v: it.product_name || "", s: S.CELL_LEFT }
     ];
     activeCols.forEach((c) => {
       const val = Number(it.balances_by_col?.[c.col_key] || 0);
@@ -982,14 +980,13 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
     cells: [
       { v: "", s: S.TOTAL_LABEL },
       { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
-      { v: "", s: S.TOTAL_LABEL },
       ...activeCols.map((c) => ({ v: colSums[c.col_key] || 0, s: S.TOTAL_PLAIN_RIGHT }))
     ]
   });
 
   return {
     name: sheetName || whName,
-    colWidths: [18, 36, 22, ...activeCols.map(() => 18)],
+    colWidths: [18, 36, ...activeCols.map(() => 20)],
     richRows
   };
 }

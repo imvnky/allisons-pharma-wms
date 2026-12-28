@@ -989,6 +989,13 @@ export default function ReportsPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {!loadingSales && salesActiveDates.length === 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                      {isPt
+                        ? `Sem vendas diárias (> 0) registadas em ${salesMonth}`
+                        : `No daily sales (> 0) recorded in ${salesMonth} yet`}
+                    </span>
+                  )}
                   {selectedWhId === "ALL" && (
                     <span className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
                       {t("reports.multiSheetNote", "Excel: Consolidated + Branch Tabs")}
@@ -1169,6 +1176,13 @@ export default function ReportsPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {!loadingSales && salesActiveDates.length === 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                      {isPt
+                        ? `Sem vendas diárias (> 0) registadas em ${salesMonth}`
+                        : `No daily sales (> 0) recorded in ${salesMonth} yet`}
+                    </span>
+                  )}
                   {selectedWhId === "ALL" && (
                     <span className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
                       {t("reports.multiSheetNote", "Excel: Consolidated + Branch Tabs")}
@@ -1234,10 +1248,10 @@ export default function ReportsPage() {
                       <th className="py-3 px-4 min-w-[230px] sticky left-[140px] z-30 bg-slate-50 border-r border-slate-200">
                         {t("products.cols.productName", "Product Name")}
                       </th>
-                      <th className="py-3 px-4">{t("products.cols.category", "Category")}</th>
                       {(summaryActiveColumns || []).map((col) => (
-                        <th key={col.col_key} title={col.cycle_code || col.cycle_month} className="py-3 px-4 text-right font-mono whitespace-nowrap">
-                          {formatShortDate(col.period_end_date)}
+                        <th key={col.col_key} title={col.cycle_code || col.cycle_month} className="py-2.5 px-4 text-right font-mono whitespace-nowrap">
+                          <div className="text-[11px] font-black text-indigo-800">{col.cycle_month}</div>
+                          <div className="text-[9px] text-slate-500">{formatShortDate(col.period_end_date)}</div>
                         </th>
                       ))}
                     </tr>
@@ -1245,13 +1259,13 @@ export default function ReportsPage() {
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loadingSummary ? (
                       <tr>
-                        <td colSpan={3 + summaryActiveColumns.length} className="p-8 text-center text-slate-400">
+                        <td colSpan={2 + summaryActiveColumns.length} className="p-8 text-center text-slate-400">
                           {t("common.loading", "Loading...")}
                         </td>
                       </tr>
                     ) : !summaryActiveColumns.length ? (
                       <tr>
-                        <td colSpan={3 + summaryActiveColumns.length} className="p-8 text-center text-slate-400">
+                        <td colSpan={2 + summaryActiveColumns.length} className="p-8 text-center text-slate-400">
                           {t("reports.noCompletedSummary", "No completed monthly inventory cycles found yet.")}
                         </td>
                       </tr>
@@ -1264,7 +1278,6 @@ export default function ReportsPage() {
                           <td className="py-2.5 px-4 font-bold text-slate-900 sticky left-[140px] bg-white border-r border-slate-100">
                             {it.product_name}
                           </td>
-                          <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{it.category}</td>
                           {summaryActiveColumns.map((col) => (
                             <td key={col.col_key} className="py-2.5 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                               {(it.balances_by_col?.[col.col_key] || 0).toLocaleString()}
@@ -1281,7 +1294,6 @@ export default function ReportsPage() {
                         <td className="py-2.5 px-4 sticky left-[140px] bg-slate-100 border-r border-slate-200">
                           {filteredSummaryItems.length} {t("common.skus", "SKUs")}
                         </td>
-                        <td className="py-2.5 px-4" />
                         {summaryActiveColumns.map((col) => (
                           <td key={`stot-${col.col_key}`} className="py-2.5 px-4 text-right font-mono text-indigo-800 whitespace-nowrap">
                             {filteredSummaryItems.reduce((s, r) => s + (r.balances_by_col?.[col.col_key] || 0), 0).toLocaleString()}
@@ -1334,6 +1346,13 @@ export default function ReportsPage() {
                 </div>
 
                 <div className="flex items-center gap-2">
+                  {!loadingSales && salesActiveDates.length === 0 && (
+                    <span className="px-2.5 py-1 rounded-lg bg-amber-50 text-amber-800 border border-amber-200 text-[10px] font-bold">
+                      {isPt
+                        ? `Sem vendas diárias (> 0) registadas em ${salesMonth}`
+                        : `No daily sales (> 0) recorded in ${salesMonth} yet`}
+                    </span>
+                  )}
                   {selectedWhId === "ALL" && (
                     <span className="px-2 py-1 rounded-lg bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px] font-bold">
                       {t("reports.multiSheetNote", "Excel: Consolidated + Branch Tabs")}
