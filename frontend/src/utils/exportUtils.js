@@ -132,6 +132,11 @@ function buildWorksheetXml(sheet) {
       `<sheetFormatPr defaultRowHeight="18"/>` +
       `<cols>${colsXml}</cols>` +
       `<sheetData>${rowsXml.join("")}</sheetData>` +
+      (Array.isArray(sheet.merges) && sheet.merges.length > 0
+        ? `<mergeCells count="${sheet.merges.length}">${sheet.merges
+            .map((m) => `<mergeCell ref="${escapeXml(m)}"/>`)
+            .join("")}</mergeCells>`
+        : "") +
       `</worksheet>`
     );
   }
@@ -1201,10 +1206,20 @@ function buildDailyBookSheetConfig({
   const S = XLSX_STYLE;
   const f = flags || computeDailyBookColumnFlags(records);
 
+  const colLetterAt = (idxZero) => {
+    let n = idxZero + 1;
+    let s = "";
+    while (n > 0) {
+      const rem = (n - 1) % 26;
+      s = String.fromCharCode(65 + rem) + s;
+      n = Math.floor((n - 1) / 26);
+    }
+    return s;
+  };
+
   const headers = [
     "SKU",
     isPt ? "Produto" : "Product",
-    isPt ? "Embalagem" : "Pack Size",
     isPt ? "Abertura" : "Opening",
     ...(f.showSea ? [isPt ? "Chegada Mar" : "Sea Arrival"] : []),
     ...(f.showAir ? [isPt ? "Chegada Ar" : "Air Arrival"] : []),
@@ -1230,7 +1245,6 @@ function buildDailyBookSheetConfig({
   const colWidths = [
     24,
     34,
-    12,
     13,
     ...(f.showSea ? [14] : []),
     ...(f.showAir ? [14] : []),
@@ -1261,34 +1275,29 @@ function buildDailyBookSheetConfig({
     ? (isPt ? "Todos os Armazéns (Consolidado)" : "All Warehouses (Consolidated)")
     : (warehouseName || "Warehouse");
   const modeLabel = isDetailedSheet
-    ? (isPt ? "Stock Contabilístico Diário — Detalhado" : "Daily Book Stock — Detailed")
-    : (isPt ? "Stock Contabilístico Diário — Consolidado" : "Daily Book Stock — Consolidated");
+    ? (isPt ? "Stock Contabilístico Diário — Detalhado" : "Daily Book Stock Report — Detailed")
+    : (isPt ? "Stock Contabilístico Diário — Consolidado" : "Daily Book Stock Report — Consolidated");
 
   const padCells = (count, style) =>
     Array.from({ length: Math.max(0, count) }, () => ({ v: "", s: style }));
 
   const row1Cells = [
-    { v: "Amaldina • Alisons WMS", s: S.BANNER_ID },
-    { v: modeLabel, s: S.BANNER_CENTER_BOLD },
-    { v: `${isPt ? "Data" : "Audit Date"}: ${fmtShortDate(auditDate)}`, s: S.BANNER_INFO },
-    ...padCells(headers.length - 3, S.BANNER_INFO),
+    { v: `AMALDINA • ALISONS WMS  —  ${modeLabel}`, s: S.SLATE_HEADER },
+    ...padCells(headers.length - 1, S.SLATE_HEADER),
   ];
 
-  const row2Base = [
-    { v: `${isPt ? "Âmbito" : "Scope"}: ${scopeLabel}`, s: S.BANNER_INFO },
-    { v: `SKUs: ${records.length}`, s: S.BANNER_INFO },
-    { v: `${isPt ? "Abertura" : "Opening"}: ${totOpen.toLocaleString("en-US")}`, s: S.BANNER_INFO },
-    { v: `${isPt ? "Vendas" : "Sales"}: ${totSales.toLocaleString("en-US")}`, s: S.BANNER_INFO },
-    { v: `${isPt ? "Stock Contab." : "Book Stock"}: ${totBook.toLocaleString("en-US")}`, s: S.BANNER_CENTER_BOLD },
-  ];
+  const metaLine = `${isPt ? "Âmbito" : "Scope"}: ${scopeLabel}   |   ${isPt ? "Data" : "Audit Date"}: ${fmtShortDate(auditDate)}   |   Total SKUs: ${records.length}`;
   const row2Cells = [
-    ...row2Base.slice(0, headers.length),
-    ...padCells(headers.length - row2Base.length, S.BANNER_INFO),
+    { v: metaLine, s: S.BANNER_CENTER_BOLD },
+    ...padCells(headers.length - 1, S.BANNER_CENTER_BOLD),
   ];
+
+  const lastCol = colLetterAt(headers.length - 1);
+  const merges = headers.length > 1 ? [`A1:${lastCol}1`, `A2:${lastCol}2`] : [];
 
   const richRows = [
-    { height: 24, cells: row1Cells.slice(0, headers.length) },
-    { height: 20, cells: row2Cells },
+    { height: 28, cells: row1Cells },
+    { height: 22, cells: row2Cells },
     { height: 24, cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER })) },
   ];
 
@@ -1307,7 +1316,6 @@ function buildDailyBookSheetConfig({
     const cells = [
       { v: r.sku || "", s: S.CELL_CENTER },
       { v: r.product_name || "", s: S.CELL_LEFT },
-      { v: Number(r.units_per_carton || 1), s: S.CELL_RIGHT },
       { v: Number(r.opening_stock || 0), s: S.CELL_RIGHT },
       ...(f.showSea ? [{ v: Number(r.sea_arrivals_qty || 0), s: S.CELL_RIGHT }] : []),
       ...(f.showAir ? [{ v: Number(r.air_arrivals_qty || 0), s: S.CELL_RIGHT }] : []),
@@ -1352,7 +1360,6 @@ function buildDailyBookSheetConfig({
   const totalCells = [
     { v: "", s: S.TOTAL_LABEL },
     { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
-    { v: "", s: S.TOTAL_LABEL },
     { v: totOpen, s: S.TOTAL_PLAIN_RIGHT },
     ...(f.showSea ? [{ v: totSea, s: S.TOTAL_PLAIN_RIGHT }] : []),
     ...(f.showAir ? [{ v: totAir, s: S.TOTAL_PLAIN_RIGHT }] : []),
@@ -1375,6 +1382,7 @@ function buildDailyBookSheetConfig({
   return {
     name: sheetName,
     freezeRow: 3,
+    merges,
     colWidths,
     richRows,
   };

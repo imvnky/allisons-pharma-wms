@@ -292,6 +292,7 @@ export default function EmailConfigPage() {
         timezone: ed.timezone,
         subject_template: ed.subject_template,
         body_intro_template: ed.body_intro_template,
+        signature_html: ed.signature_html || "",
         attach_excel: Boolean(ed.attach_excel),
         auto_include_supervisor: Boolean(ed.auto_include_supervisor),
       });
@@ -304,17 +305,55 @@ export default function EmailConfigPage() {
     }
   }
 
+  async function handleToggleRuleEnabled(e, rule) {
+    e.stopPropagation();
+    setSavingId(rule.id);
+    try {
+      await apiRequest(`/email-center/rules/${rule.id}`, "PUT", {
+        is_enabled: !rule.is_enabled,
+      });
+      await loadOverview();
+    } catch (err) {
+      alert("Failed to toggle rule status: " + err.message);
+    } finally {
+      setSavingId(null);
+    }
+  }
+
+  function toggleWarehouseScope(ruleId, whIdStr) {
+    const currentRaw = ruleEdits[ruleId]?.warehouse_scope || "ALL";
+    if (whIdStr === "ALL") {
+      updateField(ruleId, "warehouse_scope", "ALL");
+      return;
+    }
+    const existing = currentRaw === "ALL"
+      ? []
+      : currentRaw.split(",").map((x) => x.trim()).filter(Boolean);
+    const next = existing.includes(whIdStr)
+      ? existing.filter((x) => x !== whIdStr)
+      : [...existing, whIdStr];
+    updateField(ruleId, "warehouse_scope", next.length === 0 ? "ALL" : next.join(","));
+  }
+
+  function toggleUserSelection(ruleId, uid) {
+    setNewRecipUser((prev) => {
+      const cur = Array.isArray(prev[ruleId]) ? prev[ruleId] : [];
+      const next = cur.includes(uid) ? cur.filter((id) => id !== uid) : [...cur, uid];
+      return { ...prev, [ruleId]: next };
+    });
+  }
+
   async function handleAddUserRecipient(ruleId) {
-    const uid = newRecipUser[ruleId];
-    if (!uid) return;
+    const selectedIds = Array.isArray(newRecipUser[ruleId]) ? newRecipUser[ruleId] : [];
+    if (selectedIds.length === 0) return;
     try {
       await apiRequest(`/email-center/rules/${ruleId}/recipients`, "POST", {
-        user_id: Number(uid),
+        user_ids: selectedIds.map(Number),
       });
-      setNewRecipUser((prev) => ({ ...prev, [ruleId]: "" }));
+      setNewRecipUser((prev) => ({ ...prev, [ruleId]: [] }));
       loadOverview();
     } catch (err) {
-      alert("Failed to add user recipient: " + err.message);
+      alert("Failed to add selected users: " + err.message);
     }
   }
 
@@ -445,8 +484,12 @@ export default function EmailConfigPage() {
 
   function getScopeLabel(scope) {
     if (!scope || scope === "ALL") return "All Warehouses";
-    const wh = (overview?.warehouses || []).find((w) => String(w.id) === String(scope));
-    return wh ? wh.name : `Warehouse #${scope}`;
+    const ids = scope.split(",").map((s) => s.trim()).filter(Boolean);
+    const names = ids.map((id) => {
+      const wh = (overview?.warehouses || []).find((w) => String(w.id) === id);
+      return wh ? (wh.name || "").split(" ")[0] : `#${id}`;
+    });
+    return names.join(", ") || "All Warehouses";
   }
 
   function renderSubTile(rule) {
@@ -467,15 +510,19 @@ export default function EmailConfigPage() {
               <h3 className="text-sm font-black text-slate-900 leading-snug">{rule.rule_name}</h3>
               <div className="text-[10px] font-mono text-slate-400 mt-0.5">{rule.rule_code}</div>
             </div>
-            <span
-              className={`px-2 py-0.5 rounded-full text-[10px] font-bold border shrink-0 ${
+            <button
+              type="button"
+              disabled={savingId === rule.id}
+              onClick={(e) => handleToggleRuleEnabled(e, rule)}
+              title={rule.is_enabled ? "Click to Disable" : "Click to Enable"}
+              className={`px-2.5 py-1 rounded-full text-[10px] font-bold border shrink-0 cursor-pointer transition-colors ${
                 rule.is_enabled
-                  ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                  : "bg-slate-100 text-slate-500 border-slate-200"
+                  ? "bg-emerald-50 text-emerald-700 border-emerald-300 hover:bg-emerald-100"
+                  : "bg-slate-100 text-slate-600 border-slate-300 hover:bg-indigo-50 hover:text-indigo-700 hover:border-indigo-300"
               }`}
             >
-              {rule.is_enabled ? "ACTIVE" : "DISABLED"}
-            </span>
+              {savingId === rule.id ? "..." : rule.is_enabled ? "ENABLED" : "DISABLED • Enable"}
+            </button>
           </div>
 
           <div className="space-y-1 text-[11px] text-slate-600 pt-1">
@@ -984,22 +1031,30 @@ export default function EmailConfigPage() {
               <div className="flex-1 overflow-y-auto pr-1 space-y-4 text-xs">
                 {wizardStep === 1 && (
                   <div className="space-y-4">
-                    <div className="p-4 rounded-xl bg-slate-50 border border-slate-200 flex items-center justify-between gap-3">
+                    <div className={`p-4 rounded-xl border flex items-center justify-between gap-3 ${
+                      activeEdit.is_enabled
+                        ? "bg-emerald-50/70 border-emerald-200"
+                        : "bg-slate-50 border-slate-200"
+                    }`}>
                       <div>
-                        <div className="font-bold text-slate-900 text-sm">Enable This Notification Rule</div>
+                        <div className="font-bold text-slate-900 text-sm">
+                          Notification Status: {activeEdit.is_enabled ? "Enabled (Active)" : "Disabled"}
+                        </div>
                         <div className="text-[11px] text-slate-500">
                           Turn on to allow automatic scheduled or event-based email dispatches.
                         </div>
                       </div>
-                      <label className="inline-flex items-center gap-2 px-3.5 py-2 rounded-xl bg-white border border-slate-200 font-bold text-slate-800 cursor-pointer">
-                        <input
-                          type="checkbox"
-                          checked={Boolean(activeEdit.is_enabled)}
-                          onChange={(e) => updateField(activeRule.id, "is_enabled", e.target.checked)}
-                          className="rounded border-slate-300 text-indigo-600"
-                        />
-                        <span>{activeEdit.is_enabled ? "Enabled" : "Disabled"}</span>
-                      </label>
+                      <button
+                        type="button"
+                        onClick={() => updateField(activeRule.id, "is_enabled", !activeEdit.is_enabled)}
+                        className={`px-4 py-2 rounded-xl text-xs font-black border cursor-pointer transition-all ${
+                          activeEdit.is_enabled
+                            ? "bg-emerald-600 hover:bg-emerald-700 text-white border-emerald-600 shadow-xs"
+                            : "bg-indigo-600 hover:bg-indigo-700 text-white border-indigo-600 shadow-xs"
+                        }`}
+                      >
+                        {activeEdit.is_enabled ? "Enabled (Click to Disable)" : "Enable Rule"}
+                      </button>
                     </div>
 
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
@@ -1031,20 +1086,51 @@ export default function EmailConfigPage() {
                       </div>
                     </div>
 
-                    <div>
-                      <label className="block text-[11px] font-bold text-slate-700 mb-1">Warehouse Scope</label>
-                      <select
-                        value={activeEdit.warehouse_scope || "ALL"}
-                        onChange={(e) => updateField(activeRule.id, "warehouse_scope", e.target.value)}
-                        className="w-full px-3 py-2 rounded-xl border border-slate-200 bg-white text-xs font-semibold"
-                      >
-                        <option value="ALL">All Warehouses (Consolidated)</option>
-                        {(overview?.warehouses || []).map((w) => (
-                          <option key={w.id} value={String(w.id)}>
-                            {w.name}
-                          </option>
-                        ))}
-                      </select>
+                    <div className="space-y-2">
+                      <label className="block text-[11px] font-bold text-slate-700">
+                        Warehouse Scope (Select All or Multiple Warehouses)
+                      </label>
+                      <div className="flex flex-wrap gap-2 p-3 rounded-xl border border-slate-200 bg-slate-50">
+                        <label
+                          className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                            (activeEdit.warehouse_scope || "ALL") === "ALL"
+                              ? "bg-indigo-600 text-white border-indigo-600"
+                              : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                          }`}
+                        >
+                          <input
+                            type="checkbox"
+                            checked={(activeEdit.warehouse_scope || "ALL") === "ALL"}
+                            onChange={() => toggleWarehouseScope(activeRule.id, "ALL")}
+                            className="sr-only"
+                          />
+                          <span>All Warehouses (Consolidated)</span>
+                        </label>
+
+                        {(overview?.warehouses || []).map((w) => {
+                          const scopeRaw = activeEdit.warehouse_scope || "ALL";
+                          const selectedIds = scopeRaw === "ALL" ? [] : scopeRaw.split(",").map((s) => s.trim());
+                          const isChecked = selectedIds.includes(String(w.id));
+                          return (
+                            <label
+                              key={w.id}
+                              className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border text-xs font-bold cursor-pointer transition-all ${
+                                isChecked
+                                  ? "bg-indigo-50 text-indigo-800 border-indigo-400"
+                                  : "bg-white text-slate-700 border-slate-200 hover:bg-slate-100"
+                              }`}
+                            >
+                              <input
+                                type="checkbox"
+                                checked={isChecked}
+                                onChange={() => toggleWarehouseScope(activeRule.id, String(w.id))}
+                                className="rounded border-slate-300 text-indigo-600"
+                              />
+                              <span>{w.name}</span>
+                            </label>
+                          );
+                        })}
+                      </div>
                     </div>
                   </div>
                 )}
@@ -1219,51 +1305,81 @@ export default function EmailConfigPage() {
                       )}
                     </div>
 
-                    <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-                        <div className="font-bold text-slate-700">Add WMS User</div>
-                        <div className="flex items-center gap-1.5">
-                          <select
-                            value={newRecipUser[activeRule.id] || ""}
-                            onChange={(e) => setNewRecipUser((prev) => ({ ...prev, [activeRule.id]: e.target.value }))}
-                            className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                          >
-                            <option value="">-- Select WMS User --</option>
-                            {(overview?.available_users || []).map((u) => (
-                              <option key={u.id} value={u.id}>
-                                {u.full_name} ({u.email}) — {u.role_name}
-                              </option>
-                            ))}
-                          </select>
+                    <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2 min-w-0">
+                        <div className="flex items-center justify-between gap-2">
+                          <div className="font-bold text-slate-700">Add WMS Users (Multi-Select)</div>
                           <button
                             type="button"
+                            disabled={!Array.isArray(newRecipUser[activeRule.id]) || newRecipUser[activeRule.id].length === 0}
                             onClick={() => handleAddUserRecipient(activeRule.id)}
-                            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-900 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                            className="px-3 py-1.5 rounded-xl bg-slate-800 hover:bg-slate-900 disabled:opacity-40 text-white text-[11px] font-bold flex items-center gap-1 cursor-pointer shrink-0"
                           >
                             <Plus className="w-3.5 h-3.5" />
-                            <span>Add</span>
+                            <span>
+                              Add Selected ({Array.isArray(newRecipUser[activeRule.id]) ? newRecipUser[activeRule.id].length : 0})
+                            </span>
                           </button>
+                        </div>
+                        <div className="max-h-40 overflow-y-auto border border-slate-200 rounded-xl bg-white divide-y divide-slate-100">
+                          {(overview?.available_users || []).map((u) => {
+                            const existingEmails = new Set((activeRule.recipients || []).map((r) => (r.email || "").toLowerCase()));
+                            const alreadyAdded = existingEmails.has((u.email || "").toLowerCase());
+                            const isSelected = Array.isArray(newRecipUser[activeRule.id]) && newRecipUser[activeRule.id].includes(u.id);
+                            return (
+                              <label
+                                key={u.id}
+                                className={`flex items-center gap-2.5 px-3 py-2 text-xs ${
+                                  alreadyAdded ? "opacity-50 bg-slate-50 cursor-not-allowed" : "hover:bg-indigo-50/50 cursor-pointer"
+                                }`}
+                              >
+                                <input
+                                  type="checkbox"
+                                  disabled={alreadyAdded}
+                                  checked={alreadyAdded || isSelected}
+                                  onChange={() => !alreadyAdded && toggleUserSelection(activeRule.id, u.id)}
+                                  className="rounded border-slate-300 text-indigo-600 shrink-0"
+                                />
+                                <div className="min-w-0 flex-1">
+                                  <div className="font-bold text-slate-800 truncate">{u.full_name}</div>
+                                  <div className="text-[10px] font-mono text-slate-500 truncate">
+                                    {u.email} • {u.role_name}
+                                  </div>
+                                </div>
+                                {alreadyAdded && (
+                                  <span className="text-[10px] font-bold text-emerald-700 bg-emerald-50 px-2 py-0.5 rounded-full shrink-0">
+                                    Added
+                                  </span>
+                                )}
+                              </label>
+                            );
+                          })}
                         </div>
                       </div>
 
-                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2">
-                        <div className="font-bold text-slate-700">Add External Email</div>
-                        <div className="flex items-center gap-1.5">
-                          <input
-                            type="email"
-                            placeholder="director@amaldina.com"
-                            value={newRecipEmail[activeRule.id] || ""}
-                            onChange={(e) => setNewRecipEmail((prev) => ({ ...prev, [activeRule.id]: e.target.value }))}
-                            className="flex-1 px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
-                          />
-                          <button
-                            type="button"
-                            onClick={() => handleAddCustomRecipient(activeRule.id)}
-                            className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
-                          >
-                            <Plus className="w-3.5 h-3.5" />
-                            <span>Add</span>
-                          </button>
+                      <div className="p-3 rounded-xl border border-slate-200 bg-slate-50 space-y-2 min-w-0 flex flex-col justify-between">
+                        <div className="space-y-2">
+                          <div className="font-bold text-slate-700">Add External Email</div>
+                          <p className="text-[11px] text-slate-500">
+                            Enter any external director or partner email address to include in this notification.
+                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <input
+                              type="email"
+                              placeholder="director@amaldina.com"
+                              value={newRecipEmail[activeRule.id] || ""}
+                              onChange={(e) => setNewRecipEmail((prev) => ({ ...prev, [activeRule.id]: e.target.value }))}
+                              className="flex-1 min-w-0 w-full px-2.5 py-2 rounded-xl border border-slate-200 bg-white text-xs"
+                            />
+                            <button
+                              type="button"
+                              onClick={() => handleAddCustomRecipient(activeRule.id)}
+                              className="px-3 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1 cursor-pointer shrink-0"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>Add</span>
+                            </button>
+                          </div>
                         </div>
                       </div>
                     </div>
@@ -1294,11 +1410,25 @@ export default function EmailConfigPage() {
 
                     <div>
                       <label className="block text-[11px] font-bold text-slate-700 mb-1">
-                        Email Body Intro (Rich Text Editor)
+                        Email Body Draft (Rich Text Editor — Sent with Attached File Only)
                       </label>
                       <RichTextEditor
                         value={activeEdit.body_intro_template || ""}
                         onChange={(html) => updateField(activeRule.id, "body_intro_template", html)}
+                        parameters={overview?.template_parameters || []}
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-[11px] font-bold text-slate-700 mb-1">
+                        Email Signature (Rich Text Editor)
+                      </label>
+                      <RichTextEditor
+                        value={
+                          activeEdit.signature_html ||
+                          "<p>Best regards,<br/><strong>Amaldina • Alisons WMS</strong><br/>Automated Inventory &amp; Distribution Reporting</p>"
+                        }
+                        onChange={(html) => updateField(activeRule.id, "signature_html", html)}
                         parameters={overview?.template_parameters || []}
                       />
                     </div>

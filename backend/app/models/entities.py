@@ -557,7 +557,7 @@ class NotificationRule(Base):
     is_enabled = Column(Boolean, default=False, nullable=False)
     sender_email = Column(String(150), default="noreply@amaldina.com", nullable=False)
     sender_name = Column(String(150), default="Amaldina • Alisons WMS", nullable=False)
-    warehouse_scope = Column(String(30), default="ALL", nullable=False) # 'ALL' or warehouse_id string
+    warehouse_scope = Column(String(120), default="ALL", nullable=False) # 'ALL' or comma-separated warehouse IDs
     schedule_frequency = Column(String(30), default="DAILY", nullable=False) # 'DAILY', 'WEEKLY', 'MONTHLY', 'INTERVAL_HOURS'
     schedule_time = Column(String(10), default="08:00", nullable=False) # 'HH:MM'
     schedule_day = Column(Integer, nullable=True) # 0-6 for WEEKLY, 1-28 for MONTHLY
@@ -565,6 +565,7 @@ class NotificationRule(Base):
     timezone = Column(String(64), default="Africa/Luanda", nullable=False)
     subject_template = Column(String(255), nullable=False)
     body_intro_template = Column(Text, nullable=True)
+    signature_html = Column(Text, nullable=True)
     attach_excel = Column(Boolean, default=True, nullable=False)
     auto_include_supervisor = Column(Boolean, default=False, nullable=False)
     last_run_slot = Column(String(64), nullable=True)

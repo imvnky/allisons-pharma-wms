@@ -147,7 +147,6 @@ def _write_daily_book_worksheet(
     headers = [
         "SKU",
         "Produto" if is_pt else "Product",
-        "Embalagem" if is_pt else "Pack Size",
         "Abertura" if is_pt else "Opening",
         *(["Chegada Mar" if is_pt else "Sea Arrival"] if flags["show_sea"] else []),
         *(["Chegada Ar" if is_pt else "Air Arrival"] if flags["show_air"] else []),
@@ -183,38 +182,43 @@ def _write_daily_book_worksheet(
         else warehouse_name
     )
     mode_label = (
-        ("Stock Contabilístico Diário — Detalhado" if is_pt else "Daily Book Stock — Detailed")
+        ("Stock Contabilístico Diário — Detalhado" if is_pt else "Daily Book Stock Report — Detailed")
         if is_detailed_sheet
-        else ("Stock Contabilístico Diário — Consolidado" if is_pt else "Daily Book Stock — Consolidated")
+        else ("Stock Contabilístico Diário — Consolidado" if is_pt else "Daily Book Stock Report — Consolidated")
     )
 
-    row1 = ["Amaldina • Alisons WMS", mode_label, f"{'Data' if is_pt else 'Audit Date'}: {_fmt_short_date_val(audit_date)}"]
-    row1.extend([""] * max(0, num_cols - len(row1)))
+    fill_navy = PatternFill(start_color="1E3A8A", end_color="1E3A8A", fill_type="solid")
+    font_banner_main = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
+    font_banner_sub = Font(name="Calibri", size=10, bold=True, color="1E293B")
+
+    row1 = [f"AMALDINA • ALISONS WMS  —  {mode_label}"] + [""] * max(0, num_cols - 1)
     ws.append(row1[:num_cols])
-    ws.row_dimensions[1].height = 24
+    ws.row_dimensions[1].height = 28
+    if num_cols > 1:
+        ws.merge_cells(start_row=1, start_column=1, end_row=1, end_column=num_cols)
     for c_idx in range(1, num_cols + 1):
         cell = ws.cell(row=1, column=c_idx)
-        cell.font = font_title
-        cell.fill = fill_sky if c_idx == 1 else fill_slate_light
+        cell.font = font_banner_main
+        cell.fill = fill_navy
         cell.border = grid_border
-        cell.alignment = Alignment(horizontal="center" if c_idx in (1, 2) else "left", vertical="center")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
 
-    row2 = [
-        f"{'Âmbito' if is_pt else 'Scope'}: {scope_label}",
-        f"SKUs: {len(records)}",
-        f"{'Abertura' if is_pt else 'Opening'}: {tot_open:,}",
-        f"{'Vendas' if is_pt else 'Sales'}: {tot_sales:,}",
-        f"{'Stock Contab.' if is_pt else 'Book Stock'}: {tot_book:,}",
-    ]
-    row2.extend([""] * max(0, num_cols - len(row2)))
+    meta_line = (
+        f"{'Âmbito' if is_pt else 'Scope'}: {scope_label}   |   "
+        f"{'Data' if is_pt else 'Audit Date'}: {_fmt_short_date_val(audit_date)}   |   "
+        f"{'Total SKUs'}: {len(records)}"
+    )
+    row2 = [meta_line] + [""] * max(0, num_cols - 1)
     ws.append(row2[:num_cols])
-    ws.row_dimensions[2].height = 20
+    ws.row_dimensions[2].height = 22
+    if num_cols > 1:
+        ws.merge_cells(start_row=2, start_column=1, end_row=2, end_column=num_cols)
     for c_idx in range(1, num_cols + 1):
         cell = ws.cell(row=2, column=c_idx)
-        cell.font = font_title
+        cell.font = font_banner_sub
         cell.fill = fill_slate_light
         cell.border = grid_border
-        cell.alignment = Alignment(horizontal="center" if c_idx == 5 else "left", vertical="center")
+        cell.alignment = Alignment(horizontal="center", vertical="center")
 
     ws.append(headers)
     ws.row_dimensions[3].height = 24
@@ -238,7 +242,6 @@ def _write_daily_book_worksheet(
         row_vals: List[Any] = [
             rec.get("sku") or "",
             rec.get("product_name") or "",
-            int(rec.get("units_per_carton") or 1),
             int(rec.get("opening_stock") or 0),
         ]
         if flags["show_sea"]:
@@ -301,7 +304,6 @@ def _write_daily_book_worksheet(
     total_vals: List[Any] = [
         "",
         "Total Geral" if is_pt else "Grand Total",
-        "",
         tot_open,
         *([tot_sea] if flags["show_sea"] else []),
         *([tot_air] if flags["show_air"] else []),
@@ -332,7 +334,7 @@ def _write_daily_book_worksheet(
 
     # Set clean readable column widths
     for c_idx, col in enumerate(ws.columns, start=1):
-        col_letter = col[0].column_letter
+        col_letter = openpyxl.utils.get_column_letter(c_idx)
         if c_idx == num_cols:
             ws.column_dimensions[col_letter].width = 30
         elif c_idx == 2:
@@ -347,7 +349,7 @@ def _write_daily_book_worksheet(
 
 def _build_daily_book_report_payload(
     db: Session,
-    wh_filter_id: Optional[int],
+    wh_filter_ids: Optional[List[int]],
     audit_date: date,
     wh_name: str,
     is_pt: bool = False,
@@ -360,10 +362,10 @@ def _build_daily_book_report_payload(
     from app.services.fefo_service import calculate_warehouse_fefo_state
 
     wh_q = db.query(Warehouse).filter(Warehouse.is_active == True)
-    if wh_filter_id is not None:
-        wh_q = wh_q.filter(Warehouse.id == wh_filter_id)
+    if wh_filter_ids:
+        wh_q = wh_q.filter(Warehouse.id.in_(wh_filter_ids))
     warehouses = wh_q.order_by(Warehouse.id.asc()).all()
-    is_consolidated_scope = wh_filter_id is None and len(warehouses) > 1
+    is_consolidated_scope = len(warehouses) > 1
     wh_ids = [w.id for w in warehouses]
 
     wh_columns = [
@@ -535,51 +537,42 @@ def _build_daily_book_report_payload(
     }
 
 
-def _wrap_html_email(title: str, intro: str, kpis: List[Tuple[str, str]], table_headers: List[str], table_rows: List[List[Any]], footer_note: str = "") -> str:
+DEFAULT_SIGNATURE_HTML = (
+    "<p style='margin:0;'>Best regards,<br/>"
+    "<strong>Amaldina • Alisons WMS</strong><br/>"
+    "<span style='color:#64748b;font-size:12px;'>Automated Inventory &amp; Distribution Reporting</span></p>"
+)
+
+
+def _wrap_html_email(
+    title: str,
+    intro: str,
+    signature_html: str = "",
+    attachment_filename: Optional[str] = None,
+    footer_note: str = "",
+) -> str:
     portal_url = (settings.FRONTEND_URL or "https://inventory.amaldina.com").strip().rstrip("/")
-    kpi_html = "".join(
-        f'<td style="padding:10px 14px;background:#f8fafc;border:1px solid #e2e8f0;border-radius:8px;text-align:center;">'
-        f'<div style="font-size:10px;text-transform:uppercase;color:#64748b;font-weight:700;">{lbl}</div>'
-        f'<div style="font-size:16px;font-weight:800;color:#0f172a;margin-top:2px;">{val}</div>'
-        f"</td>"
-        for lbl, val in kpis
-    )
-
-    th_html = "".join(
-        f'<th style="padding:8px 10px;background:#1e3a8a;color:#ffffff;font-size:11px;text-align:left;border:1px solid #cbd5e1;">{h}</th>'
-        for h in table_headers
-    )
-    tr_html = ""
-    for idx, row in enumerate(table_rows[:25]):
-        bg = "#ffffff" if idx % 2 == 0 else "#f8fafc"
-        tds = "".join(
-            f'<td style="padding:7px 10px;font-size:11px;color:#1e293b;border:1px solid #e2e8f0;background:{bg};">{cell}</td>'
-            for cell in row
-        )
-        tr_html += f"<tr>{tds}</tr>"
-
-    if len(table_rows) > 25:
-        tr_html += (
-            f'<tr><td colspan="{len(table_headers)}" style="padding:8px;text-align:center;font-size:11px;color:#475569;background:#f1f5f9;">'
-            f"...and {len(table_rows) - 25} more rows (see attached Excel file for complete report).</td></tr>"
-        )
-
-    table_block = (
-        f'<table style="width:100%;border-collapse:collapse;margin-top:16px;"><thead><tr>{th_html}</tr></thead><tbody>{tr_html}</tbody></table>'
-        if table_headers
+    sig_block = (signature_html or "").strip() or DEFAULT_SIGNATURE_HTML
+    att_block = (
+        f'<div style="margin:18px 0;padding:12px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #16a34a;border-radius:8px;font-size:12px;color:#1e293b;">'
+        f'<strong>Attached Report File:</strong> <span style="font-family:monospace;color:#0f172a;">{attachment_filename}</span>'
+        f"</div>"
+        if attachment_filename
         else ""
     )
 
     return f"""
-    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;max-width:720px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;">
-      <div style="border-bottom:2px solid #1e3a8a;padding-bottom:12px;margin-bottom:16px;">
+    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;max-width:680px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;">
+      <div style="border-bottom:2px solid #1e3a8a;padding-bottom:12px;margin-bottom:18px;">
         <div style="font-size:18px;font-weight:900;color:#1e3a8a;">Amaldina • Alisons WMS</div>
         <div style="font-size:13px;font-weight:700;color:#475569;margin-top:2px;">{title}</div>
       </div>
-      <div style="font-size:13px;line-height:1.6;color:#334155;">{intro}</div>
-      {f'<table style="width:100%;border-spacing:8px;margin:14px 0;"><tr>{kpi_html}</tr></table>' if kpis else ''}
-      {table_block}
-      <div style="margin-top:20px;padding-top:12px;border-top:1px solid #e2e8f0;font-size:11px;color:#64748b;">
+      <div style="font-size:13.5px;line-height:1.65;color:#1e293b;">{intro}</div>
+      {att_block}
+      <div style="margin-top:22px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:13px;line-height:1.55;color:#334155;">
+        {sig_block}
+      </div>
+      <div style="margin-top:16px;padding-top:10px;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;">
         {footer_note or f'Portal: <a href="{portal_url}" style="color:#4f46e5;">{portal_url}</a> • Amaldina Comércio Geral, Lda'}
       </div>
     </div>
@@ -597,15 +590,14 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
     today = now_local.date()
     month_str = today.strftime("%Y-%m")
     wh_name = "All Warehouses (Consolidated)"
-    wh_filter_id = None
+    wh_filter_ids: Optional[List[int]] = None
     if rule.warehouse_scope and rule.warehouse_scope != "ALL":
-        try:
-            wh_filter_id = int(rule.warehouse_scope)
-            wh = db.query(Warehouse).filter(Warehouse.id == wh_filter_id).first()
-            if wh:
-                wh_name = wh.name
-        except ValueError:
-            wh_filter_id = None
+        parsed_ids = [int(x.strip()) for x in rule.warehouse_scope.split(",") if x.strip().isdigit()]
+        if parsed_ids:
+            wh_filter_ids = parsed_ids
+            whs = db.query(Warehouse).filter(Warehouse.id.in_(parsed_ids)).order_by(Warehouse.id.asc()).all()
+            if whs:
+                wh_name = ", ".join(w.name for w in whs)
 
     portal_url = (settings.FRONTEND_URL or "https://inventory.amaldina.com").strip().rstrip("/")
     ctx = {
@@ -628,6 +620,7 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
 
     subject = _render_template(rule.subject_template, ctx)
     intro = _render_template(rule.body_intro_template or "", ctx)
+    sig_rendered = _render_template(getattr(rule, "signature_html", None) or "", ctx)
 
     headers: List[str] = []
     rows: List[List[Any]] = []
@@ -640,7 +633,7 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
     if rule.rule_code == "REPORT_DAILY_BOOK":
         daily_payload = _build_daily_book_report_payload(
             db=db,
-            wh_filter_id=wh_filter_id,
+            wh_filter_ids=wh_filter_ids,
             audit_date=today,
             wh_name=wh_name,
             is_pt=is_pt,
@@ -654,8 +647,8 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
     elif rule.rule_code in ("REPORT_PHYSICAL_MONTHLY", "REPORT_NET_MONTHLY", "REPORT_STOCK_SUMMARY"):
         headers = ["Warehouse", "Cycle Code", "SKU", "Product Name", "Opening", "Arrivals", "Transfers", "Sales", "Book", "Physical", "Variance"]
         c_q = db.query(MonthlyInventoryCycle)
-        if wh_filter_id:
-            c_q = c_q.filter(MonthlyInventoryCycle.warehouse_id == wh_filter_id)
+        if wh_filter_ids:
+            c_q = c_q.filter(MonthlyInventoryCycle.warehouse_id.in_(wh_filter_ids))
         cycles = c_q.order_by(MonthlyInventoryCycle.started_at.desc()).limit(3).all()
         total_phys = 0
         total_var = 0
@@ -681,8 +674,8 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
         headers = ["Sr. No.", "Product Name"] + [f"{d[8:10]}/{d[5:7]}" for d in all_dates] + ["Total Sales"]
 
         wh_q = db.query(Warehouse).filter(Warehouse.is_active == True)
-        if wh_filter_id:
-            wh_q = wh_q.filter(Warehouse.id == wh_filter_id)
+        if wh_filter_ids:
+            wh_q = wh_q.filter(Warehouse.id.in_(wh_filter_ids))
         wh_ids = [w.id for w in wh_q.all()]
         sessions = db.query(InventorySession).filter(
             InventorySession.warehouse_id.in_(wh_ids),
@@ -714,8 +707,8 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
         from app.services.fefo_service import list_warehouse_expiries
         headers = ["Warehouse", "SKU", "Product Name", "Batch", "Expiry Date", "Days Left", "Available Units", "Status"]
         wh_q = db.query(Warehouse).filter(Warehouse.is_active == True)
-        if wh_filter_id:
-            wh_q = wh_q.filter(Warehouse.id == wh_filter_id)
+        if wh_filter_ids:
+            wh_q = wh_q.filter(Warehouse.id.in_(wh_filter_ids))
         crit = 0
         for w in wh_q.all():
             for lot in list_warehouse_expiries(db, w.id):
@@ -742,9 +735,8 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
     html_body = _wrap_html_email(
         title=rule.rule_name,
         intro=intro,
-        kpis=kpis,
-        table_headers=headers[:8],  # Keep email HTML table compact; full columns in XLSX
-        table_rows=[r[:8] for r in rows],
+        signature_html=sig_rendered,
+        attachment_filename=xlsx_name if (rule.attach_excel and xlsx_bytes) else None,
     )
 
     return {

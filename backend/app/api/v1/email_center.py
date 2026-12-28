@@ -174,13 +174,15 @@ class RuleUpdatePayload(BaseModel):
     timezone: Optional[str] = None
     subject_template: Optional[str] = None
     body_intro_template: Optional[str] = None
+    signature_html: Optional[str] = None
     attach_excel: Optional[bool] = None
     auto_include_supervisor: Optional[bool] = None
 
 
 class AddRecipientPayload(BaseModel):
     user_id: Optional[int] = None
-    email: str
+    user_ids: Optional[List[int]] = None
+    email: Optional[str] = None
     display_name: Optional[str] = None
 
 
@@ -207,10 +209,9 @@ def _resolve_rule_recipients(db: Session, rule: NotificationRule) -> List[tuple]
             User.role.has(code="SUPERVISOR"),
         )
         if rule.warehouse_scope and rule.warehouse_scope != "ALL":
-            try:
-                sup_q = sup_q.filter(User.warehouse_id == int(rule.warehouse_scope))
-            except ValueError:
-                pass
+            wh_ids = [int(x.strip()) for x in rule.warehouse_scope.split(",") if x.strip().isdigit()]
+            if wh_ids:
+                sup_q = sup_q.filter(User.warehouse_id.in_(wh_ids))
         for u in sup_q.all():
             em = (u.email or "").strip()
             if em and em.lower() not in seen:
@@ -259,6 +260,7 @@ def get_email_center_overview(
                 "timezone": r.timezone,
                 "subject_template": r.subject_template,
                 "body_intro_template": r.body_intro_template or "",
+                "signature_html": r.signature_html or "",
                 "attach_excel": r.attach_excel,
                 "auto_include_supervisor": r.auto_include_supervisor,
                 "last_run_slot": r.last_run_slot,
@@ -315,7 +317,7 @@ def update_notification_rule(
     for field in (
         "is_enabled", "sender_email", "sender_name", "warehouse_scope",
         "schedule_frequency", "schedule_time", "schedule_day", "interval_hours",
-        "subject_template", "body_intro_template", "attach_excel", "auto_include_supervisor"
+        "subject_template", "body_intro_template", "signature_html", "attach_excel", "auto_include_supervisor"
     ):
         val = getattr(payload, field)
         if val is not None:
@@ -337,9 +339,42 @@ def add_rule_recipient(
     if not rule:
         raise HTTPException(status_code=404, detail="Notification rule not found")
 
+    # Batch user_ids support (multi-select WMS Users)
+    if payload.user_ids:
+        added = 0
+        users_to_add = db.query(User).filter(User.id.in_(payload.user_ids), User.is_active == True).all()
+        for u in users_to_add:
+            em = (u.email or "").strip()
+            if not em or "@" not in em:
+                continue
+            existing = db.query(NotificationRecipient).filter(
+                NotificationRecipient.rule_id == rule_id,
+                NotificationRecipient.email.ilike(em),
+            ).first()
+            if existing:
+                existing.is_active = True
+                if not existing.user_id:
+                    existing.user_id = u.id
+            else:
+                db.add(NotificationRecipient(
+                    rule_id=rule_id,
+                    user_id=u.id,
+                    email=em,
+                    display_name=u.full_name or em,
+                    is_active=True,
+                ))
+            added += 1
+        db.commit()
+        return {"status": "success", "added": added, "message": f"Added {added} user(s) to recipients."}
+
     email_clean = (payload.email or "").strip()
     if not email_clean or "@" not in email_clean:
-        raise HTTPException(status_code=400, detail="Valid email address is required.")
+        if payload.user_id:
+            u = db.query(User).filter(User.id == payload.user_id).first()
+            if u and u.email:
+                email_clean = u.email.strip()
+        if not email_clean or "@" not in email_clean:
+            raise HTTPException(status_code=400, detail="Valid email address is required.")
 
     existing = db.query(NotificationRecipient).filter(
         NotificationRecipient.rule_id == rule_id,

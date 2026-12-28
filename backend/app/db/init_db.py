@@ -123,6 +123,9 @@ def run_migrations():
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_at TIMESTAMPTZ;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_reason VARCHAR(255);
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
+
+                    ALTER TABLE notification_rules ADD COLUMN IF NOT EXISTS signature_html TEXT;
+                    ALTER TABLE notification_rules ALTER COLUMN warehouse_scope TYPE VARCHAR(120);
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS sea_arrivals_qty INTEGER NOT NULL DEFAULT 0;
                     ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS air_arrivals_qty INTEGER NOT NULL DEFAULT 0;

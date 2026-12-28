@@ -96,12 +96,15 @@ def test_daily_book_email_xlsx_has_consolidated_detailed_banner_conditional_cols
     assert wb_en.sheetnames == ["Consolidated", "Detailed"]
 
     ws_c = wb_en["Consolidated"]
-    assert ws_c.cell(row=1, column=1).value == "Amaldina • Alisons WMS"
-    assert "Consolidated" in str(ws_c.cell(row=1, column=2).value)
-    assert today.strftime("%d/%m/%Y") in str(ws_c.cell(row=1, column=3).value)
-    assert "All Warehouses" in str(ws_c.cell(row=2, column=1).value)
+    row1_text = str(ws_c.cell(row=1, column=1).value)
+    row2_text = str(ws_c.cell(row=2, column=1).value)
+    assert "AMALDINA" in row1_text
+    assert "Consolidated" in row1_text
+    assert today.strftime("%d/%m/%Y") in row2_text
+    assert "All Warehouses" in row2_text
 
     c_headers = [ws_c.cell(row=3, column=i).value for i in range(1, ws_c.max_column + 1)]
+    assert "Pack Size" not in c_headers
     assert "Sea Arrival" in c_headers
     assert "Air Arrival" not in c_headers
     assert "Internal WH Arrivals" not in c_headers
