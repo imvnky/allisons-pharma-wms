@@ -241,6 +241,41 @@ export default function ReportsPage() {
 
   const filteredNetItems = useMemo(() => filterNetList(netData?.items), [netData, netSearch, inStockOnly]);
 
+  const netExpiryBuckets = useMemo(() => {
+    const map = new Map();
+    (filteredNetItems || []).forEach((it) => {
+      (it.expiry_lots || []).forEach((lot) => {
+        if (!lot || (lot.units || 0) <= 0) return;
+        const raw = (lot.expiry_date || "").trim();
+        let key = "9999-99";
+        let label = "TBD";
+        if (raw && raw !== "TBD" && /^\d{4}-\d{2}/.test(raw)) {
+          key = raw.slice(0, 7); // YYYY-MM
+          label = `${raw.slice(5, 7)}/${raw.slice(0, 4)}`; // MM/YYYY
+        }
+        if (!map.has(key)) {
+          map.set(key, { key, label });
+        }
+      });
+    });
+    return Array.from(map.values()).sort((a, b) => a.key.localeCompare(b.key));
+  }, [filteredNetItems]);
+
+  function getNetExpiryMap(lots) {
+    const out = {};
+    (lots || []).forEach((lot) => {
+      if (!lot || (lot.units || 0) <= 0) return;
+      const raw = (lot.expiry_date || "").trim();
+      const key = raw && raw !== "TBD" && /^\d{4}-\d{2}/.test(raw) ? raw.slice(0, 7) : "9999-99";
+      const prev = out[key] || { units: 0, tier: "GREEN" };
+      const tier = lot.expiry_tier || "GREEN";
+      const rank = { EXPIRED: 3, RED_3M: 3, AMBER_8M: 2, GREEN: 1 };
+      const nextTier = (rank[tier] || 1) >= (rank[prev.tier] || 1) ? tier : prev.tier;
+      out[key] = { units: prev.units + Number(lot.units || 0), tier: nextTier };
+    });
+    return out;
+  }
+
   function handleExportNetExcel() {
     if (!netData || !filteredNetItems.length) return;
     exportNetInventoryXlsx(netData, {
@@ -268,6 +303,13 @@ export default function ReportsPage() {
     () => getMonthCalendarDates(salesData?.month || salesMonth, salesData?.dates || []),
     [salesData, salesMonth]
   );
+  const salesActiveDates = useMemo(
+    () =>
+      salesMonthDates.filter((d) =>
+        (salesData?.items || []).some((it) => Number(it.sales_by_date?.[d] || 0) > 0)
+      ),
+    [salesMonthDates, salesData]
+  );
 
   function handleExportSalesExcel() {
     if (!salesData || !filteredSalesItems.length) return;
@@ -290,6 +332,13 @@ export default function ReportsPage() {
   }
 
   const filteredSummaryItems = useMemo(() => filterSummaryList(summaryData?.items), [summaryData, summarySearch]);
+  const summaryActiveColumns = useMemo(
+    () =>
+      (summaryData?.columns || []).filter((col) =>
+        (summaryData?.items || []).some((it) => Number(it.balances_by_col?.[col.col_key] || 0) > 0)
+      ),
+    [summaryData]
+  );
 
   function handleExportSummaryExcel() {
     if (!summaryData || !filteredSummaryItems.length) return;
@@ -789,42 +838,91 @@ export default function ReportsPage() {
 
               <div className="hidden lg:block overflow-x-auto border border-slate-200 rounded-xl">
                 <table className="w-full text-left text-xs border-collapse">
-                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
+                  <thead className="sticky top-0 z-20 bg-slate-50 shadow-2xs">
                     <tr className="bg-slate-50 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase tracking-wider">
-                      <th className="py-3 px-4">{t("products.cols.productCode", "SKU")}</th>
-                      <th className="py-3 px-4 min-w-[240px]">{t("products.cols.productName", "Product")}</th>
-                      <th className="py-3 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black">
+                      <th rowSpan={netExpiryBuckets.length > 0 ? 2 : 1} className="py-3 px-4 sticky left-0 z-30 bg-slate-50">
+                        {t("products.cols.productCode", "SKU")}
+                      </th>
+                      <th rowSpan={netExpiryBuckets.length > 0 ? 2 : 1} className="py-3 px-4 min-w-[240px] sticky left-[160px] z-30 bg-slate-50 border-r border-slate-200">
+                        {t("products.cols.productName", "Product")}
+                      </th>
+                      <th rowSpan={netExpiryBuckets.length > 0 ? 2 : 1} className="py-3 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black whitespace-nowrap">
                         {t("reports.colClosingUnits", "Closing Quantity (Units)")}
                       </th>
-                      <th className="py-3 px-4">{t("reports.colFefoExpiry", "Expiry Breakdown (FEFO Qty)")}</th>
+                      <th
+                        colSpan={Math.max(1, netExpiryBuckets.length)}
+                        className="py-2 px-4 text-center bg-emerald-50/80 text-emerald-900 border-b border-emerald-200/80 border-l border-emerald-100"
+                      >
+                        {t("reports.colFefoExpiry", "Expiry Breakdown (FEFO Qty)")}
+                      </th>
                     </tr>
+                    {netExpiryBuckets.length > 0 && (
+                      <tr className="bg-emerald-50/50 border-b border-slate-200 text-[10px] font-bold text-emerald-800 uppercase tracking-wider">
+                        {netExpiryBuckets.map((b) => (
+                          <th key={b.key} className="py-1.5 px-3 text-right font-mono border-l border-emerald-100/80 whitespace-nowrap">
+                            {b.label}
+                          </th>
+                        ))}
+                      </tr>
+                    )}
                   </thead>
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loadingNet ? (
                       <tr>
-                        <td colSpan="4" className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + Math.max(1, netExpiryBuckets.length)} className="p-8 text-center text-slate-400">
                           {t("common.loading", "Loading...")}
                         </td>
                       </tr>
                     ) : filteredNetItems.length === 0 ? (
                       <tr>
-                        <td colSpan="4" className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + Math.max(1, netExpiryBuckets.length)} className="p-8 text-center text-slate-400">
                           {t("reports.noNetItems", "No products found for the selected filter.")}
                         </td>
                       </tr>
                     ) : (
-                      filteredNetItems.map((it) => (
-                        <tr key={it.product_id} className="hover:bg-slate-50/60">
-                          <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{it.sku}</td>
-                          <td className="py-2.5 px-4 font-bold text-slate-900">{it.product_name}</td>
-                          <td className="py-2.5 px-4 text-right font-mono font-black text-slate-900 bg-indigo-50/30">
-                            {(it.closing_units || 0).toLocaleString()} {t("common.units", "units")}
-                          </td>
-                          <td className="py-2.5 px-4">
-                            <FefoExpiryBadges lots={it.expiry_lots} isPt={isPt} showCartons={false} />
-                          </td>
-                        </tr>
-                      ))
+                      filteredNetItems.map((it) => {
+                        const expMap = getNetExpiryMap(it.expiry_lots);
+                        return (
+                          <tr key={it.product_id} className="hover:bg-slate-50/60">
+                            <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap sticky left-0 bg-white">
+                              {it.sku}
+                            </td>
+                            <td className="py-2.5 px-4 font-bold text-slate-900 sticky left-[160px] bg-white border-r border-slate-100">
+                              {it.product_name}
+                            </td>
+                            <td className="py-2.5 px-4 text-right font-mono font-black text-slate-900 bg-indigo-50/30 whitespace-nowrap">
+                              {(it.closing_units || 0).toLocaleString()} {t("common.units", "units")}
+                            </td>
+                            {netExpiryBuckets.length === 0 ? (
+                              <td className="py-2.5 px-4 text-center text-slate-300">—</td>
+                            ) : (
+                              netExpiryBuckets.map((b) => {
+                                const entry = expMap[b.key];
+                                if (!entry || entry.units <= 0) {
+                                  return (
+                                    <td key={b.key} className="py-2.5 px-3 text-right font-mono text-slate-300 border-l border-slate-100 whitespace-nowrap">
+                                      —
+                                    </td>
+                                  );
+                                }
+                                const tone =
+                                  entry.tier === "EXPIRED" || entry.tier === "RED_3M"
+                                    ? "bg-rose-50 text-rose-700 border-rose-200"
+                                    : entry.tier === "AMBER_8M"
+                                    ? "bg-amber-50 text-amber-700 border-amber-200"
+                                    : "bg-emerald-50 text-emerald-700 border-emerald-200";
+                                return (
+                                  <td key={b.key} className="py-2 px-3 text-right font-mono border-l border-slate-100 whitespace-nowrap">
+                                    <span className={`inline-block px-2 py-0.5 rounded-md border text-[11px] font-bold ${tone}`}>
+                                      {entry.units.toLocaleString()} un
+                                    </span>
+                                  </td>
+                                );
+                              })
+                            )}
+                          </tr>
+                        );
+                      })
                     )}
                   </tbody>
                 </table>
@@ -939,7 +1037,7 @@ export default function ReportsPage() {
                         </div>
                       </div>
                       <div className="flex items-center justify-between text-[11px] text-slate-500 pt-1.5 border-t border-slate-100">
-                        <span>{salesMonthDates.length} {t("reports.salesDatesTracked", "sales dates")}</span>
+                        <span>{salesActiveDates.length} {t("reports.salesDatesTracked", "sales dates")}</span>
                         <ChevronRight className="w-4 h-4 text-slate-400" />
                       </div>
                     </button>
@@ -958,7 +1056,7 @@ export default function ReportsPage() {
                       <th className="py-3 px-4 min-w-[230px] sticky left-[64px] z-30 bg-slate-50 border-r border-slate-200">
                         {t("products.cols.productName", "Product Name")}
                       </th>
-                      {salesMonthDates.map((d) => (
+                      {salesActiveDates.map((d) => (
                         <th key={d} className="py-3 px-3 text-right font-mono whitespace-nowrap">
                           {d.slice(8, 10)}/{d.slice(5, 7)}
                         </th>
@@ -971,13 +1069,13 @@ export default function ReportsPage() {
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loadingSales ? (
                       <tr>
-                        <td colSpan={3 + salesMonthDates.length} className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + salesActiveDates.length} className="p-8 text-center text-slate-400">
                           {t("common.loading", "Loading...")}
                         </td>
                       </tr>
                     ) : filteredSalesItems.length === 0 ? (
                       <tr>
-                        <td colSpan={3 + salesMonthDates.length} className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + salesActiveDates.length} className="p-8 text-center text-slate-400">
                           {t("reports.noSalesRecords", "No monthly sales entries found for this filter.")}
                         </td>
                       </tr>
@@ -990,7 +1088,7 @@ export default function ReportsPage() {
                           <td className="py-2.5 px-4 font-bold text-slate-900 sticky left-[64px] bg-white border-r border-slate-100">
                             {it.product_name}
                           </td>
-                          {salesMonthDates.map((d) => {
+                          {salesActiveDates.map((d) => {
                             const qty = it.sales_by_date?.[d] || 0;
                             return (
                               <td
@@ -1017,7 +1115,7 @@ export default function ReportsPage() {
                         <td className="py-2.5 px-4 sticky left-[64px] bg-slate-100 border-r border-slate-200">
                           {filteredSalesItems.length} {t("common.skus", "SKUs")}
                         </td>
-                        {salesMonthDates.map((d) => (
+                        {salesActiveDates.map((d) => (
                           <td key={`tot-${d}`} className="py-2.5 px-3 text-right font-mono whitespace-nowrap">
                             {filteredSalesItems.reduce((s, r) => s + (r.sales_by_date?.[d] || 0), 0).toLocaleString()}
                           </td>
@@ -1137,10 +1235,9 @@ export default function ReportsPage() {
                         {t("products.cols.productName", "Product Name")}
                       </th>
                       <th className="py-3 px-4">{t("products.cols.category", "Category")}</th>
-                      {(summaryData?.columns || []).map((col) => (
-                        <th key={col.col_key} className="py-3 px-4 text-right whitespace-nowrap">
-                          <div className="font-mono font-black text-indigo-800">{col.cycle_code || col.cycle_month}</div>
-                          <div className="text-[9px] font-mono text-slate-500">{formatShortDate(col.period_end_date)}</div>
+                      {(summaryActiveColumns || []).map((col) => (
+                        <th key={col.col_key} title={col.cycle_code || col.cycle_month} className="py-3 px-4 text-right font-mono whitespace-nowrap">
+                          {formatShortDate(col.period_end_date)}
                         </th>
                       ))}
                     </tr>
@@ -1148,13 +1245,13 @@ export default function ReportsPage() {
                   <tbody className="divide-y divide-slate-100 bg-white">
                     {loadingSummary ? (
                       <tr>
-                        <td colSpan={3 + (summaryData?.columns?.length || 0)} className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + summaryActiveColumns.length} className="p-8 text-center text-slate-400">
                           {t("common.loading", "Loading...")}
                         </td>
                       </tr>
-                    ) : !(summaryData?.columns?.length) ? (
+                    ) : !summaryActiveColumns.length ? (
                       <tr>
-                        <td colSpan={3 + (summaryData?.columns?.length || 0)} className="p-8 text-center text-slate-400">
+                        <td colSpan={3 + summaryActiveColumns.length} className="p-8 text-center text-slate-400">
                           {t("reports.noCompletedSummary", "No completed monthly inventory cycles found yet.")}
                         </td>
                       </tr>
@@ -1168,7 +1265,7 @@ export default function ReportsPage() {
                             {it.product_name}
                           </td>
                           <td className="py-2.5 px-4 text-slate-600 whitespace-nowrap">{it.category}</td>
-                          {(summaryData?.columns || []).map((col) => (
+                          {summaryActiveColumns.map((col) => (
                             <td key={col.col_key} className="py-2.5 px-4 text-right font-mono font-bold text-slate-900 whitespace-nowrap">
                               {(it.balances_by_col?.[col.col_key] || 0).toLocaleString()}
                             </td>
@@ -1177,7 +1274,7 @@ export default function ReportsPage() {
                       ))
                     )}
                   </tbody>
-                  {filteredSummaryItems.length > 0 && (summaryData?.columns?.length || 0) > 0 && (
+                  {filteredSummaryItems.length > 0 && summaryActiveColumns.length > 0 && (
                     <tfoot className="sticky bottom-0 z-10 bg-slate-100 border-t-2 border-slate-300 font-black text-slate-900">
                       <tr>
                         <td className="py-2.5 px-4 sticky left-0 bg-slate-100">{t("common.total", "Total")}</td>
@@ -1185,7 +1282,7 @@ export default function ReportsPage() {
                           {filteredSummaryItems.length} {t("common.skus", "SKUs")}
                         </td>
                         <td className="py-2.5 px-4" />
-                        {(summaryData?.columns || []).map((col) => (
+                        {summaryActiveColumns.map((col) => (
                           <td key={`stot-${col.col_key}`} className="py-2.5 px-4 text-right font-mono text-indigo-800 whitespace-nowrap">
                             {filteredSummaryItems.reduce((s, r) => s + (r.balances_by_col?.[col.col_key] || 0), 0).toLocaleString()}
                           </td>

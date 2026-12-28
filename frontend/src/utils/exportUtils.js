@@ -810,7 +810,10 @@ function buildMonthlySalesSheetConfig({ warehouse, month, dates, items, sheetNam
   const S = XLSX_STYLE;
   const whCode = warehouse?.warehouse_code || "WH";
   const whName = warehouse?.warehouse_name || "Warehouse";
-  const fullDates = getMonthCalendarDates(month, dates);
+  const calendarDates = getMonthCalendarDates(month, dates);
+  const fullDates = calendarDates.filter((d) =>
+    (items || []).some((it) => Number(it.sales_by_date?.[d] || 0) > 0)
+  );
   const dateHeaders = fullDates.map((d) => fmtShortDate(d));
   const headers = [
     isPt ? "Nº" : "Sr. No.",
@@ -929,9 +932,10 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
   const S = XLSX_STYLE;
   const whCode = warehouse?.warehouse_code || "WH";
   const whName = warehouse?.warehouse_name || "Warehouse";
-  const colHeaders = (columns || []).map(
-    (c) => `${c.cycle_code || c.cycle_month} (${fmtShortDate(c.period_end_date)})`
+  const activeCols = (columns || []).filter((c) =>
+    (items || []).some((it) => Number(it.balances_by_col?.[c.col_key] || 0) > 0)
   );
+  const colHeaders = activeCols.map((c) => fmtShortDate(c.period_end_date));
   const headers = [
     "SKU",
     isPt ? "Produto" : "Product Name",
@@ -955,7 +959,7 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
   ];
 
   const colSums = {};
-  (columns || []).forEach((c) => {
+  activeCols.forEach((c) => {
     colSums[c.col_key] = 0;
   });
 
@@ -965,7 +969,7 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
       { v: it.product_name || "", s: S.CELL_LEFT },
       { v: it.category || "", s: S.CELL_LEFT }
     ];
-    (columns || []).forEach((c) => {
+    activeCols.forEach((c) => {
       const val = Number(it.balances_by_col?.[c.col_key] || 0);
       colSums[c.col_key] += val;
       rowCells.push({ v: val, s: S.CELL_RIGHT });
@@ -979,13 +983,13 @@ function buildStockSummarySheetConfig({ warehouse, columns, items, sheetName, is
       { v: "", s: S.TOTAL_LABEL },
       { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
       { v: "", s: S.TOTAL_LABEL },
-      ...(columns || []).map((c) => ({ v: colSums[c.col_key] || 0, s: S.TOTAL_PLAIN_RIGHT }))
+      ...activeCols.map((c) => ({ v: colSums[c.col_key] || 0, s: S.TOTAL_PLAIN_RIGHT }))
     ]
   });
 
   return {
     name: sheetName || whName,
-    colWidths: [18, 36, 22, ...(columns || []).map(() => 24)],
+    colWidths: [18, 36, 22, ...activeCols.map(() => 18)],
     richRows
   };
 }
