@@ -4,9 +4,9 @@ import calendar
 from datetime import date, datetime
 from zoneinfo import ZoneInfo
 from typing import Dict, Any, List, Optional, Tuple
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
 import openpyxl
-from openpyxl.styles import Font, PatternFill, Alignment
+from openpyxl.styles import Font, PatternFill, Alignment, Border, Side
 
 from app.core.config import settings
 from app.models.entities import (
@@ -56,6 +56,483 @@ def _build_xlsx_bytes(title: str, headers: List[str], rows: List[List[Any]]) -> 
     buf = io.BytesIO()
     wb.save(buf)
     return buf.getvalue()
+
+
+def _fmt_short_date_val(d_val: Any) -> str:
+    if not d_val:
+        return "—"
+    s = str(d_val)[:10]
+    parts = s.split("-")
+    return f"{parts[2]}/{parts[1]}/{parts[0]}" if len(parts) == 3 else s
+
+
+def _fmt_expiry_month_year_val(exp_val: Any) -> str:
+    if not exp_val:
+        return "—"
+    s = str(exp_val).strip()
+    if len(s) >= 7 and s[4] == "-":
+        return f"{s[5:7]}/{s[:4]}"
+    return s
+
+
+def _format_daily_book_expiry_lines(lots: List[Dict[str, Any]], is_pt: bool = False, show_cartons: bool = False) -> Tuple[str, int]:
+    if not lots:
+        return "—", 1
+    ctn_lbl = "cx" if is_pt else "ctn"
+    lines: List[str] = []
+    for lot in lots:
+        exp_str = _fmt_expiry_month_year_val(lot.get("expiry_date"))
+        units_num = int(lot.get("remaining_units") or 0)
+        units_str = f"{units_num:,}"
+        cartons_num = int(lot.get("remaining_cartons") or 0)
+        if show_cartons and cartons_num > 0:
+            qty_str = f"{cartons_num:,} {ctn_lbl} ({units_str} un)"
+        else:
+            qty_str = f"{units_str} un"
+        lines.append(f"{exp_str} — {qty_str}")
+    return "\n".join(lines), max(1, len(lines))
+
+
+def _merge_national_fefo_from_by_wh(fefo_by_wh: Dict[int, Dict[int, List[Dict[str, Any]]]], wh_ids: List[int]) -> Dict[int, List[Dict[str, Any]]]:
+    merged: Dict[int, Dict[tuple, Dict[str, Any]]] = {}
+    for wid in wh_ids:
+        for pid, lots in (fefo_by_wh.get(wid) or {}).items():
+            prod_buckets = merged.setdefault(pid, {})
+            for lot in lots:
+                key = (lot.get("expiry_date") or "", lot.get("batch_number") or "")
+                if key not in prod_buckets:
+                    prod_buckets[key] = {
+                        "batch_number": lot.get("batch_number"),
+                        "expiry_date": lot.get("expiry_date"),
+                        "days_remaining": lot.get("days_remaining"),
+                        "urgency": lot.get("urgency"),
+                        "remaining_units": 0,
+                        "remaining_cartons": 0,
+                        "loose_units": 0,
+                    }
+                prod_buckets[key]["remaining_units"] += int(lot.get("remaining_units") or 0)
+                prod_buckets[key]["remaining_cartons"] += int(lot.get("remaining_cartons") or 0)
+                prod_buckets[key]["loose_units"] += int(lot.get("loose_units") or 0)
+    out: Dict[int, List[Dict[str, Any]]] = {}
+    for pid, buckets in merged.items():
+        lst = list(buckets.values())
+        lst.sort(key=lambda b: (b["expiry_date"] or "9999-12-31", b["batch_number"] or ""))
+        out[pid] = lst
+    return out
+
+
+def _write_daily_book_worksheet(
+    ws,
+    *,
+    records: List[Dict[str, Any]],
+    flags: Dict[str, bool],
+    warehouse_name: str,
+    audit_date: date,
+    wh_columns: List[Dict[str, Any]],
+    is_detailed_sheet: bool,
+    is_consolidated_scope: bool,
+    is_pt: bool = False,
+):
+    thin_side = Side(style="thin", color="334155")
+    grid_border = Border(left=thin_side, right=thin_side, top=thin_side, bottom=thin_side)
+
+    fill_sky = PatternFill(start_color="BAE6FD", end_color="BAE6FD", fill_type="solid")
+    fill_slate_light = PatternFill(start_color="F1F5F9", end_color="F1F5F9", fill_type="solid")
+    fill_slate_dark = PatternFill(start_color="1E293B", end_color="1E293B", fill_type="solid")
+
+    font_title = Font(name="Calibri", size=10, bold=True, color="0F172A")
+    font_header = Font(name="Calibri", size=10, bold=True, color="FFFFFF")
+    font_cell = Font(name="Calibri", size=10, color="0F172A")
+
+    headers = [
+        "SKU",
+        "Produto" if is_pt else "Product",
+        "Embalagem" if is_pt else "Pack Size",
+        "Abertura" if is_pt else "Opening",
+        *(["Chegada Mar" if is_pt else "Sea Arrival"] if flags["show_sea"] else []),
+        *(["Chegada Ar" if is_pt else "Air Arrival"] if flags["show_air"] else []),
+        *(["Entradas Internas" if is_pt else "Internal WH Arrivals"] if flags["show_internal"] else []),
+        *(["Transferências" if is_pt else "Transfers Out"] if flags["show_transfers"] else []),
+        ("Vendas Globais" if is_pt else "Overall Sales") if is_detailed_sheet else ("Vendas" if is_pt else "Sales"),
+        *(
+            [f"Vendas {w['label']}" if is_pt else f"{w['label']} Sales" for w in wh_columns]
+            if (is_detailed_sheet and is_consolidated_scope)
+            else (["Detalhe por Armazém" if is_pt else "Warehouse Breakdown"] if is_detailed_sheet else [])
+        ),
+        ("Stock Contab. Global" if is_pt else "Overall Book Stock") if is_detailed_sheet else ("Stock Contab." if is_pt else "Book Stock"),
+        *(
+            [f"Stock {w['label']}" if is_pt else f"{w['label']} Book Stock" for w in wh_columns]
+            if (is_detailed_sheet and is_consolidated_scope)
+            else []
+        ),
+        "Validade (FEFO)" if is_pt else "Expiry (FEFO)",
+    ]
+
+    num_cols = len(headers)
+    tot_open = sum(int(r.get("opening_stock") or 0) for r in records)
+    tot_sea = sum(int(r.get("sea_arrivals_qty") or 0) for r in records)
+    tot_air = sum(int(r.get("air_arrivals_qty") or 0) for r in records)
+    tot_int = sum(int(r.get("internal_arrivals_qty") or 0) for r in records)
+    tot_trf = sum(int(r.get("transfers_qty") or 0) for r in records)
+    tot_sales = sum(int(r.get("sales_qty") or 0) for r in records)
+    tot_book = sum(int(r.get("required_stock") or 0) for r in records)
+
+    scope_label = (
+        ("Todos os Armazéns (Consolidado)" if is_pt else "All Warehouses (Consolidated)")
+        if is_consolidated_scope
+        else warehouse_name
+    )
+    mode_label = (
+        ("Stock Contabilístico Diário — Detalhado" if is_pt else "Daily Book Stock — Detailed")
+        if is_detailed_sheet
+        else ("Stock Contabilístico Diário — Consolidado" if is_pt else "Daily Book Stock — Consolidated")
+    )
+
+    row1 = ["Amaldina • Alisons WMS", mode_label, f"{'Data' if is_pt else 'Audit Date'}: {_fmt_short_date_val(audit_date)}"]
+    row1.extend([""] * max(0, num_cols - len(row1)))
+    ws.append(row1[:num_cols])
+    ws.row_dimensions[1].height = 24
+    for c_idx in range(1, num_cols + 1):
+        cell = ws.cell(row=1, column=c_idx)
+        cell.font = font_title
+        cell.fill = fill_sky if c_idx == 1 else fill_slate_light
+        cell.border = grid_border
+        cell.alignment = Alignment(horizontal="center" if c_idx in (1, 2) else "left", vertical="center")
+
+    row2 = [
+        f"{'Âmbito' if is_pt else 'Scope'}: {scope_label}",
+        f"SKUs: {len(records)}",
+        f"{'Abertura' if is_pt else 'Opening'}: {tot_open:,}",
+        f"{'Vendas' if is_pt else 'Sales'}: {tot_sales:,}",
+        f"{'Stock Contab.' if is_pt else 'Book Stock'}: {tot_book:,}",
+    ]
+    row2.extend([""] * max(0, num_cols - len(row2)))
+    ws.append(row2[:num_cols])
+    ws.row_dimensions[2].height = 20
+    for c_idx in range(1, num_cols + 1):
+        cell = ws.cell(row=2, column=c_idx)
+        cell.font = font_title
+        cell.fill = fill_slate_light
+        cell.border = grid_border
+        cell.alignment = Alignment(horizontal="center" if c_idx == 5 else "left", vertical="center")
+
+    ws.append(headers)
+    ws.row_dimensions[3].height = 24
+    for c_idx in range(1, num_cols + 1):
+        cell = ws.cell(row=3, column=c_idx)
+        cell.font = font_header
+        cell.fill = fill_slate_dark
+        cell.border = grid_border
+        cell.alignment = Alignment(horizontal="center", vertical="center", wrap_text=True)
+
+    br_sales_totals: Dict[int, int] = {w["id"]: 0 for w in wh_columns}
+    br_book_totals: Dict[int, int] = {w["id"]: 0 for w in wh_columns}
+
+    for r_offset, rec in enumerate(records):
+        row_num = 4 + r_offset
+        exp_text, exp_lines = _format_daily_book_expiry_lines(
+            rec.get("expiry_lots") or [],
+            is_pt=is_pt,
+            show_cartons=is_detailed_sheet,
+        )
+        row_vals: List[Any] = [
+            rec.get("sku") or "",
+            rec.get("product_name") or "",
+            int(rec.get("units_per_carton") or 1),
+            int(rec.get("opening_stock") or 0),
+        ]
+        if flags["show_sea"]:
+            row_vals.append(int(rec.get("sea_arrivals_qty") or 0))
+        if flags["show_air"]:
+            row_vals.append(int(rec.get("air_arrivals_qty") or 0))
+        if flags["show_internal"]:
+            row_vals.append(int(rec.get("internal_arrivals_qty") or 0))
+        if flags["show_transfers"]:
+            row_vals.append(int(rec.get("transfers_qty") or 0))
+
+        row_vals.append(int(rec.get("sales_qty") or 0))
+
+        if is_detailed_sheet:
+            if is_consolidated_scope:
+                br_map = {b["warehouse_id"]: b for b in (rec.get("warehouse_breakdown") or [])}
+                for w in wh_columns:
+                    v = int((br_map.get(w["id"]) or {}).get("sales_qty") or 0)
+                    br_sales_totals[w["id"]] += v
+                    row_vals.append(v)
+            else:
+                moves = rec.get("day_movements") or []
+                bd_parts = []
+                for m in moves:
+                    doc_part = f"({m.get('doc')})" if m.get("doc") else ""
+                    sign_part = "+" if m.get("direction") == "IN" else "-"
+                    bd_parts.append(f"{m.get('kind')}{doc_part}: {sign_part}{m.get('units')}")
+                bd_str = " | ".join(bd_parts) or "—"
+                row_vals.append(bd_str)
+
+        row_vals.append(int(rec.get("required_stock") or 0))
+
+        if is_detailed_sheet and is_consolidated_scope:
+            br_map = {b["warehouse_id"]: b for b in (rec.get("warehouse_breakdown") or [])}
+            for w in wh_columns:
+                v = int((br_map.get(w["id"]) or {}).get("required_stock") or 0)
+                br_book_totals[w["id"]] += v
+                row_vals.append(v)
+
+        row_vals.append(exp_text)
+        ws.append(row_vals)
+        ws.row_dimensions[row_num].height = max(20, exp_lines * 14 + 4)
+
+        for c_idx in range(1, num_cols + 1):
+            cell = ws.cell(row=row_num, column=c_idx)
+            cell.font = font_cell
+            cell.border = grid_border
+            if c_idx == 1:
+                cell.alignment = Alignment(horizontal="center", vertical="center")
+            elif c_idx == 2 or c_idx == num_cols or (is_detailed_sheet and not is_consolidated_scope and c_idx == num_cols - 2):
+                cell.alignment = Alignment(
+                    horizontal="left",
+                    vertical="center",
+                    wrap_text=(c_idx == num_cols),
+                )
+            else:
+                cell.alignment = Alignment(horizontal="right", vertical="center")
+
+    total_row_num = 4 + len(records)
+    total_vals: List[Any] = [
+        "",
+        "Total Geral" if is_pt else "Grand Total",
+        "",
+        tot_open,
+        *([tot_sea] if flags["show_sea"] else []),
+        *([tot_air] if flags["show_air"] else []),
+        *([tot_int] if flags["show_internal"] else []),
+        *([tot_trf] if flags["show_transfers"] else []),
+        tot_sales,
+    ]
+    if is_detailed_sheet:
+        if is_consolidated_scope:
+            total_vals.extend([br_sales_totals[w["id"]] for w in wh_columns])
+        else:
+            total_vals.append("")
+    total_vals.append(tot_book)
+    if is_detailed_sheet and is_consolidated_scope:
+        total_vals.extend([br_book_totals[w["id"]] for w in wh_columns])
+    total_vals.append("")
+
+    ws.append(total_vals)
+    ws.row_dimensions[total_row_num].height = 22
+    for c_idx in range(1, num_cols + 1):
+        cell = ws.cell(row=total_row_num, column=c_idx)
+        cell.font = font_title
+        cell.fill = fill_slate_light
+        cell.border = grid_border
+        cell.alignment = Alignment(horizontal="right", vertical="center")
+
+    ws.freeze_panes = "A4"
+
+    # Set clean readable column widths
+    for c_idx, col in enumerate(ws.columns, start=1):
+        col_letter = col[0].column_letter
+        if c_idx == num_cols:
+            ws.column_dimensions[col_letter].width = 30
+        elif c_idx == 2:
+            ws.column_dimensions[col_letter].width = 34
+        elif c_idx == 1:
+            max_len = max((len(str(cell.value or "")) for cell in col[2:]), default=10)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 3, 24), 38)
+        else:
+            max_len = max((len(str(cell.value or "")) for cell in col[2:]), default=10)
+            ws.column_dimensions[col_letter].width = min(max(max_len + 3, 13), 38)
+
+
+def _build_daily_book_report_payload(
+    db: Session,
+    wh_filter_id: Optional[int],
+    audit_date: date,
+    wh_name: str,
+    is_pt: bool = False,
+) -> Dict[str, Any]:
+    from app.api.v1.reconciliation import (
+        get_or_create_session,
+        sync_session_calculations,
+        _get_day_movements_by_product,
+    )
+    from app.services.fefo_service import calculate_warehouse_fefo_state
+
+    wh_q = db.query(Warehouse).filter(Warehouse.is_active == True)
+    if wh_filter_id is not None:
+        wh_q = wh_q.filter(Warehouse.id == wh_filter_id)
+    warehouses = wh_q.order_by(Warehouse.id.asc()).all()
+    is_consolidated_scope = wh_filter_id is None and len(warehouses) > 1
+    wh_ids = [w.id for w in warehouses]
+
+    wh_columns = [
+        {"id": w.id, "code": w.code, "label": (w.name or w.code or "").split(" ")[0]}
+        for w in warehouses
+    ]
+
+    fefo_by_wh: Dict[int, Dict[int, List[Dict[str, Any]]]] = {}
+    agg: Dict[int, Dict[str, Any]] = {}
+
+    server_today = date.today()
+    for w in warehouses:
+        if audit_date > server_today:
+            sess = (
+                db.query(InventorySession)
+                .filter(InventorySession.warehouse_id == w.id, InventorySession.audit_date == audit_date)
+                .order_by(InventorySession.id.asc())
+                .first()
+            )
+            if not sess:
+                continue
+        else:
+            sess = get_or_create_session(db, w.id, audit_date)
+            if sess.status != "INVENTORY_DONE":
+                sync_session_calculations(db, sess)
+        fefo_by_wh[w.id] = calculate_warehouse_fefo_state(
+            db, w.id, as_of_date=audit_date, include_depleted=False, include_undated=False
+        )
+        day_moves = _get_day_movements_by_product(db, w.id, audit_date) if not is_consolidated_scope else {}
+
+        recs = (
+            db.query(DailyReconciliationRecord)
+            .options(joinedload(DailyReconciliationRecord.product))
+            .filter(DailyReconciliationRecord.session_id == sess.id)
+            .all()
+        )
+        for r in recs:
+            p = r.product
+            if not p:
+                continue
+            entry = agg.setdefault(r.product_id, {
+                "product_id": p.id,
+                "sku": p.sku,
+                "product_name": p.name,
+                "units_per_carton": int(p.units_per_carton or 1),
+                "opening_stock": 0,
+                "sea_arrivals_qty": 0,
+                "air_arrivals_qty": 0,
+                "internal_arrivals_qty": 0,
+                "transfers_qty": 0,
+                "sales_qty": 0,
+                "required_stock": 0,
+                "warehouse_breakdown": [],
+                "day_movements": day_moves.get(p.id, []) if not is_consolidated_scope else [],
+            })
+            entry["opening_stock"] += int(r.opening_stock or 0)
+            entry["sea_arrivals_qty"] += int(getattr(r, "sea_arrivals_qty", 0) or 0)
+            entry["air_arrivals_qty"] += int(getattr(r, "air_arrivals_qty", 0) or 0)
+            entry["internal_arrivals_qty"] += int(getattr(r, "internal_arrivals_qty", 0) or 0)
+            entry["transfers_qty"] += int(r.transfers_qty or 0)
+            entry["sales_qty"] += int(r.sales_qty or 0)
+            entry["required_stock"] += int(r.required_stock or 0)
+            if is_consolidated_scope:
+                entry["warehouse_breakdown"].append({
+                    "warehouse_id": w.id,
+                    "warehouse_code": w.code,
+                    "warehouse_name": w.name,
+                    "sales_qty": int(r.sales_qty or 0),
+                    "required_stock": int(r.required_stock or 0),
+                })
+
+    if is_consolidated_scope:
+        national_fefo = _merge_national_fefo_from_by_wh(fefo_by_wh, wh_ids)
+        for pid, entry in agg.items():
+            entry["expiry_lots"] = national_fefo.get(pid, [])
+    elif warehouses:
+        single_fefo = fefo_by_wh.get(warehouses[0].id, {})
+        for pid, entry in agg.items():
+            entry["expiry_lots"] = single_fefo.get(pid, [])
+
+    records = sorted(agg.values(), key=lambda x: ((x.get("product_name") or "").lower(), x.get("sku") or ""))
+    flags = {
+        "show_sea": any(r["sea_arrivals_qty"] > 0 for r in records),
+        "show_air": any(r["air_arrivals_qty"] > 0 for r in records),
+        "show_internal": any(r["internal_arrivals_qty"] > 0 for r in records),
+        "show_transfers": any(r["transfers_qty"] > 0 for r in records),
+    }
+
+    wb = openpyxl.Workbook()
+    ws_cons = wb.active
+    ws_cons.title = "Consolidado" if is_pt else "Consolidated"
+    _write_daily_book_worksheet(
+        ws_cons,
+        records=records,
+        flags=flags,
+        warehouse_name=wh_name,
+        audit_date=audit_date,
+        wh_columns=wh_columns,
+        is_detailed_sheet=False,
+        is_consolidated_scope=is_consolidated_scope,
+        is_pt=is_pt,
+    )
+
+    ws_det = wb.create_sheet(title="Detalhado" if is_pt else "Detailed")
+    _write_daily_book_worksheet(
+        ws_det,
+        records=records,
+        flags=flags,
+        warehouse_name=wh_name,
+        audit_date=audit_date,
+        wh_columns=wh_columns,
+        is_detailed_sheet=True,
+        is_consolidated_scope=is_consolidated_scope,
+        is_pt=is_pt,
+    )
+
+    buf = io.BytesIO()
+    wb.save(buf)
+    xlsx_bytes = buf.getvalue()
+
+    total_book = sum(r["required_stock"] for r in records)
+    total_sales = sum(r["sales_qty"] for r in records)
+
+    # Compact HTML preview headers/rows with conditional arrival/transfer columns
+    html_headers = [
+        "SKU",
+        "Produto" if is_pt else "Product",
+        "Abertura" if is_pt else "Opening",
+        *(["Chegada Mar" if is_pt else "Sea Arrival"] if flags["show_sea"] else []),
+        *(["Chegada Ar" if is_pt else "Air Arrival"] if flags["show_air"] else []),
+        *(["Entradas Internas" if is_pt else "Internal WH Arrivals"] if flags["show_internal"] else []),
+        *(["Transferências" if is_pt else "Transfers Out"] if flags["show_transfers"] else []),
+        "Vendas" if is_pt else "Sales",
+        "Stock Contab." if is_pt else "Book Stock",
+        "Validade (FEFO)" if is_pt else "Expiry (FEFO)",
+    ]
+    html_rows: List[List[Any]] = []
+    for r in records:
+        exp_txt, _ = _format_daily_book_expiry_lines(r.get("expiry_lots") or [], is_pt=is_pt, show_cartons=False)
+        html_rows.append([
+            r["sku"],
+            r["product_name"],
+            r["opening_stock"],
+            *([r["sea_arrivals_qty"]] if flags["show_sea"] else []),
+            *([r["air_arrivals_qty"]] if flags["show_air"] else []),
+            *([r["internal_arrivals_qty"]] if flags["show_internal"] else []),
+            *([r["transfers_qty"]] if flags["show_transfers"] else []),
+            r["sales_qty"],
+            r["required_stock"],
+            exp_txt.replace("\n", " | "),
+        ])
+
+    scope_code = "ALL" if is_consolidated_scope else (warehouses[0].code if warehouses else "WH")
+    filename = (
+        f"Stock_Contabilistico_Diario_{scope_code}_{audit_date}.xlsx"
+        if is_pt
+        else f"Daily_Book_Stock_{scope_code}_{audit_date}.xlsx"
+    )
+    return {
+        "headers": html_headers,
+        "rows": html_rows,
+        "kpis": [
+            ("Scope", wh_name),
+            ("Total Book Stock", f"{total_book:,} units"),
+            ("Daily Sales", f"{total_sales:,} units"),
+        ],
+        "xlsx_bytes": xlsx_bytes,
+        "xlsx_name": filename,
+    }
 
 
 def _wrap_html_email(title: str, intro: str, kpis: List[Tuple[str, str]], table_headers: List[str], table_rows: List[List[Any]], footer_note: str = "") -> str:
@@ -157,25 +634,22 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
     kpis: List[Tuple[str, str]] = []
     xlsx_bytes: Optional[bytes] = None
     xlsx_name: Optional[str] = None
+    custom_xlsx_bytes: Optional[bytes] = None
+    is_pt = str((extra_ctx or {}).get("language") or "en").lower().startswith("pt")
 
     if rule.rule_code == "REPORT_DAILY_BOOK":
-        headers = ["Warehouse", "SKU", "Product Name", "Opening", "Arrivals", "Transfers Out", "Sales", "Book Closing"]
-        wh_q = db.query(Warehouse).filter(Warehouse.is_active == True)
-        if wh_filter_id:
-            wh_q = wh_q.filter(Warehouse.id == wh_filter_id)
-        total_book = 0
-        total_sales = 0
-        for w in wh_q.all():
-            sess = db.query(InventorySession).filter(InventorySession.warehouse_id == w.id, InventorySession.audit_date == today).first()
-            if not sess:
-                continue
-            recs = db.query(DailyReconciliationRecord).filter(DailyReconciliationRecord.session_id == sess.id).all()
-            for r in recs:
-                total_book += int(r.required_stock or 0)
-                total_sales += int(r.sales_qty or 0)
-                rows.append([w.name, r.product.sku, r.product.name, r.opening_stock, r.arrivals_qty, r.transfers_qty, r.sales_qty, r.required_stock])
-        kpis = [("Scope", wh_name), ("Total Book Stock", f"{total_book:,} units"), ("Daily Sales", f"{total_sales:,} units")]
-        xlsx_name = f"Daily_Book_Stock_{today}.xlsx"
+        daily_payload = _build_daily_book_report_payload(
+            db=db,
+            wh_filter_id=wh_filter_id,
+            audit_date=today,
+            wh_name=wh_name,
+            is_pt=is_pt,
+        )
+        headers = daily_payload["headers"]
+        rows = daily_payload["rows"]
+        kpis = daily_payload["kpis"]
+        custom_xlsx_bytes = daily_payload["xlsx_bytes"]
+        xlsx_name = daily_payload["xlsx_name"]
 
     elif rule.rule_code in ("REPORT_PHYSICAL_MONTHLY", "REPORT_NET_MONTHLY", "REPORT_STOCK_SUMMARY"):
         headers = ["Warehouse", "Cycle Code", "SKU", "Product Name", "Opening", "Arrivals", "Transfers", "Sales", "Book", "Physical", "Variance"]
@@ -259,8 +733,11 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
         # Operational Event Preview
         kpis = [("Event Rule", rule.rule_name), ("Warehouse Scope", wh_name), ("Timestamp", datetime.now().strftime("%Y-%m-%d %H:%M"))]
 
-    if rule.attach_excel and headers and rows:
-        xlsx_bytes = _build_xlsx_bytes(rule.rule_name, headers, rows)
+    if rule.attach_excel:
+        if custom_xlsx_bytes is not None:
+            xlsx_bytes = custom_xlsx_bytes
+        elif headers and rows:
+            xlsx_bytes = _build_xlsx_bytes(rule.rule_name, headers, rows)
 
     html_body = _wrap_html_email(
         title=rule.rule_name,

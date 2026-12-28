@@ -6,7 +6,7 @@ import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
 import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
-import { exportToXlsx } from "../utils/exportUtils";
+import { exportDailyBookStockXlsx, computeDailyBookColumnFlags } from "../utils/exportUtils";
 import {
   FileSpreadsheet,
   Download,
@@ -50,6 +50,7 @@ export default function ReconciliationPage() {
   const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
   const [selectedDetailIdx, setSelectedDetailIdx] = useState(null);
   const [loading, setLoading] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const effectiveDate = isSuperAdmin ? selectedDate : todayStr;
   const isHistoryMode = Boolean(canViewHistory && historyDate);
@@ -108,27 +109,32 @@ export default function ReconciliationPage() {
   }
 
   const records = sheetData?.records || [];
-  const filteredRecords = [...records]
-    .filter((r) => {
-      const q = search.trim().toLowerCase();
-      if (q) {
-        const matchesSearch =
-          (r.product_name || "").toLowerCase().includes(q) ||
-          (r.sku || "").toLowerCase().includes(q);
-        if (!matchesSearch) return false;
-      }
-      return true;
-    })
-    .sort((a, b) => {
-      const nameCmp = (a.product_name || "").localeCompare(b.product_name || "", undefined, {
-        sensitivity: "base",
-      });
-      if (nameCmp !== 0) return nameCmp;
-      return (a.sku || "").localeCompare(b.sku || "");
-    });
+  const colFlags = computeDailyBookColumnFlags(records);
 
-  const consolidatedWhColumns = (() => {
-    const firstWithBr = filteredRecords.find(
+  const filterAndSortRecords = (list) =>
+    [...(list || [])]
+      .filter((r) => {
+        const q = search.trim().toLowerCase();
+        if (q) {
+          const matchesSearch =
+            (r.product_name || "").toLowerCase().includes(q) ||
+            (r.sku || "").toLowerCase().includes(q);
+          if (!matchesSearch) return false;
+        }
+        return true;
+      })
+      .sort((a, b) => {
+        const nameCmp = (a.product_name || "").localeCompare(b.product_name || "", undefined, {
+          sensitivity: "base",
+        });
+        if (nameCmp !== 0) return nameCmp;
+        return (a.sku || "").localeCompare(b.sku || "");
+      });
+
+  const filteredRecords = filterAndSortRecords(records);
+
+  const getWhColumnsFromRecords = (list) => {
+    const firstWithBr = (list || []).find(
       (r) => Array.isArray(r.warehouse_breakdown) && r.warehouse_breakdown.length > 0
     );
     if (firstWithBr) {
@@ -143,7 +149,9 @@ export default function ReconciliationPage() {
       { id: 2, code: "PALANCA", label: "Palanca" },
       { id: 3, code: "LOBITO", label: "Lobito" },
     ];
-  })();
+  };
+
+  const consolidatedWhColumns = getWhColumnsFromRecords(filteredRecords);
 
   const formatWarehouseBreakdownText = (r) => {
     if (isConsolidated && Array.isArray(r.warehouse_breakdown) && r.warehouse_breakdown.length > 0) {
@@ -234,108 +242,49 @@ export default function ReconciliationPage() {
     );
   };
 
-  const formatExpiryText = (lots) => {
-    if (!Array.isArray(lots) || lots.length === 0) return "-";
-    return lots
-      .map((l) => `${l.expiry_date || "NoExp"}${l.batch_number ? ` [${l.batch_number}]` : ""}: ${l.remaining_units}u`)
-      .join(" | ");
-  };
-
-  const handleExportExcel = () => {
+  const handleExportExcel = async () => {
     const scopeCode = isConsolidated ? "ALL" : (activeWarehouse?.code || "WH");
-    const headers = [
-      t("reconciliation.colSku", "SKU"),
-      t("reconciliation.colDescription", "Product"),
-      isPt ? "Embalagem" : "Pack Size",
-      t("reconciliation.colOpening", "Opening"),
-      t("reconciliation.colSeaArrival", "Sea Arrival"),
-      t("reconciliation.colAirArrival", "Air Arrival"),
-      t("reconciliation.colInternalArrival", "Internal WH Arrivals"),
-      t("reconciliation.colTransfers", "Transfers Out"),
-      t("reconciliation.colSalesReadOnly", "Sales"),
-      ...(isDetailed
-        ? isConsolidated
-          ? consolidatedWhColumns.map((w) => `${w.label} Sales`)
-          : [t("reconciliation.colWhBreakdown", "Warehouse Breakdown")]
-        : []),
-      t("reconciliation.colApprox", "Book Stock"),
-      ...(isDetailed && isConsolidated ? consolidatedWhColumns.map((w) => `${w.label} Book Stock`) : []),
-      t("reconciliation.colExpiryFefo", "Expiry (FEFO)"),
-    ];
-    const rows = filteredRecords.map((r) => [
-      r.sku,
-      r.product_name,
-      r.units_per_carton || 1,
-      r.opening_stock || 0,
-      r.sea_arrivals_qty || 0,
-      r.air_arrivals_qty || 0,
-      r.internal_arrivals_qty || 0,
-      r.transfers_qty || 0,
-      r.sales_qty || 0,
-      ...(isDetailed
-        ? isConsolidated
-          ? consolidatedWhColumns.map((w) => {
-              const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === w.id);
-              return wb ? wb.sales_qty || 0 : 0;
-            })
-          : [formatWarehouseBreakdownText(r)]
-        : []),
-      r.required_stock || 0,
-      ...(isDetailed && isConsolidated
-        ? consolidatedWhColumns.map((w) => {
-            const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === w.id);
-            return wb ? wb.required_stock || 0 : 0;
-          })
-        : []),
-      formatExpiryText(r.expiry_lots),
-    ]);
+    const whId = activeWarehouse?.id || (isAdminViewer ? "ALL" : 1);
+    const whName = isConsolidated
+      ? t("allWarehousesConsolidated", "All Warehouses (Consolidated)")
+      : (activeWarehouse?.name || sheetData?.session?.warehouse_name || "Warehouse");
+    const filename = isPt
+      ? `Stock_Contabilistico_Diario_${scopeCode}_${queryDate}.xlsx`
+      : `Daily_Book_Stock_${scopeCode}_${queryDate}.xlsx`;
 
-    const sheets = [
-      {
-        name: "Daily Book Stock",
-        headers,
-        rows,
-      },
-    ];
+    let detailedRows = isDetailed ? filteredRecords : null;
+    let whColsForExport = consolidatedWhColumns;
 
-    if (isDetailed && isConsolidated) {
-      const branchHeaders = [
-        "SKU",
-        "Product",
-        t("reconciliation.colBranch", "Branch"),
-        t("reconciliation.colOpening", "Opening"),
-        t("reconciliation.colSeaArrival", "Sea Arrival"),
-        t("reconciliation.colAirArrival", "Air Arrival"),
-        t("reconciliation.colInternalArrival", "Internal WH Arrivals"),
-        t("reconciliation.colTransfers", "Transfers Out"),
-        t("reconciliation.colSalesReadOnly", "Sales"),
-        t("reconciliation.colApprox", "Book Stock"),
-        t("reconciliation.colExpiryFefo", "Expiry (FEFO)"),
-      ];
-      const branchRows = [];
-      filteredRecords.forEach((r) => {
-        (r.warehouse_breakdown || []).forEach((wb) => {
-          branchRows.push([
-            r.sku,
-            r.product_name,
-            wb.warehouse_name,
-            wb.opening_stock || 0,
-            wb.sea_arrivals_qty || 0,
-            wb.air_arrivals_qty || 0,
-            wb.internal_arrivals_qty || 0,
-            wb.transfers_qty || 0,
-            wb.sales_qty || 0,
-            wb.required_stock || 0,
-            formatExpiryText(wb.expiry_lots),
-          ]);
-        });
-      });
-      if (branchRows.length > 0) {
-        sheets.push({ name: "Branch Breakdown", headers: branchHeaders, rows: branchRows });
+    if (isAdminViewer && !isDetailed) {
+      setExportingExcel(true);
+      try {
+        const histQs = isHistoryMode ? "&history_mode=true" : "";
+        const detData = await apiRequest(
+          `/reconciliation/sheet?target_date=${queryDate}&warehouse_id=${whId}${histQs}&include_details=true`
+        );
+        detailedRows = filterAndSortRecords(detData?.records || []);
+        whColsForExport = getWhColumnsFromRecords(detailedRows);
+      } catch (err) {
+        toast.error(err.message || t("reconciliation.loadSheetError", "Failed to load sheet"));
+        detailedRows = filteredRecords;
+      } finally {
+        setExportingExcel(false);
       }
     }
 
-    exportToXlsx(`Daily_Book_Stock_${scopeCode}_${queryDate}.xlsx`, sheets);
+    exportDailyBookStockXlsx({
+      filename,
+      consolidatedRecords: filteredRecords,
+      detailedRecords: detailedRows,
+      flags: colFlags,
+      warehouseName: whName,
+      auditDate: queryDate,
+      whColumns: whColsForExport,
+      isAdminViewer,
+      isConsolidatedScope: isConsolidated,
+      formatSingleWhBreakdownFn: formatWarehouseBreakdownText,
+      isPt,
+    });
   };
 
   const totalOpening = records.reduce((acc, r) => acc + (r.opening_stock || 0), 0);
@@ -455,11 +404,13 @@ export default function ReconciliationPage() {
             )}
 
           <button
+            type="button"
+            disabled={exportingExcel || !filteredRecords.length}
             onClick={handleExportExcel}
-            className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer"
+            className="px-3.5 py-2 rounded-xl bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 text-xs font-bold flex items-center gap-1.5 transition-colors shadow-2xs cursor-pointer disabled:opacity-50"
           >
             <FileSpreadsheet className="w-3.5 h-3.5" />
-            <span>{t("reconciliation.exportExcelBtn", "Export Excel")}</span>
+            <span>{exportingExcel ? t("common.loading", "Loading...") : t("reconciliation.exportExcelBtn", "Export Excel")}</span>
           </button>
 
           <button
@@ -838,20 +789,30 @@ export default function ReconciliationPage() {
                 <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 bg-slate-50 z-20 text-right">
                   {t("reconciliation.colOpening", "Opening")}
                 </th>
-                <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-emerald-700 bg-emerald-50 z-20">
-                  {t("reconciliation.colSeaArrival", "Sea Arrival")}
-                </th>
-                <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-sky-700 bg-sky-50 z-20">
-                  {t("reconciliation.colAirArrival", "Air Arrival")}
-                </th>
-                <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-teal-700 bg-teal-50 z-20">
-                  {t("reconciliation.colInternalArrival", "Internal WH Arrivals")}
-                </th>
-                <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-amber-700 bg-amber-50 z-20">
-                  {t("reconciliation.colTransfers", "Transfers Out")}
-                </th>
+                {colFlags.showSea && (
+                  <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-emerald-700 bg-emerald-50 z-20">
+                    {t("reconciliation.colSeaArrival", "Sea Arrival")}
+                  </th>
+                )}
+                {colFlags.showAir && (
+                  <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-sky-700 bg-sky-50 z-20">
+                    {t("reconciliation.colAirArrival", "Air Arrival")}
+                  </th>
+                )}
+                {colFlags.showInternal && (
+                  <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-teal-700 bg-teal-50 z-20">
+                    {t("reconciliation.colInternalArrival", "Internal WH Arrivals")}
+                  </th>
+                )}
+                {colFlags.showTransfers && (
+                  <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right text-amber-700 bg-amber-50 z-20">
+                    {t("reconciliation.colTransfers", "Transfers Out")}
+                  </th>
+                )}
                 <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right bg-indigo-50 z-20 text-indigo-900 font-black">
-                  {t("reconciliation.colSalesReadOnly", "Sales")}
+                  {isDetailed
+                    ? t("reconciliation.colOverallSales", "Overall Sales")
+                    : t("reconciliation.colSalesReadOnly", "Sales")}
                 </th>
                 {isDetailed && isConsolidated && (
                   <th
@@ -867,7 +828,9 @@ export default function ReconciliationPage() {
                   </th>
                 )}
                 <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right bg-slate-100 z-20 font-black text-slate-900">
-                  {t("reconciliation.colApprox", "Book Stock")}
+                  {isDetailed
+                    ? t("reconciliation.colOverallBookStock", "Overall Book Stock")
+                    : t("reconciliation.colApprox", "Book Stock")}
                 </th>
                 {isDetailed && isConsolidated && (
                   <th
@@ -910,7 +873,13 @@ export default function ReconciliationPage() {
                 const airQty = r.air_arrivals_qty || 0;
                 const internalQty = r.internal_arrivals_qty || 0;
                 const isRowExpanded = Boolean(expandedRows[r.record_id]);
-                const totalCols = 10 + (isDetailed ? 1 : 0);
+                const totalCols =
+                  6 +
+                  (colFlags.showSea ? 1 : 0) +
+                  (colFlags.showAir ? 1 : 0) +
+                  (colFlags.showInternal ? 1 : 0) +
+                  (colFlags.showTransfers ? 1 : 0) +
+                  (isDetailed && !isConsolidated ? 1 : 0);
                 return (
                   <React.Fragment key={r.record_id}>
                     <tr
@@ -951,24 +920,32 @@ export default function ReconciliationPage() {
                       </td>
 
                       {/* Sea Arrival */}
-                      <td className="p-3 text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
-                        {seaQty > 0 ? `+${seaQty.toLocaleString()}` : "0"}
-                      </td>
+                      {colFlags.showSea && (
+                        <td className="p-3 text-right font-mono font-bold text-emerald-700 bg-emerald-50/30">
+                          {seaQty > 0 ? `+${seaQty.toLocaleString()}` : "0"}
+                        </td>
+                      )}
 
                       {/* Air Arrival */}
-                      <td className="p-3 text-right font-mono font-bold text-sky-700 bg-sky-50/30">
-                        {airQty > 0 ? `+${airQty.toLocaleString()}` : "0"}
-                      </td>
+                      {colFlags.showAir && (
+                        <td className="p-3 text-right font-mono font-bold text-sky-700 bg-sky-50/30">
+                          {airQty > 0 ? `+${airQty.toLocaleString()}` : "0"}
+                        </td>
+                      )}
 
                       {/* Internal WH Arrivals */}
-                      <td className="p-3 text-right font-mono font-bold text-teal-700 bg-teal-50/30">
-                        {internalQty > 0 ? `+${internalQty.toLocaleString()}` : "0"}
-                      </td>
+                      {colFlags.showInternal && (
+                        <td className="p-3 text-right font-mono font-bold text-teal-700 bg-teal-50/30">
+                          {internalQty > 0 ? `+${internalQty.toLocaleString()}` : "0"}
+                        </td>
+                      )}
 
                       {/* Transfers */}
-                      <td className="p-3 text-right font-mono font-bold text-amber-700 bg-amber-50/30">
-                        {transfersOut > 0 ? `-${transfersOut.toLocaleString()}` : "0"}
-                      </td>
+                      {colFlags.showTransfers && (
+                        <td className="p-3 text-right font-mono font-bold text-amber-700 bg-amber-50/30">
+                          {transfersOut > 0 ? `-${transfersOut.toLocaleString()}` : "0"}
+                        </td>
+                      )}
 
                       {/* Sales (Read-only, updated via Daily Sales Excel) */}
                       <td className="p-3 text-right font-mono font-bold text-indigo-800 bg-indigo-50/30">
@@ -1200,38 +1177,46 @@ export default function ReconciliationPage() {
                   {(activeDetailRec.required_stock || 0).toLocaleString()} {t("common.units", "units")}
                 </div>
               </div>
-              <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
-                <div className="text-[11px] font-bold text-emerald-700">
-                  {t("reconciliation.colSeaArrival", "Sea Arrival")}
+              {colFlags.showSea && (
+                <div className="p-2.5 rounded-xl bg-emerald-50/70 border border-emerald-200">
+                  <div className="text-[11px] font-bold text-emerald-700">
+                    {t("reconciliation.colSeaArrival", "Sea Arrival")}
+                  </div>
+                  <div className="text-sm font-black text-emerald-800 font-mono">
+                    +{(activeDetailRec.sea_arrivals_qty || 0).toLocaleString()}
+                  </div>
                 </div>
-                <div className="text-sm font-black text-emerald-800 font-mono">
-                  +{(activeDetailRec.sea_arrivals_qty || 0).toLocaleString()}
+              )}
+              {colFlags.showAir && (
+                <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200">
+                  <div className="text-[11px] font-bold text-sky-700">
+                    {t("reconciliation.colAirArrival", "Air Arrival")}
+                  </div>
+                  <div className="text-sm font-black text-sky-800 font-mono">
+                    +{(activeDetailRec.air_arrivals_qty || 0).toLocaleString()}
+                  </div>
                 </div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-sky-50/70 border border-sky-200">
-                <div className="text-[11px] font-bold text-sky-700">
-                  {t("reconciliation.colAirArrival", "Air Arrival")}
+              )}
+              {colFlags.showInternal && (
+                <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200">
+                  <div className="text-[11px] font-bold text-teal-700">
+                    {t("reconciliation.colInternalArrival", "Internal WH Arrivals")}
+                  </div>
+                  <div className="text-sm font-black text-teal-800 font-mono">
+                    +{(activeDetailRec.internal_arrivals_qty || 0).toLocaleString()}
+                  </div>
                 </div>
-                <div className="text-sm font-black text-sky-800 font-mono">
-                  +{(activeDetailRec.air_arrivals_qty || 0).toLocaleString()}
+              )}
+              {colFlags.showTransfers && (
+                <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
+                  <div className="text-[11px] font-bold text-amber-700">
+                    {t("reconciliation.colTransfers", "Transfers Out")}
+                  </div>
+                  <div className="text-sm font-black text-amber-800 font-mono">
+                    -{(activeDetailRec.transfers_qty || 0).toLocaleString()}
+                  </div>
                 </div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-teal-50/70 border border-teal-200">
-                <div className="text-[11px] font-bold text-teal-700">
-                  {t("reconciliation.colInternalArrival", "Internal WH Arrivals")}
-                </div>
-                <div className="text-sm font-black text-teal-800 font-mono">
-                  +{(activeDetailRec.internal_arrivals_qty || 0).toLocaleString()}
-                </div>
-              </div>
-              <div className="p-2.5 rounded-xl bg-amber-50/70 border border-amber-200">
-                <div className="text-[11px] font-bold text-amber-700">
-                  {t("reconciliation.colTransfers", "Transfers Out")}
-                </div>
-                <div className="text-sm font-black text-amber-800 font-mono">
-                  -{(activeDetailRec.transfers_qty || 0).toLocaleString()}
-                </div>
-              </div>
+              )}
             </div>
 
             <div className="p-3 rounded-xl bg-indigo-50/60 border border-indigo-200 text-xs">

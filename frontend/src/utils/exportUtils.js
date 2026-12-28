@@ -124,7 +124,11 @@ function buildWorksheetXml(sheet) {
       `<?xml version="1.0" encoding="UTF-8" standalone="yes"?>` +
       `<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">` +
       `<dimension ref="A1:${lastCol}${lastRow}"/>` +
-      `<sheetViews><sheetView workbookViewId="0"/></sheetViews>` +
+      (sheet.freezeRow && sheet.freezeRow > 0
+        ? `<sheetViews><sheetView workbookViewId="0"><pane ySplit="${sheet.freezeRow}" topLeftCell="A${
+            sheet.freezeRow + 1
+          }" activePane="bottomLeft" state="frozen"/></sheetView></sheetViews>`
+        : `<sheetViews><sheetView workbookViewId="0"/></sheetViews>`) +
       `<sheetFormatPr defaultRowHeight="18"/>` +
       `<cols>${colsXml}</cols>` +
       `<sheetData>${rowsXml.join("")}</sheetData>` +
@@ -337,6 +341,7 @@ export const XLSX_STYLE = {
   SLATE_HEADER: 17,
   TOTAL_PLAIN_RIGHT: 18,
   BANNER_CENTER_BOLD: 19,
+  CELL_LEFT_WRAP: 20,
 };
 
 function buildStylesXml() {
@@ -399,6 +404,7 @@ function buildStylesXml() {
     `<xf numFmtId="0" fontId="1" fillId="2" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center" wrapText="1"/></xf>`, // 17 SLATE_HEADER
     `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="right" vertical="center"/></xf>`, // 18 TOTAL_PLAIN_RIGHT
     `<xf numFmtId="0" fontId="2" fillId="4" borderId="1" xfId="0" applyFont="1" applyFill="1" applyBorder="1" applyAlignment="1"><alignment horizontal="center" vertical="center"/></xf>`, // 19 BANNER_CENTER_BOLD
+    `<xf numFmtId="0" fontId="0" fillId="0" borderId="1" xfId="0" applyFont="1" applyBorder="1" applyAlignment="1"><alignment horizontal="left" vertical="center" wrapText="1"/></xf>`, // 20 CELL_LEFT_WRAP
   ];
 
   return (
@@ -1146,4 +1152,309 @@ export function exportAllExpiriesXlsx(expData, { filterItemsFn, isPt = false } =
       isPt
     })
   ]);
+}
+
+export function formatDailyBookExpiryLines(lots = [], { isPt = false, showCartons = false } = {}) {
+  if (!Array.isArray(lots) || lots.length === 0) {
+    return { text: "—", lineCount: 1 };
+  }
+  const ctnLabel = isPt ? "cx" : "ctn";
+  const lines = lots.map((lot) => {
+    const expStr = fmtMonthYear(lot.expiry_date);
+    const unitsNum = Number(lot.remaining_units || 0);
+    const unitsStr = unitsNum.toLocaleString("en-US");
+    const cartonsNum = Number(lot.remaining_cartons || 0);
+    const qtyDisplay =
+      showCartons && cartonsNum > 0
+        ? `${cartonsNum.toLocaleString("en-US")} ${ctnLabel} (${unitsStr} un)`
+        : `${unitsStr} un`;
+    return `${expStr} — ${qtyDisplay}`;
+  });
+  return {
+    text: lines.join("\n"),
+    lineCount: Math.max(1, lines.length),
+  };
+}
+
+export function computeDailyBookColumnFlags(records = []) {
+  const list = Array.isArray(records) ? records : [];
+  return {
+    showSea: list.some((r) => Number(r.sea_arrivals_qty || 0) > 0),
+    showAir: list.some((r) => Number(r.air_arrivals_qty || 0) > 0),
+    showInternal: list.some((r) => Number(r.internal_arrivals_qty || 0) > 0),
+    showTransfers: list.some((r) => Number(r.transfers_qty || 0) > 0),
+  };
+}
+
+function buildDailyBookSheetConfig({
+  records = [],
+  flags,
+  warehouseName = "",
+  auditDate = "",
+  whColumns = [],
+  isDetailedSheet = false,
+  isConsolidatedScope = false,
+  formatSingleWhBreakdownFn = null,
+  sheetName = "Consolidated",
+  isPt = false,
+}) {
+  const S = XLSX_STYLE;
+  const f = flags || computeDailyBookColumnFlags(records);
+
+  const headers = [
+    "SKU",
+    isPt ? "Produto" : "Product",
+    isPt ? "Embalagem" : "Pack Size",
+    isPt ? "Abertura" : "Opening",
+    ...(f.showSea ? [isPt ? "Chegada Mar" : "Sea Arrival"] : []),
+    ...(f.showAir ? [isPt ? "Chegada Ar" : "Air Arrival"] : []),
+    ...(f.showInternal ? [isPt ? "Entradas Internas" : "Internal WH Arrivals"] : []),
+    ...(f.showTransfers ? [isPt ? "Transferências" : "Transfers Out"] : []),
+    isDetailedSheet
+      ? (isPt ? "Vendas Globais" : "Overall Sales")
+      : (isPt ? "Vendas" : "Sales"),
+    ...(isDetailedSheet
+      ? isConsolidatedScope
+        ? whColumns.map((w) => (isPt ? `Vendas ${w.label}` : `${w.label} Sales`))
+        : [isPt ? "Detalhe por Armazém" : "Warehouse Breakdown"]
+      : []),
+    isDetailedSheet
+      ? (isPt ? "Stock Contab. Global" : "Overall Book Stock")
+      : (isPt ? "Stock Contab." : "Book Stock"),
+    ...(isDetailedSheet && isConsolidatedScope
+      ? whColumns.map((w) => (isPt ? `Stock ${w.label}` : `${w.label} Book Stock`))
+      : []),
+    isPt ? "Validade (FEFO)" : "Expiry (FEFO)",
+  ];
+
+  const colWidths = [
+    24,
+    34,
+    12,
+    13,
+    ...(f.showSea ? [14] : []),
+    ...(f.showAir ? [14] : []),
+    ...(f.showInternal ? [18] : []),
+    ...(f.showTransfers ? [15] : []),
+    15,
+    ...(isDetailedSheet
+      ? isConsolidatedScope
+        ? whColumns.map(() => 14)
+        : [34]
+      : []),
+    18,
+    ...(isDetailedSheet && isConsolidatedScope
+      ? whColumns.map(() => 16)
+      : []),
+    28,
+  ];
+
+  const totOpen = records.reduce((s, r) => s + Number(r.opening_stock || 0), 0);
+  const totSea = records.reduce((s, r) => s + Number(r.sea_arrivals_qty || 0), 0);
+  const totAir = records.reduce((s, r) => s + Number(r.air_arrivals_qty || 0), 0);
+  const totInt = records.reduce((s, r) => s + Number(r.internal_arrivals_qty || 0), 0);
+  const totTrf = records.reduce((s, r) => s + Number(r.transfers_qty || 0), 0);
+  const totSales = records.reduce((s, r) => s + Number(r.sales_qty || 0), 0);
+  const totBook = records.reduce((s, r) => s + Number(r.required_stock || 0), 0);
+
+  const scopeLabel = isConsolidatedScope
+    ? (isPt ? "Todos os Armazéns (Consolidado)" : "All Warehouses (Consolidated)")
+    : (warehouseName || "Warehouse");
+  const modeLabel = isDetailedSheet
+    ? (isPt ? "Stock Contabilístico Diário — Detalhado" : "Daily Book Stock — Detailed")
+    : (isPt ? "Stock Contabilístico Diário — Consolidado" : "Daily Book Stock — Consolidated");
+
+  const padCells = (count, style) =>
+    Array.from({ length: Math.max(0, count) }, () => ({ v: "", s: style }));
+
+  const row1Cells = [
+    { v: "Amaldina • Alisons WMS", s: S.BANNER_ID },
+    { v: modeLabel, s: S.BANNER_CENTER_BOLD },
+    { v: `${isPt ? "Data" : "Audit Date"}: ${fmtShortDate(auditDate)}`, s: S.BANNER_INFO },
+    ...padCells(headers.length - 3, S.BANNER_INFO),
+  ];
+
+  const row2Base = [
+    { v: `${isPt ? "Âmbito" : "Scope"}: ${scopeLabel}`, s: S.BANNER_INFO },
+    { v: `SKUs: ${records.length}`, s: S.BANNER_INFO },
+    { v: `${isPt ? "Abertura" : "Opening"}: ${totOpen.toLocaleString("en-US")}`, s: S.BANNER_INFO },
+    { v: `${isPt ? "Vendas" : "Sales"}: ${totSales.toLocaleString("en-US")}`, s: S.BANNER_INFO },
+    { v: `${isPt ? "Stock Contab." : "Book Stock"}: ${totBook.toLocaleString("en-US")}`, s: S.BANNER_CENTER_BOLD },
+  ];
+  const row2Cells = [
+    ...row2Base.slice(0, headers.length),
+    ...padCells(headers.length - row2Base.length, S.BANNER_INFO),
+  ];
+
+  const richRows = [
+    { height: 24, cells: row1Cells.slice(0, headers.length) },
+    { height: 20, cells: row2Cells },
+    { height: 24, cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER })) },
+  ];
+
+  const branchSalesTotals = {};
+  const branchBookTotals = {};
+  whColumns.forEach((w) => {
+    branchSalesTotals[w.id] = 0;
+    branchBookTotals[w.id] = 0;
+  });
+
+  records.forEach((r) => {
+    const expFormatted = formatDailyBookExpiryLines(r.expiry_lots, {
+      isPt,
+      showCartons: isDetailedSheet,
+    });
+    const cells = [
+      { v: r.sku || "", s: S.CELL_CENTER },
+      { v: r.product_name || "", s: S.CELL_LEFT },
+      { v: Number(r.units_per_carton || 1), s: S.CELL_RIGHT },
+      { v: Number(r.opening_stock || 0), s: S.CELL_RIGHT },
+      ...(f.showSea ? [{ v: Number(r.sea_arrivals_qty || 0), s: S.CELL_RIGHT }] : []),
+      ...(f.showAir ? [{ v: Number(r.air_arrivals_qty || 0), s: S.CELL_RIGHT }] : []),
+      ...(f.showInternal ? [{ v: Number(r.internal_arrivals_qty || 0), s: S.CELL_RIGHT }] : []),
+      ...(f.showTransfers ? [{ v: Number(r.transfers_qty || 0), s: S.CELL_RIGHT }] : []),
+      { v: Number(r.sales_qty || 0), s: S.CELL_RIGHT },
+    ];
+
+    if (isDetailedSheet) {
+      if (isConsolidatedScope) {
+        whColumns.forEach((w) => {
+          const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === w.id);
+          const v = Number(wb ? wb.sales_qty || 0 : 0);
+          branchSalesTotals[w.id] += v;
+          cells.push({ v, s: S.CELL_RIGHT });
+        });
+      } else {
+        const bdTxt = typeof formatSingleWhBreakdownFn === "function" ? formatSingleWhBreakdownFn(r) : "—";
+        cells.push({ v: bdTxt, s: S.CELL_LEFT_WRAP });
+      }
+    }
+
+    cells.push({ v: Number(r.required_stock || 0), s: S.CELL_RIGHT });
+
+    if (isDetailedSheet && isConsolidatedScope) {
+      whColumns.forEach((w) => {
+        const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === w.id);
+        const v = Number(wb ? wb.required_stock || 0 : 0);
+        branchBookTotals[w.id] += v;
+        cells.push({ v, s: S.CELL_RIGHT });
+      });
+    }
+
+    cells.push({ v: expFormatted.text, s: S.CELL_LEFT_WRAP });
+
+    richRows.push({
+      height: Math.max(20, expFormatted.lineCount * 14 + 4),
+      cells,
+    });
+  });
+
+  const totalCells = [
+    { v: "", s: S.TOTAL_LABEL },
+    { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+    { v: "", s: S.TOTAL_LABEL },
+    { v: totOpen, s: S.TOTAL_PLAIN_RIGHT },
+    ...(f.showSea ? [{ v: totSea, s: S.TOTAL_PLAIN_RIGHT }] : []),
+    ...(f.showAir ? [{ v: totAir, s: S.TOTAL_PLAIN_RIGHT }] : []),
+    ...(f.showInternal ? [{ v: totInt, s: S.TOTAL_PLAIN_RIGHT }] : []),
+    ...(f.showTransfers ? [{ v: totTrf, s: S.TOTAL_PLAIN_RIGHT }] : []),
+    { v: totSales, s: S.TOTAL_PLAIN_RIGHT },
+    ...(isDetailedSheet
+      ? isConsolidatedScope
+        ? whColumns.map((w) => ({ v: branchSalesTotals[w.id] || 0, s: S.TOTAL_PLAIN_RIGHT }))
+        : [{ v: "", s: S.TOTAL_LABEL }]
+      : []),
+    { v: totBook, s: S.TOTAL_PLAIN_RIGHT },
+    ...(isDetailedSheet && isConsolidatedScope
+      ? whColumns.map((w) => ({ v: branchBookTotals[w.id] || 0, s: S.TOTAL_PLAIN_RIGHT }))
+      : []),
+    { v: "", s: S.TOTAL_LABEL },
+  ];
+  richRows.push({ height: 22, cells: totalCells });
+
+  return {
+    name: sheetName,
+    freezeRow: 3,
+    colWidths,
+    richRows,
+  };
+}
+
+export function buildDailyBookSheets({
+  consolidatedRecords = [],
+  detailedRecords = null,
+  flags = null,
+  warehouseName = "",
+  auditDate = "",
+  whColumns = [],
+  isAdminViewer = false,
+  isConsolidatedScope = false,
+  formatSingleWhBreakdownFn = null,
+  isPt = false,
+}) {
+  const effFlags = flags || computeDailyBookColumnFlags(consolidatedRecords);
+  const sheets = [
+    buildDailyBookSheetConfig({
+      records: consolidatedRecords,
+      flags: effFlags,
+      warehouseName,
+      auditDate,
+      whColumns,
+      isDetailedSheet: false,
+      isConsolidatedScope,
+      formatSingleWhBreakdownFn,
+      sheetName: isPt ? "Consolidado" : "Consolidated",
+      isPt,
+    }),
+  ];
+
+  if (isAdminViewer) {
+    const detRows = Array.isArray(detailedRecords) && detailedRecords.length > 0
+      ? detailedRecords
+      : consolidatedRecords;
+    sheets.push(
+      buildDailyBookSheetConfig({
+        records: detRows,
+        flags: effFlags,
+        warehouseName,
+        auditDate,
+        whColumns,
+        isDetailedSheet: true,
+        isConsolidatedScope,
+        formatSingleWhBreakdownFn,
+        sheetName: isPt ? "Detalhado" : "Detailed",
+        isPt,
+      })
+    );
+  }
+
+  return sheets;
+}
+
+export function exportDailyBookStockXlsx({
+  filename,
+  consolidatedRecords = [],
+  detailedRecords = null,
+  flags = null,
+  warehouseName = "",
+  auditDate = "",
+  whColumns = [],
+  isAdminViewer = false,
+  isConsolidatedScope = false,
+  formatSingleWhBreakdownFn = null,
+  isPt = false,
+}) {
+  const sheets = buildDailyBookSheets({
+    consolidatedRecords,
+    detailedRecords,
+    flags,
+    warehouseName,
+    auditDate,
+    whColumns,
+    isAdminViewer,
+    isConsolidatedScope,
+    formatSingleWhBreakdownFn,
+    isPt,
+  });
+  exportToXlsx(filename, sheets);
 }
