@@ -255,10 +255,11 @@ export default function ReconciliationPage() {
       t("reconciliation.colSalesReadOnly", "Sales"),
       ...(isDetailed
         ? isConsolidated
-          ? consolidatedWhColumns.map((w) => w.label)
+          ? consolidatedWhColumns.map((w) => `${w.label} Sales`)
           : [t("reconciliation.colWhBreakdown", "Warehouse Breakdown")]
         : []),
       t("reconciliation.colApprox", "Book Stock"),
+      ...(isDetailed && isConsolidated ? consolidatedWhColumns.map((w) => `${w.label} Book Stock`) : []),
       t("reconciliation.colExpiryFefo", "Expiry (FEFO)"),
     ];
     const rows = filteredRecords.map((r) => [
@@ -275,11 +276,17 @@ export default function ReconciliationPage() {
         ? isConsolidated
           ? consolidatedWhColumns.map((w) => {
               const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === w.id);
-              return wb ? wb.required_stock || 0 : 0;
+              return wb ? wb.sales_qty || 0 : 0;
             })
           : [formatWarehouseBreakdownText(r)]
         : []),
       r.required_stock || 0,
+      ...(isDetailed && isConsolidated
+        ? consolidatedWhColumns.map((w) => {
+            const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === w.id);
+            return wb ? wb.required_stock || 0 : 0;
+          })
+        : []),
       formatExpiryText(r.expiry_lots),
     ]);
 
@@ -849,9 +856,9 @@ export default function ReconciliationPage() {
                 {isDetailed && isConsolidated && (
                   <th
                     colSpan={consolidatedWhColumns.length}
-                    className="py-2 px-3 bg-indigo-50/95 text-center text-indigo-900 border-b border-indigo-200/80 border-x border-indigo-100"
+                    className="py-2 px-3 bg-indigo-50/95 text-center text-indigo-900 border-b border-indigo-200/80 border-x border-indigo-100 whitespace-nowrap"
                   >
-                    {t("reconciliation.colWhBreakdown", "Warehouse Breakdown")}
+                    {isPt ? "Vendas por Armazém" : "Warehouse Sales Breakdown"}
                   </th>
                 )}
                 {isDetailed && !isConsolidated && (
@@ -862,16 +869,32 @@ export default function ReconciliationPage() {
                 <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 text-right bg-slate-100 z-20 font-black text-slate-900">
                   {t("reconciliation.colApprox", "Book Stock")}
                 </th>
+                {isDetailed && isConsolidated && (
+                  <th
+                    colSpan={consolidatedWhColumns.length}
+                    className="py-2 px-3 bg-slate-100 text-center text-slate-800 border-b border-slate-200 border-x border-slate-200/80 whitespace-nowrap"
+                  >
+                    {isPt ? "Stock Contab. por Armazém" : "Warehouse Book Stock Breakdown"}
+                  </th>
+                )}
                 <th rowSpan={isDetailed && isConsolidated ? 2 : 1} className="p-3 sticky top-0 bg-slate-50 z-20 min-w-[175px]">
                   {t("reconciliation.colExpiryFefo", "Expiry (FEFO)")}
                 </th>
               </tr>
               {isDetailed && isConsolidated && (
-                <tr className="bg-indigo-50/60 border-b border-slate-200/90 text-[10px] font-bold text-indigo-800 uppercase tracking-wider">
+                <tr className="border-b border-slate-200/90 text-[10px] font-bold uppercase tracking-wider">
                   {consolidatedWhColumns.map((wh) => (
                     <th
-                      key={wh.id}
-                      className="py-1.5 px-3 text-right border-x border-indigo-100/80 min-w-[92px] whitespace-nowrap"
+                      key={`sls-hdr-${wh.id}`}
+                      className="py-1.5 px-3 text-right bg-indigo-50/60 text-indigo-800 border-x border-indigo-100/80 min-w-[82px] whitespace-nowrap"
+                    >
+                      {wh.label}
+                    </th>
+                  ))}
+                  {consolidatedWhColumns.map((wh) => (
+                    <th
+                      key={`stk-hdr-${wh.id}`}
+                      className="py-1.5 px-3 text-right bg-slate-50 text-slate-700 border-x border-slate-200/70 min-w-[88px] whitespace-nowrap"
                     >
                       {wh.label}
                     </th>
@@ -952,27 +975,15 @@ export default function ReconciliationPage() {
                         {(r.sales_qty || 0).toLocaleString()}
                       </td>
 
-                      {/* Warehouse-Wise Breakdown beside Sales (Detailed View) */}
+                      {/* Warehouse Sales Breakdown beside Sales (Consolidated Detailed View) */}
                       {isDetailed && isConsolidated && consolidatedWhColumns.map((wh) => {
                         const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === wh.id);
-                        const stk = wb ? wb.required_stock || 0 : 0;
-                        const arrIn = wb
-                          ? (wb.sea_arrivals_qty || 0) + (wb.air_arrivals_qty || 0) + (wb.internal_arrivals_qty || 0)
-                          : 0;
-                        const trf = wb ? wb.transfers_qty || 0 : 0;
                         const sls = wb ? wb.sales_qty || 0 : 0;
                         return (
-                          <td key={wh.id} className="p-3 text-right font-mono bg-indigo-50/15 border-x border-indigo-100/50">
-                            <div className={`font-bold ${stk > 0 ? "text-slate-900" : "text-slate-400"}`}>
-                              {stk.toLocaleString()}
-                            </div>
-                            {(arrIn > 0 || trf > 0 || sls > 0) && (
-                              <div className="text-[9px] flex items-center justify-end gap-1 mt-0.5 whitespace-nowrap">
-                                {arrIn > 0 && <span className="text-emerald-700 font-semibold">+{arrIn.toLocaleString()}</span>}
-                                {trf > 0 && <span className="text-amber-700 font-semibold">-{trf.toLocaleString()}</span>}
-                                {sls > 0 && <span className="text-indigo-700">S:{sls.toLocaleString()}</span>}
-                              </div>
-                            )}
+                          <td key={`sls-${wh.id}`} className="p-3 text-right font-mono bg-indigo-50/15 border-x border-indigo-100/50">
+                            <span className={sls > 0 ? "font-bold text-indigo-800" : "text-slate-400"}>
+                              {sls.toLocaleString()}
+                            </span>
                           </td>
                         );
                       })}
@@ -986,6 +997,29 @@ export default function ReconciliationPage() {
                       <td className="p-3 text-right font-mono font-black text-slate-900 bg-slate-50/80">
                         {(r.required_stock || 0).toLocaleString()}
                       </td>
+
+                      {/* Warehouse Book Stock Breakdown beside Book Stock (Consolidated Detailed View) */}
+                      {isDetailed && isConsolidated && consolidatedWhColumns.map((wh) => {
+                        const wb = (r.warehouse_breakdown || []).find((b) => b.warehouse_id === wh.id);
+                        const stk = wb ? wb.required_stock || 0 : 0;
+                        const arrIn = wb
+                          ? (wb.sea_arrivals_qty || 0) + (wb.air_arrivals_qty || 0) + (wb.internal_arrivals_qty || 0)
+                          : 0;
+                        const trf = wb ? wb.transfers_qty || 0 : 0;
+                        return (
+                          <td key={`stk-${wh.id}`} className="p-3 text-right font-mono bg-slate-50/40 border-x border-slate-200/50">
+                            <div className={`font-bold ${stk > 0 ? "text-slate-900" : "text-slate-400"}`}>
+                              {stk.toLocaleString()}
+                            </div>
+                            {(arrIn > 0 || trf > 0) && (
+                              <div className="text-[9px] flex items-center justify-end gap-1 mt-0.5 whitespace-nowrap">
+                                {arrIn > 0 && <span className="text-emerald-700 font-semibold">+{arrIn.toLocaleString()}</span>}
+                                {trf > 0 && <span className="text-amber-700 font-semibold">-{trf.toLocaleString()}</span>}
+                              </div>
+                            )}
+                          </td>
+                        );
+                      })}
 
                       {/* FEFO Expiry Lots */}
                       <td className="p-3">
