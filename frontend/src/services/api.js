@@ -36,14 +36,29 @@ export async function apiRequest(endpoint, method = "GET", body = null) {
 
   if (!response.ok) {
     const rawDetail = data?.detail;
-    const msg =
-      typeof rawDetail === "string"
-        ? rawDetail
-        : rawDetail?.message || JSON.stringify(rawDetail) || "API request failed";
+    let msg = "API request failed";
+    if (typeof rawDetail === "string") {
+      msg = rawDetail;
+    } else if (Array.isArray(rawDetail)) {
+      msg =
+        rawDetail
+          .map((item) => (item?.msg || "").replace(/^Value error,\s*/i, "").trim())
+          .filter(Boolean)
+          .join("; ") || "Validation error";
+    } else if (rawDetail?.message) {
+      msg = rawDetail.message;
+    } else if (rawDetail) {
+      msg = JSON.stringify(rawDetail);
+    }
+
+    if (response.status === 401 && endpoint !== "/auth/login") {
+      window.dispatchEvent(new CustomEvent("allisons:unauthorized", { detail: { message: msg } }));
+    }
+
     const err = new Error(msg);
     err.status = response.status;
     err.detail = rawDetail;
-    err.code = typeof rawDetail === "object" ? rawDetail?.code : undefined;
+    err.code = typeof rawDetail === "object" && !Array.isArray(rawDetail) ? rawDetail?.code : undefined;
     throw err;
   }
 

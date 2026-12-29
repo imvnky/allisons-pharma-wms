@@ -9,16 +9,19 @@ from app.models.entities import (
     User, Warehouse, InventorySession, DailyReconciliationRecord, Product,
     MonthlyInventoryCycle, SalesUploadLog
 )
-from app.api.v1.reconciliation import get_or_create_session
+from app.api.v1.reconciliation import get_or_create_session, sync_session_calculations
+from app.api.v1.alerts import get_latest_completed_monthly_snapshot
+from app.services.fefo_service import get_national_fefo_lots_by_product
 
 router = APIRouter(prefix="/hq", tags=["HQ Executive Oversight"])
 
 @router.get("/warehouse-status")
 def get_warehouse_status(
-    audit_date: date = date.today(),
+    audit_date: Optional[date] = None,
     current_user: User = Depends(require_permission("HQ_AUDIT_MONITOR", "VIEW")),
     db: Session = Depends(get_db)
 ):
+    audit_date = audit_date or date.today()
     warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).all()
     results = []
 
@@ -34,7 +37,8 @@ def get_warehouse_status(
         counted_skus = 0
         total_stock = 0
         total_sales = 0
-        discrepancies_count = 0
+        snap = get_latest_completed_monthly_snapshot(db, w.id)
+        discrepancies_count = len(snap["discrepancy_items"])
 
         if session:
             records = db.query(DailyReconciliationRecord).filter(DailyReconciliationRecord.session_id == session.id).all()
@@ -45,8 +49,6 @@ def get_warehouse_status(
                     counted_skus += 1
                 total_stock += live_stock
                 total_sales += r.sales_qty
-                if r.difference != 0:
-                    discrepancies_count += 1
 
         active_monthly = db.query(MonthlyInventoryCycle).filter(
             MonthlyInventoryCycle.warehouse_id == w.id,
@@ -87,7 +89,7 @@ def get_warehouse_status(
 
 @router.get("/master-inventory")
 def get_master_inventory(
-    audit_date: date = date.today(),
+    audit_date: Optional[date] = None,
     warehouse_code: Optional[str] = None, # 'ALL', 'MULEMBA', 'PALANCA', 'LOBITO'
     product_category: Optional[str] = None,
     search_query: Optional[str] = None,
@@ -95,11 +97,23 @@ def get_master_inventory(
     current_user: User = Depends(require_permission("HQ_MASTER_STOCK", "VIEW")),
     db: Session = Depends(get_db)
 ):
-    # Ensure sessions exist for today for all 3 warehouses
+    audit_date = audit_date or date.today()
+    # Ensure sessions exist for today for all active warehouses
     warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).all()
     sessions = {}
     for w in warehouses:
-        sessions[w.code] = get_or_create_session(db, w.id, audit_date)
+        sess = get_or_create_session(db, w.id, audit_date)
+        if sess and sess.status != "INVENTORY_DONE":
+            sync_session_calculations(db, sess)
+        sessions[w.code] = sess
+
+    session_ids = [s.id for s in sessions.values() if s]
+    rec_by_sess_prod = {}
+    if session_ids:
+        for rec in db.query(DailyReconciliationRecord).filter(
+            DailyReconciliationRecord.session_id.in_(session_ids)
+        ).all():
+            rec_by_sess_prod[(rec.session_id, rec.product_id)] = rec
 
     # Base products query
     prod_query = db.query(Product).filter(Product.is_active == True)
@@ -109,7 +123,9 @@ def get_master_inventory(
         prod_query = prod_query.filter(
             (Product.name.ilike(f"%{search_query}%")) | (Product.sku.ilike(f"%{search_query}%"))
         )
-    products = prod_query.all()
+    products = prod_query.order_by(Product.name.asc(), Product.sku.asc()).all()
+    national_fefo = get_national_fefo_lots_by_product(db, [w.id for w in warehouses])
+    var_maps = {w.id: get_latest_completed_monthly_snapshot(db, w.id)["variance_by_product"] for w in warehouses}
 
     master_list = []
     for p in products:
@@ -121,15 +137,12 @@ def get_master_inventory(
 
         for w in warehouses:
             sess = sessions.get(w.code)
-            rec = db.query(DailyReconciliationRecord).filter(
-                DailyReconciliationRecord.session_id == sess.id,
-                DailyReconciliationRecord.product_id == p.id
-            ).first() if sess else None
+            rec = rec_by_sess_prod.get((sess.id, p.id)) if sess else None
 
             use_phys = bool(rec and (rec.is_physical_reset or (sess and sess.status == "INVENTORY_DONE")))
             stock = (rec.physical_stock if use_phys else rec.required_stock) if rec else 0
             sales = rec.sales_qty if rec else 0
-            diff = rec.difference if rec else 0
+            diff = int(var_maps.get(w.id, {}).get(p.id, 0) or 0)
 
             if w.code == "MULEMBA":
                 mulemba_stock = stock
@@ -165,6 +178,7 @@ def get_master_inventory(
             "total_angola_stock": total_angola,
             "total_sales_today": total_sales,
             "net_difference": total_diff,
+            "expiry_lots": national_fefo.get(p.id, []),
             "status": "Optimal" if total_angola > 1000 else ("Low Stock" if total_angola > 200 else "Critical Low")
         })
 

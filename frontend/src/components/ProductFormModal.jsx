@@ -1,6 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { apiRequest } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
+import PortalSelect from "./PortalSelect";
 import { Package, Tag, X, Check, Plus, Trash2, Link2 } from "lucide-react";
 
 export const MAIN_PRODUCT_CATEGORIES = ["Medicines", "Promotional Articles"];
@@ -16,6 +18,7 @@ export default function ProductFormModal({
   onSuccess,
 }) {
   const { t } = useLanguage();
+  const { toast } = useDialog();
   const [therapeuticClasses, setTherapeuticClasses] = useState([]);
   const [unitOfMeasures, setUnitOfMeasures] = useState([]);
   const [warehouses, setWarehouses] = useState([]);
@@ -142,14 +145,14 @@ export default function ProductFormModal({
       let result;
       if (editingProduct) {
         result = await apiRequest(`/products/${editingProduct.id}`, "PUT", payload);
-        alert(
+        toast.success(
           t("products.modalAdd.updatedSuccess", `Product '${formName}' updated successfully!`, {
             name: formName,
           })
         );
       } else {
         result = await apiRequest("/products", "POST", payload);
-        alert(
+        toast.success(
           t("products.modalAdd.createdSuccess", `Product '${formName}' added to catalog!`, {
             name: formName,
           })
@@ -174,7 +177,7 @@ export default function ProductFormModal({
       onSuccess && (await onSuccess(normalizedProduct));
       onClose();
     } catch (err) {
-      alert("Error saving product: " + err.message);
+      toast.error(`${t("products.saveError", "Error saving product:")} ${err.message}`);
     } finally {
       setSaving(false);
     }
@@ -325,18 +328,14 @@ export default function ProductFormModal({
                   <label className="block text-slate-700 font-bold mb-1">
                     {t("products.modalAdd.categoryLabel", "Therapeutic Class / Category")}
                   </label>
-                  <select
+                  <PortalSelect
                     required
                     value={formTherapeuticClass}
-                    onChange={(e) => setFormTherapeuticClass(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
-                  >
-                    {therapeuticClasses.map((c) => (
-                      <option key={c} value={c}>
-                        {c}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormTherapeuticClass(val)}
+                    title={t("products.modalAdd.categoryLabel", "Therapeutic Class / Category")}
+                    options={therapeuticClasses.map((c) => ({ value: c, label: c }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium text-slate-800"
+                  />
                 </div>
               </div>
 
@@ -345,18 +344,14 @@ export default function ProductFormModal({
                   <label className="block text-slate-700 font-bold mb-1">
                     {t("products.modalAdd.uomLabel", "Unit of Measure")}
                   </label>
-                  <select
+                  <PortalSelect
                     required
                     value={formUom}
-                    onChange={(e) => setFormUom(e.target.value)}
-                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium"
-                  >
-                    {unitOfMeasures.map((u) => (
-                      <option key={u} value={u}>
-                        {u}
-                      </option>
-                    ))}
-                  </select>
+                    onChange={(val) => setFormUom(val)}
+                    title={t("products.modalAdd.uomLabel", "Unit of Measure")}
+                    options={unitOfMeasures.map((u) => ({ value: u, label: u }))}
+                    className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white text-xs font-medium text-slate-800"
+                  />
                 </div>
 
                 <div>
@@ -376,14 +371,14 @@ export default function ProductFormModal({
 
                 <div>
                   <label className="block text-slate-700 font-bold mb-1">
-                    {t("products.modalAdd.priceLabel", "Standard Price (AOA)")}
+                    {t("products.modalAdd.priceLabel", "Standard Price (USD)")}
                   </label>
                   <input
                     type="number"
                     min="0"
                     step="0.01"
                     required
-                    placeholder="e.g. 1500"
+                    placeholder="e.g. 25.00"
                     value={formUnitPrice}
                     onChange={(e) => setFormUnitPrice(e.target.value)}
                     className="w-full px-3 py-2 border border-slate-200 rounded-xl bg-white font-mono text-xs"
@@ -399,10 +394,10 @@ export default function ProductFormModal({
               <div>
                 <div className="text-slate-700 font-bold flex items-center gap-1.5">
                   <Link2 className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>Warehouse Aliases (Local POS Names / Codes)</span>
+                  <span>{t("products.aliasesSectionTitle", "Warehouse Aliases (Local POS Names / Codes)")}</span>
                 </div>
                 <div className="text-[10px] text-slate-500">
-                  Optional: Map warehouse-specific Excel/POS names to this standard product.
+                  {t("products.aliasesSectionSub", "Optional: Map warehouse-specific Excel/POS names to this standard product.")}
                 </div>
               </div>
               <button
@@ -416,7 +411,7 @@ export default function ProductFormModal({
                 className="px-2.5 py-1 rounded-lg bg-indigo-50 hover:bg-indigo-100 text-indigo-700 border border-indigo-200 text-[11px] font-bold flex items-center gap-1 cursor-pointer"
               >
                 <Plus className="w-3 h-3" />
-                <span>Add Alias</span>
+                <span>{t("products.addAliasBtn", "Add Alias")}</span>
               </button>
             </div>
 
@@ -424,25 +419,23 @@ export default function ProductFormModal({
               <div className="space-y-2 max-h-40 overflow-y-auto pr-1">
                 {formAliases.map((al, idx) => (
                   <div key={idx} className="grid grid-cols-12 gap-2 items-center bg-white p-2 rounded-lg border border-slate-200">
-                    <select
+                    <PortalSelect
                       value={al.warehouse_id}
-                      onChange={(e) =>
+                      onChange={(val) =>
                         setFormAliases((prev) =>
-                          prev.map((row, i) => (i === idx ? { ...row, warehouse_id: e.target.value } : row))
+                          prev.map((row, i) => (i === idx ? { ...row, warehouse_id: val } : row))
                         )
                       }
-                      className="col-span-4 px-2 py-1.5 border border-slate-200 rounded-lg bg-slate-50 text-[11px] font-medium"
-                    >
-                      <option value="">All Warehouses</option>
-                      {warehouses.map((w) => (
-                        <option key={w.id} value={String(w.id)}>
-                          {w.name}
-                        </option>
-                      ))}
-                    </select>
+                      title={t("roles.colScope", "Warehouse Scope")}
+                      options={[
+                        { value: "", label: t("allWarehousesConsolidated", "All Warehouses") },
+                        ...warehouses.map((w) => ({ value: String(w.id), label: w.name })),
+                      ]}
+                      className="col-span-4 px-2 py-1.5 border border-slate-200 rounded-lg bg-slate-50 text-[11px] font-medium text-slate-800"
+                    />
                     <input
                       type="text"
-                      placeholder="Warehouse Product Name"
+                      placeholder={t("products.aliasWhNamePlaceholder", "Warehouse Product Name")}
                       value={al.external_name}
                       onChange={(e) =>
                         setFormAliases((prev) =>
@@ -453,7 +446,7 @@ export default function ProductFormModal({
                     />
                     <input
                       type="text"
-                      placeholder="Code (opt.)"
+                      placeholder={t("products.aliasCodePlaceholder", "Code (opt.)")}
                       value={al.external_code}
                       onChange={(e) =>
                         setFormAliases((prev) =>
@@ -468,7 +461,7 @@ export default function ProductFormModal({
                       type="button"
                       onClick={() => setFormAliases((prev) => prev.filter((_, i) => i !== idx))}
                       className="col-span-1 p-1.5 text-rose-500 hover:bg-rose-50 rounded-lg flex justify-center cursor-pointer"
-                      title="Remove Alias"
+                      title={t("products.removeAliasTooltip", "Remove Alias")}
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>

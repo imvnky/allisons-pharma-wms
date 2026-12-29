@@ -1,6 +1,7 @@
 import React, { useState, useEffect, useMemo, useRef } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
 import { apiRequest, API_BASE_URL } from "../services/api";
 import { exportToXlsx } from "../utils/exportUtils";
 import {
@@ -31,6 +32,7 @@ function getLocalTodayIso() {
 export default function OpeningStockSetupPage() {
   const { user } = useAuth();
   const { language, t } = useLanguage();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
   const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
   const dateInputRef = useRef(null);
@@ -108,10 +110,6 @@ export default function OpeningStockSetupPage() {
       prev.map((row) => {
         if (row.product_id !== productId) return row;
         const next = { ...row };
-        if (field === "remarks") {
-          next.remarks = rawVal;
-          return next;
-        }
         const numVal = Math.max(0, parseInt(rawVal, 10) || 0);
         next.carton_qty = 0;
         next.loose_qty = 0;
@@ -128,14 +126,9 @@ export default function OpeningStockSetupPage() {
       ? `Modelo_Estoque_Inicial_${whMeta.warehouse_code}.xlsx`
       : `Opening_Stock_Template_${whMeta.warehouse_code}.xlsx`;
     const headers = isPt
-      ? ["SKU", "Nome do Produto", "Total Unidades Abertura", "Observações"]
-      : ["SKU", "Product Name", "Total Opening Units", "Remarks"];
-    const rows = items.map((it) => [
-      it.sku,
-      it.product_name,
-      it.total_units || 0,
-      it.remarks || ""
-    ]);
+      ? ["SKU", "Nome do Produto", "Total Unidades Abertura"]
+      : ["SKU", "Product Name", "Total Opening Units"];
+    const rows = items.map((it) => [it.sku, it.product_name, it.total_units || 0]);
     exportToXlsx(filename, headers, rows, whMeta.warehouse_code);
   }
 
@@ -163,31 +156,19 @@ export default function OpeningStockSetupPage() {
       const byProd = new Map();
       (data.rows || []).forEach((r) => {
         if (!r.matched_product_id) return;
-        const prev = byProd.get(r.matched_product_id);
-        if (!prev) {
-          byProd.set(r.matched_product_id, {
-            total_units: r.total_units || 0,
-            remarks: r.remarks || ""
-          });
-        } else {
-          byProd.set(r.matched_product_id, {
-            total_units: prev.total_units + (r.total_units || 0),
-            remarks: [prev.remarks, r.remarks].filter(Boolean).join("; ")
-          });
-        }
+        const prevTot = byProd.get(r.matched_product_id) || 0;
+        byProd.set(r.matched_product_id, prevTot + (r.total_units || 0));
       });
 
       setItems((prev) =>
         prev.map((row) => {
-          const m = byProd.get(row.product_id);
-          if (!m) return row;
+          if (!byProd.has(row.product_id)) return row;
           return {
             ...row,
             carton_qty: 0,
             loose_qty: 0,
             display_qty: 0,
-            total_units: m.total_units || 0,
-            remarks: m.remarks || row.remarks
+            total_units: byProd.get(row.product_id) || 0
           };
         })
       );
@@ -198,7 +179,7 @@ export default function OpeningStockSetupPage() {
         unmatched: data.unmatched_rows
       });
     } catch (err) {
-      alert((isPt ? "Erro ao carregar Excel: " : "Excel upload error: ") + err.message);
+      toast.error((isPt ? "Erro ao carregar Excel: " : "Excel upload error: ") + err.message);
     } finally {
       setUploading(false);
     }
@@ -207,15 +188,21 @@ export default function OpeningStockSetupPage() {
   async function handleSave(finalizeAndLock = false) {
     if (!selectedWhId || whMeta?.opening_stock_locked) return;
     if (!openingDate) {
-      alert(isPt ? "Selecione uma data base de abertura válida." : "Please select a valid Baseline Opening Date.");
+      toast.error(isPt ? "Selecione uma data base de abertura válida." : "Please select a valid Baseline Opening Date.");
       return;
     }
 
     if (finalizeAndLock) {
       const msg = isPt
-        ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação aplica os saldos ao Resumo Diário e Inventário Mensal e bloqueia novas edições.`
-        : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nBaselines will propagate to Daily Approx Summary and Monthly Inventory and lock against further edits.`;
-      if (!confirm(msg)) return;
+        ? `Confirmar e BLOQUEAR o Estoque Inicial para ${whMeta?.warehouse_name} (${openingDate})?\n\nEsta ação aplica os saldos ao Stock Contabilístico Diário e Inventário Mensal e bloqueia novas edições.`
+        : `Commit and LOCK Initial Opening Stock for ${whMeta?.warehouse_name} (${openingDate})?\n\nBaselines will propagate to Daily Book Stock and Monthly Inventory and lock against further edits.`;
+      const ok = await showConfirm({
+        title: isPt ? "Confirmar e Bloquear Estoque Inicial" : "Commit & Lock Initial Opening Stock",
+        message: msg,
+        tone: "warning",
+        confirmLabel: isPt ? "Confirmar e Bloquear" : "Commit & Lock",
+      });
+      if (!ok) return;
     }
 
     setSaving(true);
@@ -230,14 +217,17 @@ export default function OpeningStockSetupPage() {
           loose_qty: 0,
           display_qty: 0,
           total_units: it.total_units || 0,
-          remarks: it.remarks || ""
+          batch_number: null,
+          expiry_date: null,
+          lots: [],
+          remarks: ""
         }))
       };
       const res = await apiRequest(`/opening-stock/${selectedWhId}/save`, "POST", payload);
-      alert(res.message || "Saved!");
+      toast.success(res.message || "Saved!");
       await Promise.all([loadStatus(), loadWarehouseSheet(selectedWhId)]);
     } catch (err) {
-      alert((isPt ? "Erro ao guardar: " : "Save error: ") + err.message);
+      toast.error((isPt ? "Erro ao guardar: " : "Save error: ") + err.message);
     } finally {
       setSaving(false);
     }
@@ -247,7 +237,7 @@ export default function OpeningStockSetupPage() {
     e.preventDefault();
     const cleanReason = unlockReason.trim();
     if (cleanReason.length < 5) {
-      alert(isPt ? "Introduza um motivo válido (mínimo 5 caracteres)." : "Please enter a valid audit reason (minimum 5 characters).");
+      toast.error(isPt ? "Introduza um motivo válido (mínimo 5 caracteres)." : "Please enter a valid audit reason (minimum 5 characters).");
       return;
     }
     setUnlocking(true);
@@ -255,10 +245,10 @@ export default function OpeningStockSetupPage() {
       const res = await apiRequest(`/opening-stock/${selectedWhId}/unlock`, "POST", { reason: cleanReason });
       setUnlockModal(false);
       setUnlockReason("");
-      alert(res.message || "Unlocked.");
+      toast.success(res.message || "Unlocked.");
       await Promise.all([loadStatus(), loadWarehouseSheet(selectedWhId)]);
     } catch (err) {
-      alert((isPt ? "Erro ao desbloquear: " : "Unlock error: ") + err.message);
+      toast.error((isPt ? "Erro ao desbloquear: " : "Unlock error: ") + err.message);
     } finally {
       setUnlocking(false);
     }
@@ -303,9 +293,9 @@ export default function OpeningStockSetupPage() {
   const isLocked = Boolean(whMeta?.opening_stock_locked);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto font-sans">
+    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-4 w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2.5 flex-wrap">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -329,12 +319,12 @@ export default function OpeningStockSetupPage() {
 
       {/* Per-Warehouse Cards */}
       {loading ? (
-        <div className="bento-card p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+        <div className="shrink-0 bento-card p-8 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
           <RefreshCw className="w-4 h-4 animate-spin text-indigo-600" />
           <span>{t("common.loading", "Loading...")}</span>
         </div>
       ) : (
-        <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
+        <div className="shrink-0 grid grid-cols-1 md:grid-cols-3 gap-4">
           {(statusData?.warehouses || []).map((w) => {
             const selected = w.warehouse_id === selectedWhId;
             return (
@@ -408,8 +398,8 @@ export default function OpeningStockSetupPage() {
 
       {/* Selected Warehouse Opening Stock Grid */}
       {whMeta && (
-        <div className="bento-card overflow-hidden">
-          <div className="px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 text-xs">
+        <div className="bento-card overflow-hidden lg:flex-1 lg:min-h-0 flex flex-col">
+          <div className="shrink-0 px-4 py-3 bg-slate-900 text-white flex items-center justify-between gap-2 text-xs">
             <div className="flex items-center gap-2 font-black tracking-wide">
               <Building2 className="w-4 h-4 text-indigo-300" />
               <span>{whMeta.warehouse_name}</span>
@@ -425,7 +415,7 @@ export default function OpeningStockSetupPage() {
             )}
           </div>
           {isLocked ? (
-            <div className="p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900">
+            <div className="shrink-0 p-4 bg-emerald-50/80 border-b border-emerald-200 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-emerald-900">
               <div className="flex items-center gap-2 font-bold">
                 <CheckCircle2 className="w-4 h-4 text-emerald-600 shrink-0" />
                 <span>
@@ -459,7 +449,7 @@ export default function OpeningStockSetupPage() {
               </div>
             </div>
           ) : whMeta?.last_unlock_reason ? (
-            <div className="p-4 bg-amber-50/90 border-b border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
+            <div className="shrink-0 p-4 bg-amber-50/90 border-b border-amber-300 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs text-amber-950">
               <div className="flex items-center gap-2 font-bold">
                 <Unlock className="w-4 h-4 text-amber-700 shrink-0" />
                 <span>
@@ -474,7 +464,7 @@ export default function OpeningStockSetupPage() {
               </span>
             </div>
           ) : (
-            <div className="p-4 bg-amber-50/60 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-900 font-semibold">
+            <div className="shrink-0 p-4 bg-amber-50/60 border-b border-amber-200 flex items-center gap-2 text-xs text-amber-900 font-semibold">
               <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
               <span>
                 {t(
@@ -486,7 +476,7 @@ export default function OpeningStockSetupPage() {
           )}
 
           {/* Controls Bar */}
-          <div className="p-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
+          <div className="shrink-0 p-4 border-b border-slate-100 flex flex-col lg:flex-row lg:items-center justify-between gap-3 text-xs">
             <div className="flex flex-wrap items-center gap-3">
               <div
                 onClick={() => {
@@ -569,7 +559,7 @@ export default function OpeningStockSetupPage() {
           </div>
 
           {excelSummary && (
-            <div className="px-4 py-2.5 bg-indigo-50 border-b border-indigo-100 text-xs text-indigo-900 flex items-center justify-between">
+            <div className="shrink-0 px-4 py-2.5 bg-indigo-50 border-b border-indigo-100 text-xs text-indigo-900 flex items-center justify-between">
               <span>
                 <strong>{excelSummary.filename}:</strong> {excelSummary.matched} {t("openingStock.matchedRows", "matched")},{" "}
                 {excelSummary.unmatched} {t("openingStock.unmatchedRows", "unmatched")}
@@ -580,24 +570,48 @@ export default function OpeningStockSetupPage() {
             </div>
           )}
 
-          {/* Table */}
-          <div className="overflow-x-auto">
+          {/* Mobile & Portrait Tablet Direct-Entry Cards (< 1024px) */}
+          <div className="lg:hidden p-3 grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredItems.map((row) => (
+              <div key={`mob-os-${row.product_id}`} className="p-3.5 rounded-2xl border border-slate-200 bg-white space-y-2.5">
+                <div className="min-w-0">
+                  <div className="text-sm font-black text-slate-900 leading-snug break-words">{row.product_name}</div>
+                  <div className="text-[11px] font-mono font-bold text-indigo-700 mt-0.5">{row.sku}</div>
+                </div>
+                <div className="flex items-center justify-between gap-3 pt-2 border-t border-slate-100">
+                  <label className="text-[11px] font-bold text-slate-600">
+                    {t("openingStock.totalOpeningUnits", "Total Opening Units")}
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    disabled={isLocked}
+                    value={row.total_units}
+                    onChange={(e) => updateRowField(row.product_id, "total_units", e.target.value)}
+                    className="w-32 px-3 py-2 border border-indigo-200 rounded-xl text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30 text-sm"
+                  />
+                </div>
+              </div>
+            ))}
+          </div>
+
+          {/* Desktop Table (>= 1024px) */}
+          <div className="hidden lg:block lg:flex-1 lg:min-h-0 overflow-auto">
             <table className="w-full text-left text-xs border-collapse">
-              <thead>
+              <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                 <tr className="bg-slate-50 border-b border-slate-200 text-slate-600 font-bold uppercase tracking-wider text-[11px]">
                   <th className="py-2.5 px-4">{t("products.cols.productCode", "SKU")}</th>
-                  <th className="py-2.5 px-4 min-w-[240px]">{t("products.cols.productName", "Product Name")}</th>
-                  <th className="py-2.5 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black w-48">
+                  <th className="py-2.5 px-4 min-w-[260px]">{t("products.cols.productName", "Product Name")}</th>
+                  <th className="py-2.5 px-4 text-right bg-indigo-50/70 text-indigo-950 font-black w-52">
                     {t("openingStock.totalOpeningUnits", "Total Opening Units")}
                   </th>
-                  <th className="py-2.5 px-4 min-w-[200px]">{t("common.remarks", "Remarks")}</th>
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100">
                 {filteredItems.map((row) => (
                   <tr key={row.product_id} className="hover:bg-slate-50/60">
-                    <td className="py-2 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{row.sku}</td>
-                    <td className="py-2 px-4 font-bold text-slate-900">{row.product_name}</td>
+                    <td className="py-2.5 px-4 font-mono font-bold text-indigo-700 whitespace-nowrap">{row.sku}</td>
+                    <td className="py-2.5 px-4 font-bold text-slate-900">{row.product_name}</td>
                     <td className="py-2 px-4 text-right bg-indigo-50/30">
                       <input
                         type="number"
@@ -605,17 +619,7 @@ export default function OpeningStockSetupPage() {
                         disabled={isLocked}
                         value={row.total_units}
                         onChange={(e) => updateRowField(row.product_id, "total_units", e.target.value)}
-                        className="w-32 px-3 py-1.5 border border-indigo-200 rounded-lg text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
-                      />
-                    </td>
-                    <td className="py-2 px-4">
-                      <input
-                        type="text"
-                        disabled={isLocked}
-                        placeholder={isLocked ? "—" : t("common.remarks", "Remarks")}
-                        value={row.remarks}
-                        onChange={(e) => updateRowField(row.product_id, "remarks", e.target.value)}
-                        className="w-full px-3 py-1.5 border border-slate-200 rounded-lg bg-white disabled:bg-slate-100"
+                        className="w-36 px-3 py-1.5 border border-indigo-200 rounded-lg text-right font-mono font-black text-indigo-800 bg-white disabled:bg-slate-100 disabled:text-slate-700 focus:outline-none focus:ring-2 focus:ring-indigo-500/30"
                       />
                     </td>
                   </tr>
@@ -693,12 +697,20 @@ export default function OpeningStockSetupPage() {
                           </div>
                         )}
                         {(lg.diff.changed_items || []).map((ci) => (
-                          <div key={ci.sku} className="text-slate-700">
-                            <span className="font-bold">{ci.sku}</span> ({ci.product_name}): {ci.old_units} &rarr;{" "}
-                            <span className="font-bold">{ci.new_units}</span>{" "}
-                            <span className={ci.delta >= 0 ? "text-emerald-700" : "text-rose-700"}>
-                              ({ci.delta >= 0 ? `+${ci.delta}` : ci.delta})
+                          <div key={ci.sku} className="text-slate-700 flex flex-wrap items-center gap-2">
+                            <span>
+                              <span className="font-bold">{ci.sku}</span> ({ci.product_name}): {ci.old_units} &rarr;{" "}
+                              <span className="font-bold">{ci.new_units}</span>{" "}
+                              <span className={ci.delta >= 0 ? "text-emerald-700" : "text-rose-700"}>
+                                ({ci.delta >= 0 ? `+${ci.delta}` : ci.delta})
+                              </span>
                             </span>
+                            {ci.expiry_changed && (
+                              <span className="px-1.5 py-0.5 rounded bg-indigo-50 text-indigo-700 border border-indigo-200 text-[10px]">
+                                Expiry: {ci.old_expiry || "—"} &rarr; {ci.new_expiry || "—"}
+                                {ci.new_lots?.length > 1 ? ` (${ci.new_lots.length} lots)` : ""}
+                              </span>
+                            )}
                           </div>
                         ))}
                       </div>

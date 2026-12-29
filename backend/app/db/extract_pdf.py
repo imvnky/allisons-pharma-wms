@@ -146,7 +146,7 @@ if __name__ == "__main__":
     prods = parse_amaldina_pdf(pdf_path)
     print(f"Successfully extracted {len(prods)} products from {pdf_path}:")
     for idx, p in enumerate(prods):
-        print(f"{idx+1:2d}. [{p['sku']:18s}] {p['name']:32s} | {p['category']:30s} | Ctn: {p['units_per_carton']:4d} | Price: {p['unit_price']:8.2f} AOA")
+        print(f"{idx+1:2d}. [{p['sku']:18s}] {p['name']:32s} | {p['category']:30s} | Ctn: {p['units_per_carton']:4d} | Price: ${p['unit_price']:8.2f}")
     
     with open("backend/app/db/amaldina_products.json", "w", encoding="utf-8") as f:
         json.dump(prods, f, ensure_ascii=False, indent=2)

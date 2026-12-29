@@ -6,7 +6,7 @@ _BACKEND_DIR = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(_
 _ENV_PATH = os.path.join(_BACKEND_DIR, ".env")
 
 class Settings(BaseSettings):
-    PROJECT_NAME: str = "Amaldina • Alisons WMS"
+    PROJECT_NAME: str = "Amaldina • Alisons IMS"
     API_V1_STR: str = "/api/v1"
     SECRET_KEY: str = "allisons_pharma_secret_key_angola_2026_super_secure_jwt"
     ALGORITHM: str = "HS256"
@@ -18,6 +18,18 @@ class Settings(BaseSettings):
     POSTGRES_USER: str = "postgres"
     POSTGRES_PASSWORD: str = "admin"
     POSTGRES_DB: str = "allisons_inventory_db"
+
+    # Optional SMTP Configuration for Self-Service Temporary Password Reset
+    # Leave blank until an email provider is connected; setting these in .env enables email reset automatically.
+    SMTP_HOST: Optional[str] = None
+    SMTP_PORT: int = 587
+    SMTP_USER: Optional[str] = None
+    SMTP_PASSWORD: Optional[str] = None
+    SMTP_FROM_EMAIL: Optional[str] = None
+    SMTP_FROM_NAME: str = "Amaldina • Alisons IMS"
+    SMTP_USE_TLS: bool = True
+    SMTP_USE_SSL: bool = False
+    FRONTEND_URL: str = "https://inventory.amaldina.com"
 
     @property
     def DATABASE_URL(self) -> str:

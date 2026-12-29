@@ -141,5 +141,5 @@ def test_fefo_near_expiry_api_endpoint(client, db_session):
     item = next(it for it in data["items"] if it["batch_number"] == "BAT-API-TEST")
     assert item["remaining_units"] == 100
     assert item["urgency"] == "CRITICAL"
-    assert "value_aoa" in item
+    assert "value_usd" in item
 

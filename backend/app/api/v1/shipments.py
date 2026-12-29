@@ -12,9 +12,15 @@ from app.models.entities import (
 )
 from app.schemas.dto import (
     ShipmentArrivalCreate, ShipmentArrivalUpdate,
-    ShipmentArrivalDeleteRequest, TransferCreate
+    ShipmentArrivalDeleteRequest, TransferCreate, TransferUpdate, TransferVerifyApproveRequest,
+    normalize_month_year_expiry,
 )
 from app.api.v1.reconciliation import recalculate_record, sync_session_calculations
+from app.services.fefo_service import (
+    calculate_warehouse_fefo_state,
+    allocate_transfer_fefo_splits,
+    get_separated_arrivals_maps,
+)
 
 router = APIRouter(prefix="/shipments", tags=["Shipments & Transfers"])
 
@@ -200,16 +206,13 @@ def _validate_and_build_arrival_items(
 
         parsed_expiry = None
         if expiry_raw:
-            if isinstance(expiry_raw, date) and not isinstance(expiry_raw, datetime):
-                parsed_expiry = expiry_raw
-            else:
-                try:
-                    parsed_expiry = date.fromisoformat(str(expiry_raw)[:10])
-                except ValueError:
-                    raise HTTPException(
-                        status_code=status.HTTP_400_BAD_REQUEST,
-                        detail=f"Invalid expiry date '{expiry_raw}' for product '{prod.name}'."
-                    )
+            try:
+                parsed_expiry = normalize_month_year_expiry(expiry_raw)
+            except ValueError:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Invalid expiry date '{expiry_raw}' for product '{prod.name}'."
+                )
 
         units_per_carton = int(prod.units_per_carton or 1)
         total_cartons = int(it.get("total_cartons", 0) or 0)
@@ -285,7 +288,7 @@ def _assess_arrival_impact(db: Session, arrival: ShipmentArrival) -> Dict[str, A
 
 
 def _resync_arrival_reconciliation(db: Session, warehouse_id: int, target_dates: List[date]):
-    """Recalculates arrivals_qty, required_stock, and difference on open OR overridden sessions."""
+    """Recalculates arrivals_qty, transfers_qty, required_stock, and difference on open OR overridden sessions."""
     seen = set()
     for target_date in target_dates:
         if not target_date or target_date in seen:
@@ -303,26 +306,26 @@ def _resync_arrival_reconciliation(db: Session, warehouse_id: int, target_dates:
             sync_session_calculations(db, session)
         else:
             # Controlled override recalculation for finalized session: update arrivals_qty & math only
+            sea_map, air_map, in_trf_map = get_separated_arrivals_maps(db, warehouse_id, target_date)
             records = db.query(DailyReconciliationRecord).filter(
                 DailyReconciliationRecord.session_id == session.id
             ).all()
             for r in records:
-                arr_sum = db.query(func.coalesce(func.sum(ShipmentArrivalItem.units_received), 0)).join(ShipmentArrival).filter(
-                    ShipmentArrival.warehouse_id == warehouse_id,
-                    ShipmentArrival.received_date == target_date,
-                    ShipmentArrivalItem.product_id == r.product_id,
-                    ShipmentArrival.status == "VERIFIED",
-                    ShipmentArrival.is_deleted == False,
-                ).scalar() or 0
+                new_sea = int(sea_map.get(r.product_id, 0) or 0)
+                new_air = int(air_map.get(r.product_id, 0) or 0)
+                new_internal = int(in_trf_map.get(r.product_id, 0) or 0)
+                r.sea_arrivals_qty = new_sea
+                r.air_arrivals_qty = new_air
+                r.internal_arrivals_qty = new_internal
+                r.arrivals_qty = new_sea + new_air + new_internal
 
-                inward_trf = db.query(func.coalesce(func.sum(TransferItem.received_qty), 0)).join(Transfer).filter(
-                    Transfer.to_warehouse_id == warehouse_id,
-                    func.date(Transfer.approved_at) == target_date,
+                outward_trf = db.query(func.coalesce(func.sum(TransferItem.dispatched_qty), 0)).join(Transfer).filter(
+                    Transfer.from_warehouse_id == warehouse_id,
+                    func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) == target_date,
                     TransferItem.product_id == r.product_id,
-                    Transfer.status == "APPROVED",
                 ).scalar() or 0
+                r.transfers_qty = outward_trf
 
-                r.arrivals_qty = arr_sum + inward_trf
                 recalculate_record(r, r.product)
 
 
@@ -339,12 +342,18 @@ def get_next_shipment_number(
 @router.get("/arrivals")
 def list_arrivals(
     month: Optional[str] = Query(None, description="Optional YYYY-MM filter"),
+    warehouse_id: Optional[str] = Query(None, description="Warehouse ID or ALL for Admins"),
     current_user: User = Depends(require_permission("SHIPMENTS_ARRIVALS", "VIEW")),
     db: Session = Depends(get_db)
 ):
     query = db.query(ShipmentArrival)
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         query = query.filter(ShipmentArrival.warehouse_id == current_user.warehouse_id)
+    elif warehouse_id and str(warehouse_id).strip().upper() not in ("ALL", "0", ""):
+        try:
+            query = query.filter(ShipmentArrival.warehouse_id == int(warehouse_id))
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid warehouse_id '{warehouse_id}'")
 
     bounds = _parse_month_bounds(month)
     if bounds:
@@ -519,6 +528,7 @@ def update_arrival(
         previous_snapshot=previous_snapshot,
         new_snapshot=new_snapshot,
     ))
+    db.flush()
     db.commit()
     db.refresh(arrival)
     return {"status": "success", "arrival": _serialize_arrival(arrival), "message": f"Arrival {arrival.shipment_number} updated with forensic audit trail."}
@@ -580,6 +590,7 @@ def soft_delete_arrival(
         previous_snapshot=previous_snapshot,
         new_snapshot=new_snapshot,
     ))
+    db.flush()
     db.commit()
     db.refresh(arrival)
     return {
@@ -615,16 +626,23 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
         sku_val = i.product.sku if i.product else "GIFT"
 
         row = {
+            "id": i.id,
             "product_id": i.product_id,
             "sku": sku_val,
             "product_name": prod_name,
             "item_category": cat,
             "custom_item_name": getattr(i, "custom_item_name", None) or prod_name,
             "batch_number": i.batch_number or "BAT-GEN",
+            "expiry_date": str(i.expiry_date) if getattr(i, "expiry_date", None) else "",
             "carton_packing": packing,
             "cartons_dispatched": ctns,
+            "sent_loose_qty": getattr(i, "sent_loose_qty", 0) or 0,
             "dispatched_qty": i.dispatched_qty,
+            "received_cartons": getattr(i, "received_cartons", None),
+            "received_loose_qty": getattr(i, "received_loose_qty", None),
             "received_qty": i.received_qty,
+            "variance_units": getattr(i, "variance_units", None),
+            "verification_status": getattr(i, "verification_status", None),
         }
         if cat == "GIFT_ARTICLE":
             gift_items.append(row)
@@ -653,6 +671,10 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
         "notes": t.notes or "",
         "dispatched_at": str(t.dispatched_at),
         "approved_at": str(t.approved_at) if t.approved_at else None,
+        "verified_by_name": t.verifier.full_name if getattr(t, "verifier", None) else (t.approver.full_name if getattr(t, "approver", None) else None),
+        "verified_at": str(t.verified_at) if getattr(t, "verified_at", None) else (str(t.approved_at) if t.approved_at else None),
+        "verification_status": getattr(t, "verification_status", None) or ("MATCHED" if t.status == "APPROVED" else None),
+        "verification_notes": getattr(t, "verification_notes", None) or "",
         "medicine_cartons": med_cartons,
         "gift_cartons": gift_cartons,
         "total_cartons": med_cartons + gift_cartons,
@@ -663,17 +685,65 @@ def _serialize_transfer(t: Transfer, viewer_warehouse_id: Optional[int]) -> Dict
     }
 
 
+@router.get("/warehouse-lots")
+def get_warehouse_active_lots(
+    warehouse_id: Optional[int] = Query(None),
+    product_id: Optional[int] = Query(None),
+    exclude_transfer_id: Optional[int] = Query(None),
+    current_user: User = Depends(require_permission("TRANSFERS", "VIEW")),
+    db: Session = Depends(get_db)
+):
+    """Returns active FEFO expiry lots for the given warehouse so Create/Edit Transfer previews FEFO splits."""
+    wh_id = (
+        warehouse_id or current_user.warehouse_id
+        if current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
+        else current_user.warehouse_id
+    )
+    if not wh_id:
+        wh_id = 1
+    fefo_map = calculate_warehouse_fefo_state(
+        db,
+        wh_id,
+        include_depleted=False,
+        include_undated=False,
+        exclude_transfer_id=exclude_transfer_id,
+    )
+    if product_id is not None:
+        return {"warehouse_id": wh_id, "product_id": product_id, "lots": fefo_map.get(product_id, [])}
+    return {"warehouse_id": wh_id, "lots_by_product": fefo_map}
+
+
+def _transfer_sort_key(t: Transfer):
+    num_str = (t.transfer_number or "").strip()
+    parts = num_str.split("/")
+    if len(parts) == 2 and parts[0].strip().isdigit() and parts[1].strip().isdigit():
+        return (0, int(parts[1].strip()), int(parts[0].strip()), t.dispatched_at or datetime.min, t.id)
+    return (1, 9999, 999999, t.dispatched_at or datetime.min, t.id)
+
+
 @router.get("/transfers")
 def list_transfers(
     month: Optional[str] = Query(None, description="Optional YYYY-MM filter"),
+    warehouse_id: Optional[str] = Query(None, description="Warehouse ID or ALL for Admins"),
     current_user: User = Depends(require_permission("TRANSFERS", "VIEW")),
     db: Session = Depends(get_db)
 ):
     query = db.query(Transfer)
+    viewer_wh_id = current_user.warehouse_id
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         query = query.filter(
             (Transfer.from_warehouse_id == current_user.warehouse_id) |
             (Transfer.to_warehouse_id == current_user.warehouse_id)
+        )
+    elif warehouse_id and str(warehouse_id).strip().upper() not in ("ALL", "0", ""):
+        try:
+            wh_int = int(warehouse_id)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid warehouse_id '{warehouse_id}'")
+        viewer_wh_id = wh_int
+        query = query.filter(
+            (Transfer.from_warehouse_id == wh_int) |
+            (Transfer.to_warehouse_id == wh_int)
         )
 
     bounds = _parse_month_bounds(month)
@@ -684,8 +754,95 @@ def list_transfers(
             func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) < end_d,
         )
 
-    transfers = query.order_by(Transfer.dispatched_at.asc(), Transfer.id.asc()).all()
-    return [_serialize_transfer(t, current_user.warehouse_id) for t in transfers]
+    transfers = sorted(query.all(), key=_transfer_sort_key)
+    return [_serialize_transfer(t, viewer_wh_id) for t in transfers]
+
+
+def _populate_transfer_items(
+    db: Session,
+    transfer: Transfer,
+    from_wh_id: int,
+    raw_items: List[Dict[str, Any]],
+    allow_existing_product_ids: Optional[set] = None,
+) -> int:
+    """Validates and populates medicine (with FEFO split) and gift lines onto a Transfer."""
+    allowed_existing = allow_existing_product_ids or set()
+    added_count = 0
+    for it in raw_items:
+        cat = (it.get("item_category") or "MEDICINE").strip().upper()
+        if cat not in ("MEDICINE", "GIFT_ARTICLE"):
+            cat = "MEDICINE"
+
+        prod_id = it.get("product_id")
+        if prod_id:
+            prod = db.query(Product).filter(Product.id == prod_id).first()
+            if not prod:
+                raise HTTPException(status_code=404, detail=f"Product ID {prod_id} not found.")
+            if not prod.is_active and prod.id not in allowed_existing:
+                raise HTTPException(
+                    status_code=status.HTTP_400_BAD_REQUEST,
+                    detail=f"Product '{prod.name}' is discontinued and disabled for selection."
+                )
+            packing = int(prod.units_per_carton or it.get("carton_packing") or 1)
+            cartons = int(it.get("cartons_dispatched", 0) or 0)
+            dispatched_units = int(it.get("dispatched_qty", 0) or (cartons * packing))
+
+            exp_raw = it.get("expiry_date")
+            explicit_exp = None
+            if exp_raw:
+                try:
+                    explicit_exp = date.fromisoformat(str(exp_raw)[:10])
+                except ValueError:
+                    explicit_exp = None
+
+            if cat == "MEDICINE":
+                splits = allocate_transfer_fefo_splits(
+                    db=db,
+                    warehouse_id=from_wh_id,
+                    product=prod,
+                    requested_cartons=cartons,
+                    requested_units=dispatched_units,
+                    explicit_batch=it.get("batch_number"),
+                    explicit_expiry=explicit_exp,
+                )
+            else:
+                splits = [{
+                    "batch_number": it.get("batch_number", "BAT-DEFAULT"),
+                    "expiry_date": explicit_exp,
+                    "cartons_dispatched": cartons,
+                    "dispatched_qty": dispatched_units,
+                }]
+
+            for sp in splits:
+                transfer.items.append(TransferItem(
+                    product_id=prod.id,
+                    item_category=cat,
+                    custom_item_name=it.get("custom_item_name") or prod.name,
+                    batch_number=sp["batch_number"],
+                    expiry_date=sp["expiry_date"],
+                    carton_packing=packing,
+                    cartons_dispatched=sp["cartons_dispatched"],
+                    dispatched_qty=sp["dispatched_qty"],
+                    received_qty=None,
+                ))
+                added_count += 1
+        elif cat == "GIFT_ARTICLE":
+            gift_name = (it.get("custom_item_name") or "").strip()
+            if not gift_name:
+                continue
+            cartons = int(it.get("cartons_dispatched", 0) or 0)
+            transfer.items.append(TransferItem(
+                product_id=None,
+                item_category="GIFT_ARTICLE",
+                custom_item_name=gift_name,
+                batch_number=None,
+                carton_packing=1,
+                cartons_dispatched=cartons,
+                dispatched_qty=cartons,
+                received_qty=None,
+            ))
+            added_count += 1
+    return added_count
 
 
 @router.post("/transfers")
@@ -718,6 +875,7 @@ def create_transfer(
         to_warehouse_id=payload.to_warehouse_id,
         dispatched_by=current_user.id,
         transfer_date=trf_date,
+        dispatched_at=datetime.now(),
         lot_size=(payload.lot_size or "").strip() or None,
         driver_name=payload.driver_name,
         vehicle_plate=payload.vehicle_plate,
@@ -727,64 +885,100 @@ def create_transfer(
     db.add(transfer)
     db.flush()
 
-    for it in payload.items:
-        cat = (it.get("item_category") or "MEDICINE").strip().upper()
-        if cat not in ("MEDICINE", "GIFT_ARTICLE"):
-            cat = "MEDICINE"
+    _populate_transfer_items(db, transfer, wh_id, payload.items)
 
-        prod_id = it.get("product_id")
-        if prod_id:
-            prod = db.query(Product).filter(Product.id == prod_id).first()
-            if not prod:
-                raise HTTPException(status_code=404, detail=f"Product ID {prod_id} not found.")
-            if not prod.is_active:
-                raise HTTPException(
-                    status_code=status.HTTP_400_BAD_REQUEST,
-                    detail=f"Product '{prod.name}' is discontinued and disabled for selection."
-                )
-            packing = int(prod.units_per_carton or it.get("carton_packing") or 1)
-            cartons = int(it.get("cartons_dispatched", 0) or 0)
-            dispatched_units = int(it.get("dispatched_qty", 0) or (cartons * packing))
-            db.add(TransferItem(
-                transfer_id=transfer.id,
-                product_id=prod.id,
-                item_category=cat,
-                custom_item_name=it.get("custom_item_name") or prod.name,
-                batch_number=it.get("batch_number", "BAT-DEFAULT"),
-                carton_packing=packing,
-                cartons_dispatched=cartons,
-                dispatched_qty=dispatched_units,
-                received_qty=None,
-            ))
-        elif cat == "GIFT_ARTICLE":
-            gift_name = (it.get("custom_item_name") or "").strip()
-            if not gift_name:
-                continue
-            cartons = int(it.get("cartons_dispatched", 0) or 0)
-            db.add(TransferItem(
-                transfer_id=transfer.id,
-                product_id=None,
-                item_category="GIFT_ARTICLE",
-                custom_item_name=gift_name,
-                batch_number=None,
-                carton_packing=1,
-                cartons_dispatched=cartons,
-                dispatched_qty=cartons,
-                received_qty=None,
-            ))
-
+    db.flush()
+    _resync_arrival_reconciliation(db, wh_id, [trf_date])
     db.commit()
+    db.refresh(transfer)
     return {
         "status": "success",
         "transfer_number": trf_num,
         "transfer_id": transfer.id,
         "message": "Transfer dispatched successfully!",
+        "transfer": _serialize_transfer(transfer, wh_id),
+    }
+
+
+@router.put("/transfers/{transfer_id}")
+def update_transfer(
+    transfer_id: int,
+    payload: TransferUpdate,
+    current_user: User = Depends(require_permission("TRANSFERS", "EDIT_OWN")),
+    db: Session = Depends(get_db)
+):
+    transfer = db.query(Transfer).filter(Transfer.id == transfer_id).first()
+    if not transfer:
+        raise HTTPException(status_code=404, detail="Transfer not found")
+
+    is_super_admin = current_user.role.code == "SUPER_ADMIN"
+    is_initiating_manager = (
+        current_user.role.code == "SUPERVISOR"
+        and current_user.warehouse_id == transfer.from_warehouse_id
+    )
+    if not (is_super_admin or is_initiating_manager):
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only the initiating warehouse manager or Super Admin can edit this transfer."
+        )
+
+    if transfer.status != "IN_TRANSIT":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Transfer is already approved by the receiving warehouse and is locked against edits."
+        )
+
+    if payload.to_warehouse_id == transfer.from_warehouse_id:
+        raise HTTPException(status_code=400, detail="Source and destination warehouse cannot be the same")
+
+    if not payload.items:
+        raise HTTPException(status_code=400, detail="At least one transfer item is required.")
+
+    old_date = transfer.transfer_date
+    new_date = payload.transfer_date or old_date
+    existing_prod_ids = {i.product_id for i in transfer.items if i.product_id}
+
+    transfer.to_warehouse_id = payload.to_warehouse_id
+    transfer.transfer_date = new_date
+    transfer.lot_size = (payload.lot_size or "").strip() or None
+    if payload.driver_name is not None:
+        transfer.driver_name = payload.driver_name
+    if payload.vehicle_plate is not None:
+        transfer.vehicle_plate = payload.vehicle_plate
+    if payload.notes is not None:
+        transfer.notes = payload.notes
+
+    # Clear existing items and flush BEFORE FEFO allocation so prior quantities are freed first
+    transfer.items.clear()
+    db.flush()
+
+    added_count = _populate_transfer_items(
+        db,
+        transfer,
+        transfer.from_warehouse_id,
+        payload.items,
+        allow_existing_product_ids=existing_prod_ids,
+    )
+    if added_count == 0:
+        raise HTTPException(status_code=400, detail="At least one valid medicine or gift item is required.")
+
+    db.flush()
+    _resync_arrival_reconciliation(db, transfer.from_warehouse_id, [old_date, new_date])
+    db.commit()
+    db.refresh(transfer)
+    return {
+        "status": "success",
+        "transfer_id": transfer.id,
+        "transfer_number": transfer.transfer_number,
+        "message": f"Transfer {transfer.transfer_number} updated successfully!",
+        "transfer": _serialize_transfer(transfer, current_user.warehouse_id or transfer.from_warehouse_id),
     }
 
 
 @router.post("/transfers/{transfer_id}/approve")
 def approve_transfer(
     transfer_id: int,
+    payload: Optional[TransferVerifyApproveRequest] = Body(default=None),
     current_user: User = Depends(require_permission("TRANSFERS", "APPROVE")),
     db: Session = Depends(get_db)
 ):
@@ -799,12 +993,70 @@ def approve_transfer(
     if transfer.status == "APPROVED":
         raise HTTPException(status_code=400, detail="Transfer has already been approved")
 
-    transfer.status = "APPROVED"
-    transfer.approved_by = current_user.id
-    transfer.approved_at = func.now()
+    item_inputs = {it.item_id: it for it in (payload.items or [])} if payload and payload.items else {}
+    any_mismatch = False
 
     for item in transfer.items:
-        item.received_qty = item.dispatched_qty
+        cat = getattr(item, "item_category", None) or "MEDICINE"
+        packing = max(1, int(getattr(item, "carton_packing", 1) or 1))
+        sent_ctns = int(getattr(item, "cartons_dispatched", 0) or 0)
+        sent_loose = int(getattr(item, "sent_loose_qty", 0) or 0)
+        sent_units = int(item.dispatched_qty or 0)
+
+        if item.id in item_inputs:
+            inp = item_inputs[item.id]
+            rec_ctns = max(0, int(inp.received_cartons or 0))
+            rec_loose = max(0, int(inp.received_loose_qty or 0))
+            rec_units = (rec_ctns * packing + rec_loose) if cat == "MEDICINE" else (rec_ctns + rec_loose)
+        else:
+            rec_ctns = sent_ctns
+            rec_loose = sent_loose
+            rec_units = sent_units
+
+        variance = rec_units - sent_units
+        if variance == 0:
+            v_status = "MATCHED"
+        elif variance < 0:
+            v_status = "SHORTAGE"
+            any_mismatch = True
+        else:
+            v_status = "SURPLUS"
+            any_mismatch = True
+
+        item.received_cartons = rec_ctns
+        item.received_loose_qty = rec_loose
+        item.received_qty = rec_units
+        item.variance_units = variance
+        item.verification_status = v_status
+
+    clean_notes = (payload.verification_notes or "").strip() if payload and payload.verification_notes else ""
+    if any_mismatch and len(clean_notes) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Approver comments are required when verified received quantities do not match dispatched quantities."
+        )
+
+    now_local = datetime.now()
+    transfer.status = "APPROVED"
+    transfer.approved_by = current_user.id
+    transfer.approved_at = now_local
+    transfer.verified_by = current_user.id
+    transfer.verified_at = now_local
+    transfer.verification_status = "DISCREPANCY" if any_mismatch else "MATCHED"
+    transfer.verification_notes = clean_notes or None
+    db.flush()
+
+    _resync_arrival_reconciliation(
+        db,
+        transfer.to_warehouse_id,
+        [transfer.transfer_date, now_local.date()],
+    )
 
     db.commit()
-    return {"status": "success", "message": f"Transfer {transfer.transfer_number} approved and added to your stock!"}
+    db.refresh(transfer)
+    return {
+        "status": "success",
+        "verification_status": transfer.verification_status,
+        "message": f"Transfer {transfer.transfer_number} verified & approved ({transfer.verification_status})!",
+        "transfer": _serialize_transfer(transfer, current_user.warehouse_id),
+    }

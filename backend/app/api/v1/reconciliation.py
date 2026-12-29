@@ -1,26 +1,307 @@
-from datetime import date
-from typing import Dict
+from datetime import date, timedelta
+from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, Depends, HTTPException, status
 from starlette.requests import Request
-from sqlalchemy.orm import Session
+from sqlalchemy.orm import Session, joinedload
+from sqlalchemy.exc import IntegrityError
 from sqlalchemy import func
 from app.core.database import get_db
 from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
     User, InventorySession, DailyReconciliationRecord, Product, ProductCodeAlias,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem, Transfer, TransferItem, Warehouse,
-    SalesUploadLog, WarehouseOpeningStock
+    SalesUploadLog, WarehouseOpeningStock, DashboardTile, TileRolePermission
 )
 from app.schemas.dto import SalesUpdateRequest, RemarksUpdateRequest
 from app.api.v1.inventory_cycles import CommitSalesUploadRequest
+from app.services.fefo_service import (
+    calculate_warehouse_fefo_state,
+    get_national_fefo_lots_by_product,
+    get_separated_arrivals_maps,
+)
 
-router = APIRouter(prefix="/reconciliation", tags=["Daily Reconciliation"])
+router = APIRouter(prefix="/reconciliation", tags=["Daily Book Stock"])
+
+
+def _has_cross_wh_demand_permission(db: Session, current_user: User) -> bool:
+    """Checks DAILY_BOOK_CROSS_WH_DEMAND tile permission (Super Admin & HQ Admin always allowed)."""
+    role_code = current_user.role.code if current_user.role else ""
+    if role_code in ("SUPER_ADMIN", "HQ_ADMIN"):
+        return True
+    tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_CROSS_WH_DEMAND").first()
+    if not tile:
+        return False
+    return (
+        db.query(TileRolePermission)
+        .filter(
+            TileRolePermission.tile_id == tile.id,
+            TileRolePermission.role_id == current_user.role_id,
+        )
+        .first()
+        is not None
+    )
+
+
+def _compute_warehouse_demand_metrics(
+    db: Session,
+    warehouse_id: int,
+    target_date: date,
+    window_days: int = 30,
+) -> Dict[str, Any]:
+    """Computes trailing 30-day average daily sales velocity from uploaded DAILY sales sheets."""
+    start_window = target_date - timedelta(days=max(1, window_days) - 1)
+    uploaded_dates = sorted({
+        d[0]
+        for d in db.query(SalesUploadLog.target_date)
+        .filter(
+            SalesUploadLog.warehouse_id == warehouse_id,
+            SalesUploadLog.upload_type == "DAILY",
+            SalesUploadLog.target_date.isnot(None),
+            SalesUploadLog.target_date >= start_window,
+            SalesUploadLog.target_date <= target_date,
+        )
+        .all()
+        if d[0] is not None
+    })
+    sales_days_count = len(uploaded_dates)
+    period_sales_by_prod: Dict[int, int] = {}
+    if uploaded_dates:
+        sess_ids = [
+            s[0]
+            for s in db.query(InventorySession.id)
+            .filter(
+                InventorySession.warehouse_id == warehouse_id,
+                InventorySession.audit_date.in_(uploaded_dates),
+            )
+            .all()
+        ]
+        if sess_ids:
+            for pid, qty_sum in (
+                db.query(
+                    DailyReconciliationRecord.product_id,
+                    func.coalesce(func.sum(DailyReconciliationRecord.sales_qty), 0),
+                )
+                .filter(DailyReconciliationRecord.session_id.in_(sess_ids))
+                .group_by(DailyReconciliationRecord.product_id)
+                .all()
+            ):
+                period_sales_by_prod[pid] = int(qty_sum or 0)
+    return {
+        "sales_days_count": sales_days_count,
+        "period_sales_by_prod": period_sales_by_prod,
+    }
+
+
+def _compute_rebalance_hint(branch_entries: List[Dict[str, Any]]) -> Optional[Dict[str, Any]]:
+    """
+    Identifies clear cross-warehouse stock vs demand imbalances so managers can
+    move inventory from slow/surplus warehouses to high-demand warehouses.
+    """
+    if not branch_entries or len(branch_entries) < 2:
+        return None
+
+    def _demand_score(b: Dict[str, Any]) -> float:
+        return float(b.get("avg_daily_sales") or 0.0) or float(b.get("sales_qty") or 0)
+
+    demanding = [b for b in branch_entries if _demand_score(b) > 0]
+    if not demanding:
+        return None
+
+    # Prioritize highest demand receiver with tightest runway (or zero stock)
+    target = sorted(
+        demanding,
+        key=lambda b: (
+            b["days_remaining"] if b.get("days_remaining") is not None else (0.0 if int(b.get("required_stock") or 0) <= 0 else 999999.0),
+            -_demand_score(b),
+        ),
+    )[0]
+
+    target_runway = target.get("days_remaining")
+    target_need = (int(target.get("required_stock") or 0) <= 0) or (target_runway is not None and target_runway <= 15.0)
+
+    def _est_runway(b: Dict[str, Any]) -> Optional[float]:
+        if b.get("days_remaining") is not None:
+            return float(b["days_remaining"])
+        d_sc = _demand_score(b)
+        if d_sc > 0:
+            return round(max(0, int(b.get("required_stock") or 0)) / d_sc, 1)
+        return None
+
+    # Candidate sources with available positive stock and lower/zero demand or ample runway
+    sources = [
+        b
+        for b in branch_entries
+        if b["warehouse_id"] != target["warehouse_id"]
+        and int(b.get("required_stock") or 0) > 0
+        and (
+            _demand_score(b) == 0
+            or (_est_runway(b) is not None and _est_runway(b) >= 25.0)
+        )
+    ]
+    if not sources:
+        return {
+            "action": "HIGH_DEMAND",
+            "top_demand_warehouse_id": target["warehouse_id"],
+            "top_demand_warehouse_code": target["warehouse_code"],
+            "top_demand_warehouse_name": target["warehouse_name"],
+            "top_avg_daily_sales": target.get("avg_daily_sales", 0.0),
+            "top_days_remaining": target_runway,
+            "to_warehouse_id": target["warehouse_id"],
+            "to_warehouse_code": target["warehouse_code"],
+            "to_warehouse_name": target["warehouse_name"],
+            "to_avg_daily_sales": target.get("avg_daily_sales", 0.0),
+            "to_days_remaining": target_runway,
+        }
+
+    source = sorted(
+        sources,
+        key=lambda b: (
+            0 if _demand_score(b) == 0 else 1,
+            -int(b.get("required_stock") or 0),
+        ),
+    )[0]
+
+    return {
+        "action": "REBALANCE" if target_need else "MONITOR_DEMAND",
+        "from_warehouse_id": source["warehouse_id"],
+        "from_warehouse_code": source["warehouse_code"],
+        "from_warehouse_name": source["warehouse_name"],
+        "from_stock": int(source.get("required_stock") or 0),
+        "from_avg_daily_sales": source.get("avg_daily_sales", 0.0),
+        "to_warehouse_id": target["warehouse_id"],
+        "to_warehouse_code": target["warehouse_code"],
+        "to_warehouse_name": target["warehouse_name"],
+        "to_stock": int(target.get("required_stock") or 0),
+        "to_avg_daily_sales": target.get("avg_daily_sales", 0.0),
+        "to_days_remaining": target_runway,
+    }
+
+
+def _get_day_movements_by_product(
+    db: Session, warehouse_id: int, target_date: date
+) -> Dict[int, List[Dict[str, Any]]]:
+    """Collects verified Arrival & Transfer reference lines affecting each SKU on target_date."""
+    moves: Dict[int, List[Dict[str, Any]]] = {}
+
+    arr_rows = (
+        db.query(ShipmentArrivalItem, ShipmentArrival)
+        .join(ShipmentArrival, ShipmentArrivalItem.arrival_id == ShipmentArrival.id)
+        .filter(
+            ShipmentArrival.warehouse_id == warehouse_id,
+            ShipmentArrival.status == "VERIFIED",
+            ShipmentArrival.is_deleted == False,
+            ShipmentArrival.received_date == target_date,
+            ShipmentArrivalItem.units_received > 0,
+        )
+        .all()
+    )
+    for item_obj, arr in arr_rows:
+        atype = (arr.arrival_type or "").upper()
+        channel = "AIR" if atype == "AIR_FREIGHT" else ("INTERNAL" if atype == "LOCAL_SUPPLIER" else "SEA")
+        moves.setdefault(item_obj.product_id, []).append({
+            "kind": f"ARRIVAL_{channel}",
+            "ref": arr.shipment_number or f"ARR-{arr.id}",
+            "doc": arr.container_number or arr.tracking_bl_number or "",
+            "batch": item_obj.batch_number or "",
+            "expiry_date": str(item_obj.expiry_date) if item_obj.expiry_date else None,
+            "units": int(item_obj.units_received or 0),
+            "direction": "IN",
+        })
+
+    in_trf_rows = (
+        db.query(TransferItem, Transfer)
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
+            Transfer.to_warehouse_id == warehouse_id,
+            Transfer.status == "APPROVED",
+            TransferItem.product_id.isnot(None),
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.approved_at)) == target_date,
+        )
+        .all()
+    )
+    for it, trf in in_trf_rows:
+        qty = int(it.received_qty or it.dispatched_qty or 0)
+        if qty > 0:
+            moves.setdefault(it.product_id, []).append({
+                "kind": "TRANSFER_IN",
+                "ref": trf.transfer_number,
+                "doc": trf.from_warehouse.code if trf.from_warehouse else "",
+                "wh_name": trf.from_warehouse.name if trf.from_warehouse else "",
+                "batch": it.batch_number or "",
+                "expiry_date": str(it.expiry_date) if it.expiry_date else None,
+                "units": qty,
+                "direction": "IN",
+            })
+
+    out_trf_rows = (
+        db.query(TransferItem, Transfer)
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
+            Transfer.from_warehouse_id == warehouse_id,
+            TransferItem.product_id.isnot(None),
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) == target_date,
+        )
+        .all()
+    )
+    for it, trf in out_trf_rows:
+        qty = int(it.dispatched_qty or 0)
+        if qty > 0:
+            moves.setdefault(it.product_id, []).append({
+                "kind": "TRANSFER_OUT",
+                "ref": trf.transfer_number,
+                "doc": trf.to_warehouse.code if trf.to_warehouse else "",
+                "wh_name": trf.to_warehouse.name if trf.to_warehouse else "",
+                "batch": it.batch_number or "",
+                "expiry_date": str(it.expiry_date) if it.expiry_date else None,
+                "units": qty,
+                "direction": "OUT",
+            })
+
+    return moves
+
+
+def _require_history_permission(db: Session, current_user: User):
+    """Checks DAILY_BOOK_HISTORY tile permission (Super Admin always allowed)."""
+    if current_user.role.code == "SUPER_ADMIN":
+        return
+    tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_HISTORY").first()
+    if not tile:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Historical Daily Book Stock view requires Super Admin permission.",
+        )
+    has_perm = db.query(TileRolePermission).filter(
+        TileRolePermission.tile_id == tile.id,
+        TileRolePermission.role_id == current_user.role_id,
+    ).first()
+    if not has_perm:
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Access denied: Your role is not permitted to view Historical Daily Book Stock sheets.",
+        )
+
+
+def _serialize_sales_upload_log(log: Optional[SalesUploadLog]) -> Optional[Dict]:
+    if not log:
+        return None
+    return {
+        "id": log.id,
+        "filename": log.filename,
+        "target_date": str(log.target_date) if log.target_date else None,
+        "total_rows": int(log.total_rows or 0),
+        "matched_rows": int(log.matched_rows or 0),
+        "unmatched_rows": int(log.unmatched_rows or 0),
+        "total_units_sold": int(log.total_units_sold or 0),
+        "total_sales_amount": float(log.total_sales_amount or 0),
+        "uploaded_by": log.uploader.full_name if getattr(log, "uploader", None) else "Staff",
+        "created_at": log.created_at.strftime("%Y-%m-%d %H:%M") if log.created_at else "",
+    }
 
 def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> InventorySession:
     session = db.query(InventorySession).filter(
         InventorySession.warehouse_id == warehouse_id,
         InventorySession.audit_date == target_date
-    ).first()
+    ).order_by(InventorySession.id.asc()).first()
 
     if not session:
         session = InventorySession(
@@ -31,14 +312,28 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
         db.add(session)
         db.flush()
 
-        # Seed all active products into this session
-        products = db.query(Product).filter(Product.is_active == True).all()
+        # Seed all active products into this session in deterministic A-Z order
+        products = (
+            db.query(Product)
+            .filter(Product.is_active == True)
+            .order_by(func.lower(Product.name).asc(), Product.sku.asc())
+            .all()
+        )
         
         # Check previous day closing stock for continuity
         prev_session = db.query(InventorySession).filter(
             InventorySession.warehouse_id == warehouse_id,
             InventorySession.audit_date < target_date
         ).order_by(InventorySession.audit_date.desc()).first()
+
+        prev_records_map: Dict[int, DailyReconciliationRecord] = {}
+        if prev_session:
+            prev_records_map = {
+                pr.product_id: pr
+                for pr in db.query(DailyReconciliationRecord).filter(
+                    DailyReconciliationRecord.session_id == prev_session.id
+                ).all()
+            }
 
         wh_obj = db.query(Warehouse).filter(Warehouse.id == warehouse_id).first()
         locked_opening_map = {}
@@ -53,12 +348,7 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
             }
 
         for p in products:
-            prev_record = None
-            if prev_session:
-                prev_record = db.query(DailyReconciliationRecord).filter(
-                    DailyReconciliationRecord.session_id == prev_session.id,
-                    DailyReconciliationRecord.product_id == p.id
-                ).first()
+            prev_record = prev_records_map.get(p.id)
 
             if prev_record:
                 has_physical_counts = bool(
@@ -85,6 +375,9 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
                 product_id=p.id,
                 opening_stock=opening,
                 arrivals_qty=0,
+                sea_arrivals_qty=0,
+                air_arrivals_qty=0,
+                internal_arrivals_qty=0,
                 transfers_qty=0,
                 sales_qty=0,
                 carton_count=0,
@@ -96,7 +389,17 @@ def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> 
                 remarks=""
             )
             db.add(record)
-        db.commit()
+        try:
+            db.commit()
+        except IntegrityError:
+            db.rollback()
+            existing = db.query(InventorySession).filter(
+                InventorySession.warehouse_id == warehouse_id,
+                InventorySession.audit_date == target_date
+            ).first()
+            if existing:
+                return existing
+            raise
 
     return session
 
@@ -106,103 +409,426 @@ def recalculate_record(record: DailyReconciliationRecord, product: Product):
     record.difference = record.physical_stock - record.required_stock
 
 def sync_session_calculations(db: Session, session: InventorySession):
-    """Safely updates record columns from active counts, arrivals, and transfers."""
+    """Safely updates record columns from active counts, arrivals, and transfers in bulk queries."""
     if session.status == "INVENTORY_DONE":
         # Finalized records are immutable and must not be overwritten
         return
 
-    records = db.query(DailyReconciliationRecord).filter(
-        DailyReconciliationRecord.session_id == session.id
-    ).all()
+    records = (
+        db.query(DailyReconciliationRecord)
+        .options(joinedload(DailyReconciliationRecord.product))
+        .filter(DailyReconciliationRecord.session_id == session.id)
+        .all()
+    )
+    if not records:
+        return
 
     wh_id = session.warehouse_id
     target_date = session.audit_date
 
-    for r in records:
-        # 1. Carton counts
-        carton_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-            PhysicalCount.session_id == session.id,
-            PhysicalCount.product_id == r.product_id,
-            PhysicalCount.count_type == "CARTON"
-        ).scalar() or 0
-        r.carton_count = carton_sum
+    # Bulk physical counts for this session
+    carton_map = dict(
+        db.query(PhysicalCount.product_id, func.coalesce(func.sum(PhysicalCount.quantity), 0))
+        .filter(PhysicalCount.session_id == session.id, PhysicalCount.count_type == "CARTON")
+        .group_by(PhysicalCount.product_id)
+        .all()
+    )
+    loose_map = dict(
+        db.query(PhysicalCount.product_id, func.coalesce(func.sum(PhysicalCount.quantity), 0))
+        .filter(PhysicalCount.session_id == session.id, PhysicalCount.count_type == "LOOSE")
+        .group_by(PhysicalCount.product_id)
+        .all()
+    )
+    display_map: Dict[int, int] = {}
+    for pid, qty in (
+        db.query(PhysicalCount.product_id, PhysicalCount.quantity)
+        .filter(PhysicalCount.session_id == session.id, PhysicalCount.count_type == "DISPLAY")
+        .order_by(PhysicalCount.created_at.asc(), PhysicalCount.id.asc())
+        .all()
+    ):
+        display_map[pid] = int(qty or 0)
 
-        # 2. Loose counts
-        loose_sum = db.query(func.sum(PhysicalCount.quantity)).filter(
-            PhysicalCount.session_id == session.id,
-            PhysicalCount.product_id == r.product_id,
-            PhysicalCount.count_type == "LOOSE"
-        ).scalar() or 0
-        r.loose_count = loose_sum
+    # Bulk verified inward arrivals separated by Sea / Air / Internal Transfer
+    sea_map, air_map, in_trf_map = get_separated_arrivals_maps(db, wh_id, target_date)
 
-        # 3. Display count (latest verified count for today)
-        display_entry = db.query(PhysicalCount).filter(
-            PhysicalCount.session_id == session.id,
-            PhysicalCount.product_id == r.product_id,
-            PhysicalCount.count_type == "DISPLAY"
-        ).order_by(PhysicalCount.created_at.desc()).first()
-        if display_entry:
-            r.display_count = display_entry.quantity
-
-        # 4. Inward Arrivals (Verified Sea + Local Deliveries, excluding soft-deleted)
-        arr_sum = db.query(func.sum(ShipmentArrivalItem.units_received)).join(ShipmentArrival).filter(
-            ShipmentArrival.warehouse_id == wh_id,
-            ShipmentArrival.received_date == target_date,
-            ShipmentArrivalItem.product_id == r.product_id,
-            ShipmentArrival.status == "VERIFIED",
-            ShipmentArrival.is_deleted == False
-        ).scalar() or 0
-
-        # Inward inter-warehouse transfers approved
-        inward_trf = db.query(func.sum(TransferItem.received_qty)).join(Transfer).filter(
-            Transfer.to_warehouse_id == wh_id,
-            func.date(Transfer.approved_at) == target_date,
-            TransferItem.product_id == r.product_id,
-            Transfer.status == "APPROVED"
-        ).scalar() or 0
-        r.arrivals_qty = arr_sum + inward_trf
-
-        # 5. Outward transfers dispatched today
-        outward_trf = db.query(func.sum(TransferItem.dispatched_qty)).join(Transfer).filter(
+    # Bulk outward transfers
+    out_trf_map = dict(
+        db.query(TransferItem.product_id, func.coalesce(func.sum(TransferItem.dispatched_qty), 0))
+        .join(Transfer, TransferItem.transfer_id == Transfer.id)
+        .filter(
             Transfer.from_warehouse_id == wh_id,
-            func.date(Transfer.dispatched_at) == target_date,
-            TransferItem.product_id == r.product_id
-        ).scalar() or 0
-        r.transfers_qty = outward_trf
+            func.coalesce(Transfer.transfer_date, func.date(Transfer.dispatched_at)) == target_date,
+            TransferItem.product_id.isnot(None),
+        )
+        .group_by(TransferItem.product_id)
+        .all()
+    )
 
-        # Recalculate financial and physical difference
+    changed = False
+    for r in records:
+        pid = r.product_id
+        new_carton = int(carton_map.get(pid, 0) or 0)
+        new_loose = int(loose_map.get(pid, 0) or 0)
+        new_display = int(display_map[pid]) if pid in display_map else r.display_count
+        new_sea = int(sea_map.get(pid, 0) or 0)
+        new_air = int(air_map.get(pid, 0) or 0)
+        new_internal = int(in_trf_map.get(pid, 0) or 0)
+        new_arr = new_sea + new_air + new_internal
+        new_trf = int(out_trf_map.get(pid, 0) or 0)
+
+        prev_tuple = (
+            r.carton_count, r.loose_count, r.display_count,
+            r.arrivals_qty, getattr(r, "sea_arrivals_qty", 0), getattr(r, "air_arrivals_qty", 0),
+            getattr(r, "internal_arrivals_qty", 0), r.transfers_qty,
+            r.required_stock, r.physical_stock, r.difference,
+        )
+        r.carton_count = new_carton
+        r.loose_count = new_loose
+        r.display_count = new_display
+        r.sea_arrivals_qty = new_sea
+        r.air_arrivals_qty = new_air
+        r.internal_arrivals_qty = new_internal
+        r.arrivals_qty = new_arr
+        r.transfers_qty = new_trf
         recalculate_record(r, r.product)
+        next_tuple = (
+            r.carton_count, r.loose_count, r.display_count,
+            r.arrivals_qty, r.sea_arrivals_qty, r.air_arrivals_qty,
+            r.internal_arrivals_qty, r.transfers_qty,
+            r.required_stock, r.physical_stock, r.difference,
+        )
+        if prev_tuple != next_tuple:
+            changed = True
 
-    db.commit()
+    if changed:
+        db.commit()
 
 @router.get("/sheet")
 def get_daily_sheet(
-    target_date: date = date.today(),
-    warehouse_id: int = None,
+    target_date: Optional[date] = None,
+    warehouse_id: Optional[str] = None,
+    history_mode: bool = False,
+    include_details: bool = False,
     current_user: User = Depends(require_permission("RECONCILIATION", "VIEW")),
     db: Session = Depends(get_db)
 ):
-    # Determine warehouse
-    wh_id = warehouse_id if (current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id) else current_user.warehouse_id
-    if not wh_id:
-        # Default to Mulemba if HQ user didn't specify
-        first_wh = db.query(Warehouse).first()
-        wh_id = first_wh.id
+    target_date = target_date or date.today()
+    today_date = date.today()
+    is_admin = current_user.role.code in ["SUPER_ADMIN", "HQ_ADMIN"]
+    include_details = bool(include_details and is_admin)
+    can_cross_wh_demand = _has_cross_wh_demand_permission(db, current_user) if is_admin else False
+    if history_mode or (target_date != today_date and current_user.role.code != "SUPER_ADMIN"):
+        _require_history_permission(db, current_user)
+    is_readonly_history = bool(history_mode)
+    raw_wh = str(warehouse_id or "").strip().upper()
 
-    session = get_or_create_session(db, wh_id, target_date)
+    if is_admin and raw_wh == "ALL":
+        warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).all()
+        wh_ids = [w.id for w in warehouses]
+        agg: Dict[int, Dict] = {}
+        daily_sales_logs = []
+        demand_by_wh: Dict[int, Dict[str, Any]] = {}
+        fefo_by_wh: Dict[int, Dict[int, List[Dict[str, Any]]]] = {}
+        if include_details:
+            for w in warehouses:
+                demand_by_wh[w.id] = _compute_warehouse_demand_metrics(db, w.id, target_date)
+                fefo_by_wh[w.id] = calculate_warehouse_fefo_state(
+                    db, w.id, as_of_date=target_date, include_depleted=False, include_undated=False
+                )
+
+        for w in warehouses:
+            if is_readonly_history and target_date < today_date:
+                sess = db.query(InventorySession).filter(
+                    InventorySession.warehouse_id == w.id,
+                    InventorySession.audit_date == target_date,
+                ).order_by(InventorySession.id.asc()).first()
+            else:
+                sess = get_or_create_session(db, w.id, target_date)
+
+            w_log = (
+                db.query(SalesUploadLog)
+                .filter(
+                    SalesUploadLog.warehouse_id == w.id,
+                    SalesUploadLog.upload_type == "DAILY",
+                    SalesUploadLog.target_date == target_date,
+                )
+                .order_by(SalesUploadLog.id.desc())
+                .first()
+            )
+            daily_sales_logs.append({
+                "warehouse_id": w.id,
+                "warehouse_code": w.code,
+                "warehouse_name": w.name,
+                "uploaded": w_log is not None,
+                "log": _serialize_sales_upload_log(w_log),
+            })
+
+            if not sess:
+                continue
+            if sess.status != "INVENTORY_DONE":
+                sync_session_calculations(db, sess)
+            recs = (
+                db.query(DailyReconciliationRecord)
+                .options(joinedload(DailyReconciliationRecord.product))
+                .filter(DailyReconciliationRecord.session_id == sess.id)
+                .all()
+            )
+            dm = demand_by_wh.get(w.id, {})
+            s_days = int(dm.get("sales_days_count") or 0)
+            p_sales_map = dm.get("period_sales_by_prod") or {}
+
+            for r in recs:
+                p = r.product
+                row = agg.setdefault(r.product_id, {
+                    "record_id": f"ALL-{r.product_id}",
+                    "product_id": p.id,
+                    "sku": p.sku,
+                    "product_name": p.name,
+                    "category": p.category,
+                    "units_per_carton": p.units_per_carton,
+                    "unit_price": float(p.unit_price or 0),
+                    "opening_stock": 0,
+                    "arrivals_qty": 0,
+                    "sea_arrivals_qty": 0,
+                    "air_arrivals_qty": 0,
+                    "internal_arrivals_qty": 0,
+                    "transfers_qty": 0,
+                    "sales_qty": 0,
+                    "carton_count": 0,
+                    "loose_count": 0,
+                    "display_count": 0,
+                    "required_stock": 0,
+                    "physical_stock": 0,
+                    "difference": 0,
+                    "remarks": "",
+                    "warehouse_breakdown": [],
+                })
+                row["opening_stock"] += int(r.opening_stock or 0)
+                row["arrivals_qty"] += int(r.arrivals_qty or 0)
+                row["sea_arrivals_qty"] += int(getattr(r, "sea_arrivals_qty", 0) or 0)
+                row["air_arrivals_qty"] += int(getattr(r, "air_arrivals_qty", 0) or 0)
+                row["internal_arrivals_qty"] += int(getattr(r, "internal_arrivals_qty", 0) or 0)
+                row["transfers_qty"] += int(r.transfers_qty or 0)
+                row["sales_qty"] += int(r.sales_qty or 0)
+                row["carton_count"] += int(r.carton_count or 0)
+                row["loose_count"] += int(r.loose_count or 0)
+                row["display_count"] += int(r.display_count or 0)
+                row["required_stock"] += int(r.required_stock or 0)
+                row["physical_stock"] += int(r.physical_stock or 0)
+                row["difference"] += int(r.difference or 0)
+
+                if include_details:
+                    req_v = int(r.required_stock or 0)
+                    tot_p_sales = int(p_sales_map.get(p.id, 0) or 0)
+                    avg_d = round(tot_p_sales / s_days, 2) if s_days > 0 else 0.0
+                    d_left = round(max(0, req_v) / avg_d, 1) if avg_d > 0 else None
+                    row["warehouse_breakdown"].append({
+                        "warehouse_id": w.id,
+                        "warehouse_code": w.code,
+                        "warehouse_name": w.name,
+                        "opening_stock": int(r.opening_stock or 0),
+                        "sea_arrivals_qty": int(getattr(r, "sea_arrivals_qty", 0) or 0),
+                        "air_arrivals_qty": int(getattr(r, "air_arrivals_qty", 0) or 0),
+                        "internal_arrivals_qty": int(getattr(r, "internal_arrivals_qty", 0) or 0),
+                        "transfers_qty": int(r.transfers_qty or 0),
+                        "sales_qty": int(r.sales_qty or 0),
+                        "required_stock": req_v,
+                        "period_sales_total": tot_p_sales,
+                        "sales_days_count": s_days,
+                        "avg_daily_sales": avg_d,
+                        "days_remaining": d_left,
+                        "expiry_lots": fefo_by_wh.get(w.id, {}).get(p.id, []),
+                    })
+
+        national_fefo = get_national_fefo_lots_by_product(db, wh_ids) if wh_ids else {}
+        result = sorted(agg.values(), key=lambda x: ((x.get("product_name") or "").lower(), x.get("sku") or ""))
+        for row in result:
+            row["expiry_lots"] = national_fefo.get(row["product_id"], [])
+            if include_details and row.get("warehouse_breakdown"):
+                brs = row["warehouse_breakdown"]
+                tot_avg = round(sum(b["avg_daily_sales"] for b in brs), 2)
+                tot_period = sum(b["period_sales_total"] for b in brs)
+                max_days = max((b["sales_days_count"] for b in brs), default=0)
+                rem_u = max(0, int(row["required_stock"] or 0))
+                row["avg_daily_sales"] = tot_avg
+                row["period_sales_total"] = tot_period
+                row["sales_days_count"] = max_days
+                row["days_remaining"] = round(rem_u / tot_avg, 1) if tot_avg > 0 else None
+                row["rebalance_hint"] = _compute_rebalance_hint(brs)
+
+        return {
+            "is_consolidated": True,
+            "is_history_mode": is_readonly_history,
+            "can_view_cross_warehouse_demand": can_cross_wh_demand,
+            "daily_sales_uploaded": any(x["uploaded"] for x in daily_sales_logs),
+            "daily_sales_logs": daily_sales_logs,
+            "session": {
+                "id": None,
+                "warehouse_id": "ALL",
+                "warehouse_name": "All Warehouses (Consolidated)",
+                "audit_date": str(target_date),
+                "status": "CONSOLIDATED_READONLY",
+                "finalized_at": None,
+                "monthly_reset_cycle": None,
+                "monthly_reset_date": None,
+                "monthly_reset_mode": None,
+            },
+            "records": result,
+        }
+
+    # Single-warehouse resolution
+    wh_id = None
+    if is_admin and raw_wh and raw_wh != "ALL":
+        try:
+            wh_id = int(raw_wh)
+        except ValueError:
+            raise HTTPException(status_code=400, detail=f"Invalid warehouse_id '{warehouse_id}'")
+    else:
+        wh_id = current_user.warehouse_id
+
+    if not wh_id:
+        first_wh = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).first()
+        wh_id = first_wh.id if first_wh else 1
+
+    wh_obj = db.query(Warehouse).filter(Warehouse.id == wh_id).first()
+    daily_log = (
+        db.query(SalesUploadLog)
+        .filter(
+            SalesUploadLog.warehouse_id == wh_id,
+            SalesUploadLog.upload_type == "DAILY",
+            SalesUploadLog.target_date == target_date,
+        )
+        .order_by(SalesUploadLog.id.desc())
+        .first()
+    )
+
+    if is_readonly_history and target_date < today_date:
+        session = db.query(InventorySession).filter(
+            InventorySession.warehouse_id == wh_id,
+            InventorySession.audit_date == target_date,
+        ).order_by(InventorySession.id.asc()).first()
+        if not session:
+            return {
+                "is_history_mode": True,
+                "can_view_cross_warehouse_demand": can_cross_wh_demand,
+                "daily_sales_uploaded": daily_log is not None,
+                "daily_sales_log": _serialize_sales_upload_log(daily_log),
+                "session": {
+                    "id": None,
+                    "warehouse_id": wh_id,
+                    "warehouse_name": wh_obj.name if wh_obj else f"Warehouse {wh_id}",
+                    "audit_date": str(target_date),
+                    "status": "NO_RECORD",
+                    "finalized_at": None,
+                    "monthly_reset_cycle": None,
+                    "monthly_reset_date": None,
+                    "monthly_reset_mode": None,
+                },
+                "records": [],
+            }
+    else:
+        session = get_or_create_session(db, wh_id, target_date)
     
     # Sync calculations if session is still open
     if session.status != "INVENTORY_DONE":
         sync_session_calculations(db, session)
 
-    records = db.query(DailyReconciliationRecord).filter(
-        DailyReconciliationRecord.session_id == session.id
-    ).all()
+    records = (
+        db.query(DailyReconciliationRecord)
+        .options(joinedload(DailyReconciliationRecord.product))
+        .join(Product, DailyReconciliationRecord.product_id == Product.id)
+        .filter(DailyReconciliationRecord.session_id == session.id)
+        .order_by(func.lower(Product.name).asc(), Product.sku.asc())
+        .all()
+    )
 
-    # Format result for the 13 columns
+    needs_arr_split = any(
+        (r.arrivals_qty or 0) > 0
+        and (getattr(r, "sea_arrivals_qty", 0) or 0) == 0
+        and (getattr(r, "air_arrivals_qty", 0) or 0) == 0
+        and (getattr(r, "internal_arrivals_qty", 0) or 0) == 0
+        for r in records
+    )
+    legacy_sea, legacy_air, legacy_in = (
+        get_separated_arrivals_maps(db, wh_id, target_date)
+        if needs_arr_split
+        else ({}, {}, {})
+    )
+
+    fefo_map = calculate_warehouse_fefo_state(
+        db, wh_id, as_of_date=target_date, include_depleted=False, include_undated=False
+    )
+
+    single_demand = _compute_warehouse_demand_metrics(db, wh_id, target_date) if include_details else {}
+    day_moves_map = _get_day_movements_by_product(db, wh_id, target_date) if include_details else {}
+
+    # Cross-warehouse demand comparison (permission-gated via DAILY_BOOK_CROSS_WH_DEMAND)
+    cross_wh_rows_by_prod: Dict[int, List[Dict[str, Any]]] = {}
+    if include_details and can_cross_wh_demand:
+        all_whs = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).all()
+        for cw in all_whs:
+            cw_dm = single_demand if cw.id == wh_id else _compute_warehouse_demand_metrics(db, cw.id, target_date)
+            cw_days = int(cw_dm.get("sales_days_count") or 0)
+            cw_p_map = cw_dm.get("period_sales_by_prod") or {}
+            if cw.id == wh_id:
+                cw_recs = records
+            else:
+                cw_sess = (
+                    db.query(InventorySession)
+                    .filter(InventorySession.warehouse_id == cw.id, InventorySession.audit_date == target_date)
+                    .order_by(InventorySession.id.asc())
+                    .first()
+                )
+                if not cw_sess and not is_readonly_history:
+                    cw_sess = get_or_create_session(db, cw.id, target_date)
+                if cw_sess and cw_sess.status != "INVENTORY_DONE":
+                    sync_session_calculations(db, cw_sess)
+                cw_recs = (
+                    db.query(DailyReconciliationRecord)
+                    .filter(DailyReconciliationRecord.session_id == cw_sess.id)
+                    .all()
+                    if cw_sess
+                    else []
+                )
+            for cr in cw_recs:
+                creq = int(cr.required_stock or 0)
+                ctot_s = int(cw_p_map.get(cr.product_id, 0) or 0)
+                cavg = round(ctot_s / cw_days, 2) if cw_days > 0 else 0.0
+                cdays = round(max(0, creq) / cavg, 1) if cavg > 0 else None
+                cross_wh_rows_by_prod.setdefault(cr.product_id, []).append({
+                    "warehouse_id": cw.id,
+                    "warehouse_code": cw.code,
+                    "warehouse_name": cw.name,
+                    "is_current": cw.id == wh_id,
+                    "opening_stock": int(cr.opening_stock or 0),
+                    "sea_arrivals_qty": int(getattr(cr, "sea_arrivals_qty", 0) or 0),
+                    "air_arrivals_qty": int(getattr(cr, "air_arrivals_qty", 0) or 0),
+                    "internal_arrivals_qty": int(getattr(cr, "internal_arrivals_qty", 0) or 0),
+                    "arrivals_qty": int(cr.arrivals_qty or 0),
+                    "transfers_qty": int(cr.transfers_qty or 0),
+                    "required_stock": creq,
+                    "sales_qty": int(cr.sales_qty or 0),
+                    "period_sales_total": ctot_s,
+                    "sales_days_count": cw_days,
+                    "avg_daily_sales": cavg,
+                    "days_remaining": cdays,
+                })
+
+    s_days_cur = int(single_demand.get("sales_days_count") or 0)
+    p_sales_cur = single_demand.get("period_sales_by_prod") or {}
+
+    # Format result for ledger columns + quantity-wise FEFO expiry lots
     result = []
     for r in records:
-        result.append({
+        sea_v = getattr(r, "sea_arrivals_qty", 0) or 0
+        air_v = getattr(r, "air_arrivals_qty", 0) or 0
+        in_v = getattr(r, "internal_arrivals_qty", 0) or 0
+        if (r.arrivals_qty or 0) > 0 and sea_v == 0 and air_v == 0 and in_v == 0:
+            sea_v = int(legacy_sea.get(r.product_id, 0) or 0)
+            air_v = int(legacy_air.get(r.product_id, 0) or 0)
+            in_v = int(legacy_in.get(r.product_id, 0) or 0)
+
+        entry = {
             "record_id": r.id,
             "product_id": r.product.id,
             "sku": r.product.sku,
@@ -212,6 +838,9 @@ def get_daily_sheet(
             "unit_price": float(r.product.unit_price or 0),
             "opening_stock": r.opening_stock,
             "arrivals_qty": r.arrivals_qty,
+            "sea_arrivals_qty": sea_v,
+            "air_arrivals_qty": air_v,
+            "internal_arrivals_qty": in_v,
             "transfers_qty": r.transfers_qty,
             "sales_qty": r.sales_qty,
             "carton_count": r.carton_count,
@@ -220,17 +849,74 @@ def get_daily_sheet(
             "required_stock": r.required_stock,
             "physical_stock": r.physical_stock,
             "difference": r.difference,
-            "remarks": r.remarks or ""
-        })
+            "remarks": r.remarks or "",
+            "expiry_lots": fefo_map.get(r.product.id, []),
+        }
+        if include_details:
+            tot_ps = int(p_sales_cur.get(r.product.id, 0) or 0)
+            avg_d = round(tot_ps / s_days_cur, 2) if s_days_cur > 0 else 0.0
+            d_left = round(max(0, int(r.required_stock or 0)) / avg_d, 1) if avg_d > 0 else None
+            entry["period_sales_total"] = tot_ps
+            entry["sales_days_count"] = s_days_cur
+            entry["avg_daily_sales"] = avg_d
+            entry["days_remaining"] = d_left
+            entry["day_movements"] = day_moves_map.get(r.product.id, [])
+            if can_cross_wh_demand:
+                c_list = cross_wh_rows_by_prod.get(r.product.id, [])
+                entry["cross_warehouse_comparison"] = c_list
+                entry["rebalance_hint"] = _compute_rebalance_hint(c_list)
+        result.append(entry)
+
+    result.sort(key=lambda x: ((x.get("product_name") or "").lower(), x.get("sku") or ""))
+
+    # Detect whether this session or its immediately preceding session carries a Monthly Closing reset baseline
+    is_direct_reset = bool(session.audit_cycle_number) and any(
+        getattr(r, "is_physical_reset", False) for r in records
+    )
+    monthly_reset_cycle = session.audit_cycle_number if is_direct_reset else None
+    monthly_reset_date = str(session.audit_date) if is_direct_reset else None
+    monthly_reset_mode = "RESET_DAY" if is_direct_reset else None
+
+    if not monthly_reset_cycle:
+        prev_sess = (
+            db.query(InventorySession)
+            .filter(
+                InventorySession.warehouse_id == wh_id,
+                InventorySession.audit_date < target_date,
+            )
+            .order_by(InventorySession.audit_date.desc(), InventorySession.id.desc())
+            .first()
+        )
+        if prev_sess and prev_sess.audit_cycle_number:
+            prev_has_reset = (
+                db.query(DailyReconciliationRecord.id)
+                .filter(
+                    DailyReconciliationRecord.session_id == prev_sess.id,
+                    DailyReconciliationRecord.is_physical_reset == True,
+                )
+                .first()
+                is not None
+            )
+            if prev_has_reset:
+                monthly_reset_cycle = prev_sess.audit_cycle_number
+                monthly_reset_date = str(prev_sess.audit_date)
+                monthly_reset_mode = "CARRIED_OPENING"
 
     return {
+        "is_history_mode": is_readonly_history,
+        "can_view_cross_warehouse_demand": can_cross_wh_demand,
+        "daily_sales_uploaded": daily_log is not None,
+        "daily_sales_log": _serialize_sales_upload_log(daily_log),
         "session": {
             "id": session.id,
             "warehouse_id": session.warehouse_id,
             "warehouse_name": session.warehouse.name,
             "audit_date": str(session.audit_date),
             "status": session.status,
-            "finalized_at": session.finalized_at
+            "finalized_at": session.finalized_at,
+            "monthly_reset_cycle": monthly_reset_cycle,
+            "monthly_reset_date": monthly_reset_date,
+            "monthly_reset_mode": monthly_reset_mode,
         },
         "records": result
     }
@@ -247,6 +933,27 @@ def commit_daily_sales_excel(
 ):
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id != current_user.warehouse_id:
         raise HTTPException(status_code=403, detail="Cannot upload daily sales for another warehouse.")
+
+    if current_user.role.code != "SUPER_ADMIN":
+        if target_date != date.today():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Daily sales can only be uploaded for today's date. Only Super Admin can upload past-date sales."
+            )
+        existing_upload = (
+            db.query(SalesUploadLog.id)
+            .filter(
+                SalesUploadLog.warehouse_id == warehouse_id,
+                SalesUploadLog.upload_type == "DAILY",
+                SalesUploadLog.target_date == target_date,
+            )
+            .first()
+        )
+        if existing_upload:
+            raise HTTPException(
+                status_code=status.HTTP_409_CONFLICT,
+                detail="Today's daily sales Excel has already been uploaded. Re-uploading is restricted to Super Admin."
+            )
 
     session = get_or_create_session(db, warehouse_id, target_date)
     if session.status == "INVENTORY_DONE":
@@ -365,7 +1072,13 @@ def update_sales(
             detail="Cannot update sales: Today's inventory session has already been finalized and locked."
         )
 
-    # Check warehouse scoping
+    # Check warehouse scoping and today-only edit restriction for non-SuperAdmin
+    if current_user.role.code != "SUPER_ADMIN":
+        if record.session.audit_date != date.today():
+            raise HTTPException(
+                status_code=status.HTTP_403_FORBIDDEN,
+                detail="Only Super Admin can modify daily sales for past or future dates."
+            )
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"]:
         if record.session.warehouse_id != current_user.warehouse_id:
             raise HTTPException(status_code=403, detail="Cannot edit records of another warehouse")

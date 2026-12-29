@@ -6,7 +6,8 @@ from app.core.security import hash_password
 from app.models.entities import (
     Warehouse, Role, User, DashboardTile, TileRolePermission,
     TileSubPermission, RoleSubPermission, LookupType, LookupValue, Product,
-    WarehouseOpeningStock, WarehouseOpeningStockAuditLog
+    WarehouseOpeningStock, WarehouseOpeningStockAuditLog, WarehouseOpeningStockLot,
+    MonthlyInventoryRectificationLog, SystemSetting, NotificationRule
 )
 
 def run_migrations():
@@ -17,8 +18,8 @@ def run_migrations():
         print(f"[Table Create Notice] {e}")
 
     try:
-        with engine.connect() as conn:
-            if engine.dialect.name == "postgresql":
+        if engine.dialect.name == "postgresql":
+            with engine.begin() as conn:
                 conn.execute(text("""
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS shipment_number VARCHAR(50);
                     ALTER TABLE shipment_arrivals ADD COLUMN IF NOT EXISTS invoice_number VARCHAR(100);
@@ -88,14 +89,238 @@ def run_migrations():
                     ALTER TABLE warehouses ADD COLUMN IF NOT EXISTS opening_stock_last_unlock_reason VARCHAR(255);
                     UPDATE warehouses SET opening_stock_amended = FALSE WHERE opening_stock_amended IS NULL;
                     UPDATE warehouses SET opening_stock_edit_count = 0 WHERE opening_stock_edit_count IS NULL;
+
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS expiry_date DATE;
+                    ALTER TABLE monthly_inventory_cycles ADD COLUMN IF NOT EXISTS period_start_date DATE;
+                    ALTER TABLE monthly_inventory_cycles ADD COLUMN IF NOT EXISTS period_end_date DATE;
+                    UPDATE monthly_inventory_cycles
+                    SET period_start_date = to_date(cycle_month || '-01', 'YYYY-MM-DD')
+                    WHERE period_start_date IS NULL AND cycle_month ~ '^[0-9]{4}-[0-9]{2}$';
+                    UPDATE monthly_inventory_cycles
+                    SET period_end_date = (date_trunc('month', period_start_date) + interval '1 month - 1 day')::date
+                    WHERE period_end_date IS NULL AND period_start_date IS NOT NULL;
+
+                    ALTER TABLE warehouse_opening_stocks ADD COLUMN IF NOT EXISTS batch_number VARCHAR(50);
+                    ALTER TABLE warehouse_opening_stocks ADD COLUMN IF NOT EXISTS expiry_date DATE;
+
+                    ALTER TABLE physical_counts ADD COLUMN IF NOT EXISTS expiry_date DATE;
+
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verified_by INTEGER REFERENCES users(id);
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verified_at TIMESTAMPTZ;
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verification_status VARCHAR(30);
+                    ALTER TABLE transfers ADD COLUMN IF NOT EXISTS verification_notes TEXT;
+                    UPDATE transfers SET verification_status = 'MATCHED' WHERE status = 'APPROVED' AND verification_status IS NULL;
+
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS sent_loose_qty INTEGER DEFAULT 0;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS received_cartons INTEGER;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS received_loose_qty INTEGER;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS variance_units INTEGER;
+                    ALTER TABLE transfer_items ADD COLUMN IF NOT EXISTS verification_status VARCHAR(20);
+                    UPDATE transfer_items SET sent_loose_qty = 0 WHERE sent_loose_qty IS NULL;
+
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS is_rectified BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_by INTEGER REFERENCES users(id);
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_at TIMESTAMPTZ;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_reason VARCHAR(255);
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_carton_lots JSON;
+
+                    ALTER TABLE notification_rules ADD COLUMN IF NOT EXISTS signature_html TEXT;
+                    ALTER TABLE notification_rules ALTER COLUMN warehouse_scope TYPE VARCHAR(120);
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS rectified_loose_lots JSON;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS sea_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS air_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE monthly_inventory_items ADD COLUMN IF NOT EXISTS internal_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    UPDATE monthly_inventory_items SET is_rectified = FALSE WHERE is_rectified IS NULL;
+
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS sea_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS air_arrivals_qty INTEGER NOT NULL DEFAULT 0;
+                    ALTER TABLE daily_reconciliation_records ADD COLUMN IF NOT EXISTS internal_arrivals_qty INTEGER NOT NULL DEFAULT 0;
                 """))
-                conn.commit()
-                Base.metadata.create_all(bind=engine)
-                print("Database columns verified and migrated successfully.")
+
+            # Isolate user identity/password governance columns in their own committed transaction
+            with engine.begin() as u_conn:
+                u_conn.execute(text("""
+                    ALTER TABLE users ALTER COLUMN email DROP NOT NULL;
+                    UPDATE users SET email = NULL WHERE email IS NOT NULL AND trim(email) = '';
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS must_change_password BOOLEAN DEFAULT FALSE;
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_hash VARCHAR(255);
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS temp_password_expires_at TIMESTAMPTZ;
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS token_version INTEGER DEFAULT 1;
+                    ALTER TABLE users ADD COLUMN IF NOT EXISTS password_changed_at TIMESTAMPTZ;
+                    UPDATE users SET must_change_password = FALSE WHERE must_change_password IS NULL;
+                    UPDATE users SET token_version = 1 WHERE token_version IS NULL;
+                    ALTER TABLE users ALTER COLUMN must_change_password SET NOT NULL;
+                    ALTER TABLE users ALTER COLUMN token_version SET NOT NULL;
+                """))
+
+            with engine.begin() as s_conn:
+                s_conn.execute(text("""
+                    CREATE TABLE IF NOT EXISTS system_settings (
+                        key VARCHAR(100) PRIMARY KEY,
+                        bool_value BOOLEAN NOT NULL DEFAULT TRUE,
+                        updated_by INTEGER REFERENCES users(id),
+                        updated_at TIMESTAMPTZ DEFAULT NOW()
+                    );
+                    INSERT INTO system_settings (key, bool_value) VALUES ('mandatory_expiry_carton', TRUE) ON CONFLICT (key) DO NOTHING;
+                    INSERT INTO system_settings (key, bool_value) VALUES ('mandatory_expiry_loose', TRUE) ON CONFLICT (key) DO NOTHING;
+
+                    CREATE INDEX IF NOT EXISTS idx_inv_sessions_wh_date ON inventory_sessions (warehouse_id, audit_date);
+                    CREATE INDEX IF NOT EXISTS idx_daily_rec_sess_prod ON daily_reconciliation_records (session_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_phys_counts_sess_prod ON physical_counts (session_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_phys_counts_cycle_prod ON physical_counts (monthly_cycle_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_monthly_items_cycle_prod ON monthly_inventory_items (cycle_id, product_id);
+                    CREATE INDEX IF NOT EXISTS idx_api_logs_created_at ON api_logs (created_at DESC);
+                """))
+
+            # Isolate unique session index in its own transaction so legacy duplicate rows cannot roll back prior DDL
+            try:
+                with engine.begin() as idx_conn:
+                    idx_conn.execute(text("""
+                        CREATE UNIQUE INDEX IF NOT EXISTS uq_inventory_session_wh_date
+                        ON inventory_sessions (warehouse_id, audit_date);
+                    """))
+            except Exception as uq_err:
+                print(f"[Unique Session Index Notice] {uq_err}")
+
+            Base.metadata.create_all(bind=engine)
+            print("Database columns verified and migrated successfully.")
+
+            sess = SessionLocal()
+            try:
+                ensure_feature_tiles(sess)
+            finally:
+                sess.close()
     except Exception as e:
         print(f"[Migration Notice] {e}")
 
     ensure_product_lookups()
+
+
+def ensure_feature_tiles(db: Session):
+    """Idempotently ensures feature tiles such as DAILY_BOOK_HISTORY exist on existing databases."""
+    reconcil_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "RECONCILIATION").first()
+    if reconcil_tile and reconcil_tile.title == "Daily Reconciliation Sheet":
+        reconcil_tile.title = "Daily Book Stock"
+
+    hist_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_HISTORY").first()
+    if not hist_tile:
+        hist_tile = DashboardTile(
+            tile_key="DAILY_BOOK_HISTORY",
+            title="Daily Book Stock - Historical View",
+            route_path="/reconciliation",
+            category="Reconciliation",
+            icon="History",
+            sort_order=5,
+        )
+        db.add(hist_tile)
+        db.flush()
+
+        view_sub = TileSubPermission(
+            tile_id=hist_tile.id,
+            code="VIEW",
+            label="View Historical Daily Sheets & Sales Uploads",
+        )
+        db.add(view_sub)
+        db.flush()
+
+        role_sa = db.query(Role).filter(Role.code == "SUPER_ADMIN").first()
+        if role_sa:
+            db.add(TileRolePermission(tile_id=hist_tile.id, role_id=role_sa.id))
+            db.add(RoleSubPermission(role_id=role_sa.id, sub_permission_id=view_sub.id))
+
+    cross_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "DAILY_BOOK_CROSS_WH_DEMAND").first()
+    if not cross_tile:
+        cross_tile = DashboardTile(
+            tile_key="DAILY_BOOK_CROSS_WH_DEMAND",
+            title="Daily Book Stock - Cross-Warehouse Demand Comparison",
+            route_path="/reconciliation",
+            category="Reconciliation",
+            icon="ArrowLeftRight",
+            sort_order=6,
+        )
+        db.add(cross_tile)
+        db.flush()
+
+        view_cross_sub = TileSubPermission(
+            tile_id=cross_tile.id,
+            code="VIEW",
+            label="View Cross-Warehouse Stock & Sales Demand Comparison",
+        )
+        db.add(view_cross_sub)
+        db.flush()
+
+        for r_code in ("SUPER_ADMIN", "HQ_ADMIN"):
+            role_obj = db.query(Role).filter(Role.code == r_code).first()
+            if role_obj:
+                db.add(TileRolePermission(tile_id=cross_tile.id, role_id=role_obj.id))
+                db.add(RoleSubPermission(role_id=role_obj.id, sub_permission_id=view_cross_sub.id))
+
+    # Email & Notification Center RBAC Tile (Super Admin only by default)
+    email_tile = db.query(DashboardTile).filter(DashboardTile.tile_key == "EMAIL_CONFIG").first()
+    if not email_tile:
+        email_tile = DashboardTile(
+            tile_key="EMAIL_CONFIG",
+            title="SMTP & Email Notifications",
+            route_path="/email-config",
+            category="System & Audit",
+            icon="Mail",
+            sort_order=95,
+        )
+        db.add(email_tile)
+        db.flush()
+
+        sub_defs = [
+            ("VIEW", "View SMTP Settings & Notification Rules"),
+            ("MANAGE_RULES", "Configure Senders, Recipients & Schedules"),
+            ("SEND_TEST", "Send Test Emails & Sample Drafts"),
+            ("VIEW_LOGS", "View Email Dispatch Audit Logs & Attachments"),
+        ]
+        role_sa = db.query(Role).filter(Role.code == "SUPER_ADMIN").first()
+        if role_sa:
+            db.add(TileRolePermission(tile_id=email_tile.id, role_id=role_sa.id))
+        for s_code, s_label in sub_defs:
+            sp = TileSubPermission(tile_id=email_tile.id, code=s_code, label=s_label)
+            db.add(sp)
+            db.flush()
+            if role_sa:
+                db.add(RoleSubPermission(role_id=role_sa.id, sub_permission_id=sp.id))
+
+    # Seed default Notification Rules idempotently
+    default_rules = [
+        # 6 Scheduled Reports
+        ("REPORT_DAILY_BOOK", "Daily Book Stock Summary", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "DAILY", "19:00", "Amaldina WMS — Daily Book Stock Summary ({{date}})", "Attached is the Daily Book Stock Summary for {{warehouse_name}} as of {{date}}."),
+        ("REPORT_PHYSICAL_MONTHLY", "Physical Monthly Inventory Report", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "MONTHLY", "09:00", "Amaldina WMS — Physical Monthly Inventory ({{period}})", "Please find attached the Physical Monthly Inventory reconciliation report for {{warehouse_name}}."),
+        ("REPORT_NET_MONTHLY", "Net Monthly Inventory Report", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "MONTHLY", "09:30", "Amaldina WMS — Net Monthly Inventory ({{period}})", "Attached is the Net Monthly Inventory movement breakdown for {{warehouse_name}}."),
+        ("REPORT_MONTHLY_SALES", "Monthly Sales Matrix Report", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "DAILY", "20:00", "Amaldina WMS — Monthly Sales Matrix ({{period}})", "Attached is the date-by-date Monthly Sales Matrix for {{warehouse_name}}."),
+        ("REPORT_STOCK_SUMMARY", "Monthly Stock Balance Summary", "SCHEDULED_REPORT", "reports@amaldina.com", "Amaldina WMS Reports", "MONTHLY", "10:00", "Amaldina WMS — Stock Balance Summary ({{period}})", "Attached is the Monthly Stock Balance Summary across {{warehouse_name}}."),
+        ("REPORT_ALL_EXPIRIES", "All Expiries & FEFO Report", "SCHEDULED_REPORT", "alerts@amaldina.com", "Amaldina Quality & FEFO", "WEEKLY", "08:30", "Amaldina WMS — FEFO Expiry & Quarantine Digest ({{date}})", "Please review the near-expiry (<90d / <30d) and quarantined batches attached."),
+        # 5 Operational Event Notifications
+        ("EVENT_PASSWORD_RESET", "Password Reset & Account Security", "EVENT_TRIGGER", "security@amaldina.com", "Amaldina WMS Security", "DAILY", "00:00", "Amaldina • Alisons IMS — Temporary Password", "Security notification triggered by password reset or user governance action."),
+        ("EVENT_INVENTORY_CYCLE", "Monthly Physical Inventory Start / Stop", "EVENT_TRIGGER", "inventory@amaldina.com", "Amaldina Inventory Control", "DAILY", "00:00", "Amaldina WMS — Monthly Inventory {{status}} ({{cycle_code}})", "Monthly Physical Inventory cycle status update for {{warehouse_name}}."),
+        ("EVENT_SHIPMENTS_TRANSFERS", "Arrivals & Inter-Warehouse Transfers", "EVENT_TRIGGER", "logistics@amaldina.com", "Amaldina Logistics & Dispatch", "DAILY", "00:00", "Amaldina WMS — Logistics Update ({{reference}})", "Container arrival or inter-warehouse transfer update for {{warehouse_name}}."),
+        ("EVENT_DISCREPANCY_ALERTS", "Variance & Expiry Alerts", "EVENT_TRIGGER", "alerts@amaldina.com", "Amaldina Quality Alerts", "DAILY", "00:00", "Amaldina WMS — Quality / Discrepancy Alert ({{warehouse_name}})", "Immediate alert for stock variance or near-expiry lot detection."),
+        ("EVENT_SALES_UPLOAD", "Daily Sales Excel Upload Confirmation", "EVENT_TRIGGER", "sales@amaldina.com", "Amaldina Sales Sync", "DAILY", "00:00", "Amaldina WMS — Daily Sales Uploaded ({{warehouse_name}})", "Daily sales Excel upload summary for {{warehouse_name}} on {{date}}."),
+    ]
+    for r_code, r_name, r_type, s_email, s_name, freq, t_str, subj, intro in default_rules:
+        if not db.query(NotificationRule).filter(NotificationRule.rule_code == r_code).first():
+            db.add(NotificationRule(
+                rule_code=r_code,
+                rule_name=r_name,
+                rule_type=r_type,
+                is_enabled=(r_code == "EVENT_PASSWORD_RESET"),
+                sender_email=s_email,
+                sender_name=s_name,
+                warehouse_scope="ALL",
+                schedule_frequency=freq,
+                schedule_time=t_str,
+                schedule_day=1 if freq in ("WEEKLY", "MONTHLY") else None,
+                timezone="Africa/Luanda",
+                subject_template=subj,
+                body_intro_template=intro,
+                attach_excel=(r_type == "SCHEDULED_REPORT"),
+            ))
+
+    db.commit()
 
 
 def ensure_product_lookups():
@@ -187,21 +412,21 @@ def init_db():
         role_loose = db.query(Role).filter_by(code="LOOSE_STAFF").first()
         role_display = db.query(Role).filter_by(code="DISPLAY_STAFF").first()
 
-        # 3. Users
+        # 3. Users — Seed only default Production Super Admin on fresh startup
         if db.query(User).count() == 0:
-            print("Seeding Users...")
-            pwd_hash = hash_password("admin123")
-            users = [
-                User(username="superadmin", email="superadmin@allisons.co.ao", full_name="Master Super Admin", hashed_password=pwd_hash, role_id=role_sa.id, warehouse_id=None),
-                User(username="hq.admin", email="hq@allisons.co.ao", full_name="Dr. Amilcar (HQ Director)", hashed_password=pwd_hash, role_id=role_hq.id, warehouse_id=None),
-                User(username="venkatesh.j", email="venkatesh@allisons.co.ao", full_name="Venkatesh Joshi", hashed_password=pwd_hash, role_id=role_sup.id, warehouse_id=mulemba.id),
-                User(username="carlos.m", email="carlos@allisons.co.ao", full_name="Carlos Mendes", hashed_password=pwd_hash, role_id=role_carton.id, warehouse_id=mulemba.id),
-                User(username="antonio.s", email="antonio@allisons.co.ao", full_name="Antonio Silva", hashed_password=pwd_hash, role_id=role_loose.id, warehouse_id=mulemba.id),
-                User(username="joao.p", email="joao@allisons.co.ao", full_name="Joao Pinto", hashed_password=pwd_hash, role_id=role_display.id, warehouse_id=mulemba.id),
-                User(username="manuel.k", email="manuel@allisons.co.ao", full_name="Manuel Kwanza", hashed_password=pwd_hash, role_id=role_sup.id, warehouse_id=palanca.id),
-                User(username="roberto.g", email="roberto@allisons.co.ao", full_name="Roberto Gomez", hashed_password=pwd_hash, role_id=role_sup.id, warehouse_id=lobito.id),
-            ]
-            db.add_all(users)
+            print("Seeding Default Super Admin...")
+            super_admin = User(
+                username="viren.j",
+                email="virenjoshi956@gmail.com",
+                full_name="Viren Joshi",
+                hashed_password=hash_password("Superadmin@1234"),
+                must_change_password=False,
+                token_version=1,
+                role_id=role_sa.id,
+                warehouse_id=None,
+                is_active=True,
+            )
+            db.add(super_admin)
             db.commit()
 
         # 4. Dashboard Tiles
@@ -211,7 +436,9 @@ def init_db():
                 {"key": "CARTON_COUNTING", "title": "Carton Counting", "path": "/counting/carton", "cat": "Floor Counting", "icon": "Boxes", "order": 1, "roles": [role_sa, role_sup, role_carton]},
                 {"key": "LOOSE_COUNTING", "title": "Loose Counting", "path": "/counting/loose", "cat": "Floor Counting", "icon": "Box", "order": 2, "roles": [role_sa, role_sup, role_loose]},
                 {"key": "DISPLAY_COUNTING", "title": "Display Counting", "path": "/counting/display", "cat": "Floor Counting", "icon": "Store", "order": 3, "roles": [role_sa, role_sup, role_display]},
-                {"key": "RECONCILIATION", "title": "Daily Reconciliation Sheet", "path": "/reconciliation", "cat": "Reconciliation", "icon": "FileSpreadsheet", "order": 4, "roles": [role_sa, role_hq, role_sup]},
+                {"key": "RECONCILIATION", "title": "Daily Book Stock", "path": "/reconciliation", "cat": "Reconciliation", "icon": "FileSpreadsheet", "order": 4, "roles": [role_sa, role_hq, role_sup]},
+                {"key": "DAILY_BOOK_HISTORY", "title": "Daily Book Stock - Historical View", "path": "/reconciliation", "cat": "Reconciliation", "icon": "History", "order": 5, "roles": [role_sa]},
+                {"key": "DAILY_BOOK_CROSS_WH_DEMAND", "title": "Daily Book Stock - Cross-Warehouse Demand Comparison", "path": "/reconciliation", "cat": "Reconciliation", "icon": "ArrowLeftRight", "order": 6, "roles": [role_sa, role_hq]},
                 {"key": "SHIPMENTS_ARRIVALS", "title": "Arrivals & Sea Shipments", "path": "/shipments/arrivals", "cat": "Shipments", "icon": "Ship", "order": 5, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "TRANSFERS", "title": "Inter-Warehouse Transfers", "path": "/shipments/transfers", "cat": "Shipments", "icon": "ArrowLeftRight", "order": 6, "roles": [role_sa, role_hq, role_sup]},
                 {"key": "PRODUCT_DIFFERENCES", "title": "Product Differences", "path": "/alerts/differences", "cat": "Alerts & Quality", "icon": "AlertTriangle", "order": 7, "roles": [role_sa, role_hq, role_sup]},

@@ -72,14 +72,11 @@ export function LanguageProvider({ children }) {
   };
 
   /**
-   * Currency formatter for Angolan Kwanza (AOA / Kz)
+   * Currency formatter for US Dollars (USD$)
    */
   const formatCurrency = (val) => {
     const num = Number(val) || 0;
-    if (language === "pt") {
-      return `${num.toLocaleString("pt-AO", { minimumFractionDigits: 0, maximumFractionDigits: 2 })} Kz`;
-    }
-    return `AOA ${num.toLocaleString("en-US", { minimumFractionDigits: 0, maximumFractionDigits: 2 })}`;
+    return `$${num.toLocaleString("en-US", { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
   };
 
   return (

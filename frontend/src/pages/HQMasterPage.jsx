@@ -2,24 +2,30 @@ import React, { useState, useEffect } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
+import { exportToXlsx, XLSX_STYLE } from "../utils/exportUtils";
+import PortalSelect from "../components/PortalSelect";
+import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
+import FefoExpiryBadges, { formatFefoLotsForExcel, formatShortDate } from "../components/FefoExpiryBadges";
 import {
   Globe,
   Activity,
   Search,
   Filter,
-  Download,
+  FileSpreadsheet,
   CheckCircle2,
   Clock,
   AlertTriangle,
   Building2,
   ArrowUpRight,
+  ChevronRight,
   TrendingUp,
   MapPin,
   Sparkles
 } from "lucide-react";
 
 export default function HQMasterPage() {
-  const { t } = useLanguage();
+  const { language, t } = useLanguage();
+  const isPt = language === "pt";
   const [tab, setTab] = useState("monitor"); // 'monitor' | 'master'
   const [warehouseStatuses, setWarehouseStatuses] = useState([]);
   const [masterInventory, setMasterInventory] = useState([]);
@@ -30,6 +36,7 @@ export default function HQMasterPage() {
   const [search, setSearch] = useState("");
   const [categoryFilter, setCategoryFilter] = useState("All");
   const [salesFilter, setSalesFilter] = useState("ALL");
+  const [selectedMasterIdx, setSelectedMasterIdx] = useState(null);
 
   useEffect(() => {
     loadHQData();
@@ -61,14 +68,127 @@ export default function HQMasterPage() {
       item.sku.toLowerCase().includes(search.toLowerCase())
   );
 
+  function handleExportMasterExcel() {
+    if (!filteredMaster.length) return;
+    const S = XLSX_STYLE;
+    const headers = isPt
+      ? [
+          "SKU",
+          "Descrição",
+          "Categoria",
+          "Validade (FEFO)",
+          "Estoque Mulemba",
+          "Estoque Palanca",
+          "Estoque Lobito",
+          "Total Físico Angola",
+          "Vendas Hoje",
+          "Variação Líquida"
+        ]
+      : [
+          "SKU",
+          "Description",
+          "Category",
+          "Expiry (FEFO)",
+          "Mulemba Stock",
+          "Palanca Stock",
+          "Lobito Stock",
+          "Total Angola Physical",
+          "Sales Today",
+          "Net Variance"
+        ];
+
+    const richRows = [
+      {
+        height: 22,
+        cells: [
+          { v: t("hq.tabMaster", "Master Angola Inventory"), s: S.BANNER_CENTER_BOLD },
+          { v: `${isPt ? "Data" : "Date"}: ${formatShortDate(selectedDate)}`, s: S.BANNER_INFO },
+          { v: `${isPt ? "Categoria" : "Category"}: ${categoryFilter}`, s: S.BANNER_INFO },
+          { v: `${filteredMaster.length} SKUs`, s: S.BANNER_INFO },
+          ...Array.from({ length: headers.length - 4 }, () => ({ v: "", s: S.BANNER_INFO }))
+        ]
+      },
+      {
+        height: 23,
+        cells: headers.map((h) => ({ v: h, s: S.SLATE_HEADER }))
+      }
+    ];
+
+    let sumMul = 0;
+    let sumPal = 0;
+    let sumLob = 0;
+    let sumTot = 0;
+    let sumSales = 0;
+    let sumDiff = 0;
+
+    filteredMaster.forEach((item) => {
+      const m = Number(item.mulemba_stock) || 0;
+      const p = Number(item.palanca_stock) || 0;
+      const l = Number(item.lobito_stock) || 0;
+      const tot = Number(item.total_angola_stock) || 0;
+      const sl = Number(item.total_sales_today) || 0;
+      const df = Number(item.net_difference) || 0;
+
+      sumMul += m;
+      sumPal += p;
+      sumLob += l;
+      sumTot += tot;
+      sumSales += sl;
+      sumDiff += df;
+
+      richRows.push({
+        height: 19,
+        cells: [
+          { v: item.sku || "", s: S.CELL_CENTER },
+          { v: item.product_name || "", s: S.CELL_LEFT },
+          { v: item.category || "", s: S.CELL_LEFT },
+          { v: formatFefoLotsForExcel(item.expiry_lots, isPt, false), s: S.CELL_LEFT },
+          { v: m, s: S.CELL_RIGHT },
+          { v: p, s: S.CELL_RIGHT },
+          { v: l, s: S.CELL_RIGHT },
+          { v: tot, s: S.CELL_RIGHT },
+          { v: sl, s: S.CELL_RIGHT },
+          { v: df, s: S.CELL_RIGHT }
+        ]
+      });
+    });
+
+    richRows.push({
+      height: 21,
+      cells: [
+        { v: "", s: S.TOTAL_LABEL },
+        { v: isPt ? "Total Geral" : "Grand Total", s: S.TOTAL_LABEL },
+        { v: "", s: S.TOTAL_LABEL },
+        { v: "", s: S.TOTAL_LABEL },
+        { v: sumMul, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumPal, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumLob, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumTot, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumSales, s: S.TOTAL_PLAIN_RIGHT },
+        { v: sumDiff, s: S.TOTAL_PLAIN_RIGHT }
+      ]
+    });
+
+    const filename = isPt
+      ? `Inventario_Master_Angola_${selectedDate}.xlsx`
+      : `Master_Angola_Inventory_${selectedDate}.xlsx`;
+    exportToXlsx(filename, [
+      {
+        name: "Master Angola",
+        colWidths: [18, 36, 22, 42, 16, 16, 16, 20, 14, 14],
+        richRows
+      }
+    ]);
+  }
+
   const nationalStock = masterInventory.reduce((acc, i) => acc + (i.total_angola_stock || 0), 0);
   const nationalSales = masterInventory.reduce((acc, i) => acc + (i.total_sales_today || 0), 0);
   const nationalDiff = masterInventory.reduce((acc, i) => acc + (i.net_difference || 0), 0);
 
   return (
-    <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header */}
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
+      <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
           <div className="flex items-center gap-2">
             <h1 className="text-xl font-black text-slate-900 tracking-tight flex items-center gap-2">
@@ -109,6 +229,7 @@ export default function HQMasterPage() {
         </div>
       </div>
 
+      <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto space-y-6 pr-0.5">
       {/* National KPI Strip (PaceUI Bento Stat Row) */}
       <div className="grid grid-cols-2 md:grid-cols-4 gap-4">
         <div className="bento-card p-4">
@@ -190,26 +311,39 @@ export default function HQMasterPage() {
                     <div className="space-y-2 text-xs">
                       <div className="flex justify-between text-slate-600">
                         <span>{t("hq.cartonCounting", "Carton Counting:")}</span>
-                        <span className="font-bold text-slate-900">{wh.carton_completed ? "100% Done" : "In Progress"}</span>
+                        <span className="font-bold text-slate-900">
+                          {wh.carton_completed ? t("hq.done100", "100% Done") : t("hq.inProgress", "In Progress")}
+                        </span>
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>{t("hq.looseCounting", "Loose Counting:")}</span>
-                        <span className="font-bold text-slate-900">{wh.loose_completed ? "100% Done" : "In Progress"}</span>
+                        <span className="font-bold text-slate-900">
+                          {wh.loose_completed ? t("hq.done100", "100% Done") : t("hq.inProgress", "In Progress")}
+                        </span>
                       </div>
                       <div className="flex justify-between text-slate-600">
                         <span>{t("hq.displayCounter", "Display Counter:")}</span>
-                        <span className="font-bold text-slate-900">{wh.display_completed ? "Verified" : "Pending"}</span>
+                        <span className="font-bold text-slate-900">
+                          {wh.display_completed ? t("hq.verified", "Verified") : t("hq.pending", "Pending")}
+                        </span>
                       </div>
                       <div className="flex justify-between text-slate-600 border-t border-slate-100 pt-2 font-semibold">
                         <span>{t("hq.skusAudited", "Total SKUs Audited:")}</span>
-                        <span className="font-bold text-indigo-700">{wh.counted_skus} / {wh.total_skus} Items</span>
+                        <span className="font-bold text-indigo-700">
+                          {wh.counted_skus} / {wh.total_skus} {isPt ? "Artigos" : "Items"}
+                        </span>
                       </div>
                     </div>
                   </div>
 
                   <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-[11px]">
-                    <span className="text-slate-400">Supervisor: {wh.supervisor_name || "Assigned"}</span>
-                    <span className="font-bold text-slate-700">Audit Cycle #{selectedDate}</span>
+                    <span className="text-slate-400">
+                      {t("hq.supervisor", "Supervisor")}: {wh.supervisor_name || t("hq.assigned", "Assigned")}
+                    </span>
+                    <span className="font-bold text-slate-700">
+                      {t("hq.auditCycle", "Audit Cycle #")}
+                      {selectedDate}
+                    </span>
                   </div>
                 </div>
               );
@@ -234,35 +368,104 @@ export default function HQMasterPage() {
             </div>
 
             <div className="flex items-center gap-2">
-              <select
+              <PortalSelect
                 value={categoryFilter}
-                onChange={(e) => setCategoryFilter(e.target.value)}
+                onChange={(val) => setCategoryFilter(val)}
+                menuMinWidth={220}
+                align="right"
+                title={t("hq.cols.category", "Category")}
+                options={[
+                  { value: "All", label: t("hq.allCategories", "All Categories") },
+                  ...categories.map((c) => ({ value: c, label: c })),
+                ]}
                 className="px-2.5 py-1.5 rounded-xl border border-slate-200 bg-white text-xs font-semibold text-slate-800"
-              >
-                <option value="All">{t("hq.allCategories", "All Categories")}</option>
-                {categories.map((c) => (
-                  <option key={c} value={c}>{c}</option>
-                ))}
-              </select>
+              />
 
               <button
-                onClick={() => window.print()}
-                className="px-3.5 py-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+                type="button"
+                onClick={handleExportMasterExcel}
+                disabled={!filteredMaster.length}
+                className="px-3.5 py-1.5 rounded-xl bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer disabled:opacity-50"
               >
-                <Download className="w-3.5 h-3.5" />
-                <span>{t("hq.exportMaster", "Export Master")}</span>
+                <FileSpreadsheet className="w-3.5 h-3.5" />
+                <span>{t("hq.exportMasterExcel", "Export Excel")}</span>
               </button>
             </div>
           </div>
 
-          <div className="bento-card overflow-hidden">
+          {/* Mobile & Portrait Tablet Master Stock Cards (< 1024px) */}
+          <div className="lg:hidden grid grid-cols-1 md:grid-cols-2 gap-2.5">
+            {filteredMaster.map((item, idx) => (
+              <button
+                key={`mob-hq-${item.sku}-${idx}`}
+                type="button"
+                onClick={() => setSelectedMasterIdx(idx)}
+                className="bento-card p-3.5 text-left space-y-2.5 hover:border-indigo-300 cursor-pointer w-full"
+              >
+                <div className="flex items-start justify-between gap-2">
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-black text-slate-900 leading-snug break-words">
+                      {item.product_name}
+                    </div>
+                    <div className="text-[11px] font-mono text-slate-400 truncate mt-0.5">
+                      {item.sku} • <span className="font-sans">{item.category}</span>
+                    </div>
+                  </div>
+                  <div className="text-right shrink-0">
+                    <div className="text-[10px] font-bold text-indigo-600 uppercase">Angola</div>
+                    <div className="text-base font-black font-mono text-indigo-700">
+                      {item.total_angola_stock?.toLocaleString()}
+                    </div>
+                  </div>
+                </div>
+
+                <div className="grid grid-cols-3 gap-1.5 text-center font-mono text-[11px]">
+                  <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                    <div className="text-[9px] font-sans text-slate-500">Mulemba</div>
+                    <div className="font-bold text-slate-800">{item.mulemba_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                    <div className="text-[9px] font-sans text-slate-500">Palanca</div>
+                    <div className="font-bold text-slate-800">{item.palanca_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-1.5 rounded-lg bg-slate-50 border border-slate-200/70">
+                    <div className="text-[9px] font-sans text-slate-500">Lobito</div>
+                    <div className="font-bold text-slate-800">{item.lobito_stock?.toLocaleString()}</div>
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between pt-1.5 border-t border-slate-100 text-[11px]">
+                  <div className="flex items-center gap-1.5 font-mono">
+                    <span className="px-2 py-0.5 rounded bg-slate-100 text-slate-700">
+                      {t("hq.cols.salesToday", "Sales")}: <strong>{item.total_sales_today?.toLocaleString()}</strong>
+                    </span>
+                    <span
+                      className={`px-2 py-0.5 rounded-full font-bold border ${
+                        item.net_difference < 0
+                          ? "bg-rose-50 text-rose-700 border-rose-200"
+                          : item.net_difference > 0
+                          ? "bg-emerald-50 text-emerald-700 border-emerald-200"
+                          : "bg-slate-100 text-slate-600 border-slate-200"
+                      }`}
+                    >
+                      {item.net_difference > 0 ? `+${item.net_difference}` : item.net_difference}
+                    </span>
+                  </div>
+                  <ChevronRight className="w-4 h-4 text-indigo-500" />
+                </div>
+              </button>
+            ))}
+          </div>
+
+          <div className="hidden lg:block bento-card overflow-hidden">
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
-                <thead>
+                <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
                   <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
                     <th className="py-3 px-4">{t("hq.cols.sku", "SKU")}</th>
                     <th className="py-3 px-4 min-w-48">{t("hq.cols.description", "Description")}</th>
                     <th className="py-3 px-4">{t("hq.cols.category", "Category")}</th>
+                    <th className="py-3 px-4 min-w-[165px]">{t("common.expiryFefo", "Expiry (FEFO)")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.mulembaStock", "Mulemba Stock")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.palancaStock", "Palanca Stock")}</th>
                     <th className="py-3 px-4 text-right">{t("hq.cols.lobitoStock", "Lobito Stock")}</th>
@@ -279,6 +482,9 @@ export default function HQMasterPage() {
                       <td className="py-3 px-4 font-mono font-bold text-slate-900">{item.sku}</td>
                       <td className="py-3 px-4 font-bold text-slate-900">{item.product_name}</td>
                       <td className="py-3 px-4 text-slate-500">{item.category}</td>
+                      <td className="py-3 px-4">
+                        <FefoExpiryBadges lots={item.expiry_lots} isPt={isPt} showCartons={false} />
+                      </td>
                       <td className="py-3 px-4 text-right font-mono text-slate-600">
                         {item.mulemba_stock?.toLocaleString()}
                       </td>
@@ -314,6 +520,74 @@ export default function HQMasterPage() {
           </div>
         </div>
       )}
+      </div>
+
+      {/* HQ Master Stock Detail Sheet */}
+      {(() => {
+        const activeHq = selectedMasterIdx !== null && filteredMaster[selectedMasterIdx] ? filteredMaster[selectedMasterIdx] : null;
+        return (
+          <ResponsiveDetailSheet
+            isOpen={Boolean(activeHq)}
+            onClose={() => setSelectedMasterIdx(null)}
+            title={activeHq?.product_name || ""}
+            subtitle={activeHq ? `${activeHq.sku} • ${activeHq.category}` : ""}
+            onPrev={
+              filteredMaster.length > 1
+                ? () => setSelectedMasterIdx((i) => (i - 1 + filteredMaster.length) % filteredMaster.length)
+                : null
+            }
+            onNext={
+              filteredMaster.length > 1
+                ? () => setSelectedMasterIdx((i) => (i + 1) % filteredMaster.length)
+                : null
+            }
+            positionLabel={activeHq ? `${selectedMasterIdx + 1} / ${filteredMaster.length}` : ""}
+          >
+            {activeHq && (
+              <>
+                <div className="p-3.5 rounded-2xl bg-indigo-50 border border-indigo-200 flex items-center justify-between">
+                  <span className="text-xs font-bold text-indigo-800">
+                    {t("hq.cols.totalAngola", "Total Angola Physical")}
+                  </span>
+                  <span className="text-xl font-black font-mono text-indigo-950">
+                    {activeHq.total_angola_stock?.toLocaleString()}
+                  </span>
+                </div>
+                <div className="grid grid-cols-3 gap-2 text-xs font-mono text-center">
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-sans font-bold text-slate-500">Mulemba</div>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{activeHq.mulemba_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-sans font-bold text-slate-500">Palanca</div>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{activeHq.palanca_stock?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl bg-slate-50 border border-slate-200">
+                    <div className="text-[10px] font-sans font-bold text-slate-500">Lobito</div>
+                    <div className="text-sm font-black text-slate-900 mt-0.5">{activeHq.lobito_stock?.toLocaleString()}</div>
+                  </div>
+                </div>
+                <div className="grid grid-cols-2 gap-2 text-xs">
+                  <div className="p-2.5 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500">{t("hq.cols.salesToday", "Sales Today")}</div>
+                    <div className="font-mono font-black text-sm mt-0.5">{activeHq.total_sales_today?.toLocaleString()}</div>
+                  </div>
+                  <div className="p-2.5 rounded-xl border border-slate-200">
+                    <div className="text-[11px] font-bold text-slate-500">{t("hq.cols.netVariance", "Net Variance")}</div>
+                    <div className="font-mono font-black text-sm mt-0.5">
+                      {activeHq.net_difference > 0 ? `+${activeHq.net_difference}` : activeHq.net_difference}
+                    </div>
+                  </div>
+                </div>
+                <div className="space-y-1.5">
+                  <div className="text-xs font-bold text-slate-600">{t("common.expiryFefo", "Expiry (FEFO)")}</div>
+                  <FefoExpiryBadges lots={activeHq.expiry_lots} isPt={isPt} showCartons={false} />
+                </div>
+              </>
+            )}
+          </ResponsiveDetailSheet>
+        );
+      })()}
     </div>
   );
 }

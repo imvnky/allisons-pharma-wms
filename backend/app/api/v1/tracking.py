@@ -213,14 +213,14 @@ def inspect_activity_by_id(
             "timestamp": "Catalog Master",
             "actor": "Amaldina Price List",
             "location": "All Angola Warehouses",
-            "summary": f"Category: {p.category} • Pack: {p.units_per_carton} units/ctn ({p.unit_of_measure}) • Price: {float(p.unit_price):,.2f} AOA",
+            "summary": f"Category: {p.category} • Pack: {p.units_per_carton} units/ctn ({p.unit_of_measure}) • Price: ${float(p.unit_price):,.2f}",
             "target_view": "products",
             "details": {
                 "sku": p.sku,
                 "name": p.name,
                 "category": p.category,
                 "packaging": f"{p.units_per_carton} units per carton",
-                "unit_price_aoa": float(p.unit_price)
+                "unit_price_usd": float(p.unit_price)
             }
         })
 

@@ -1,5 +1,8 @@
 import React, { useState, useEffect } from "react";
 import { apiRequest, API_BASE_URL } from "../services/api";
+import { useLanguage } from "../context/LanguageContext";
+import { useDialog } from "../context/DialogContext";
+import PortalSelect from "./PortalSelect";
 import {
   FileSpreadsheet,
   Upload,
@@ -22,6 +25,8 @@ export default function SalesExcelUploadModal({
   cycleCode,
   onSuccess
 }) {
+  const { t } = useLanguage();
+  const { toast } = useDialog();
   const [file, setFile] = useState(null);
   const [parsing, setParsing] = useState(false);
   const [committing, setCommitting] = useState(false);
@@ -51,7 +56,7 @@ export default function SalesExcelUploadModal({
 
     const ext = selected.name.toLowerCase().split(".").pop();
     if (ext !== "xls" && ext !== "xlsx") {
-      setError("Only Excel files (.xls or .xlsx) are allowed.");
+      setError(t("salesUpload.onlyExcelError", "Only Excel files (.xls or .xlsx) are allowed."));
       setFile(null);
       setPreview(null);
       return;
@@ -73,14 +78,22 @@ export default function SalesExcelUploadModal({
         headers: token ? { Authorization: `Bearer ${token}` } : {},
         body: formData,
       });
-      const data = await res.json();
+      const rawText = await res.text();
+      let data = {};
+      if (rawText) {
+        try {
+          data = JSON.parse(rawText);
+        } catch {
+          throw new Error(res.ok ? t("salesUpload.invalidServerResponse", "Invalid server response.") : `Server error (${res.status})`);
+        }
+      }
       if (!res.ok) {
-        throw new Error(data.detail || "Failed to parse Excel file.");
+        throw new Error(data.detail || t("salesUpload.parseFailed", "Failed to parse Excel file."));
       }
       setPreview(data);
       setRows(data.rows || []);
     } catch (err) {
-      setError(err.message || "Error reading Excel file.");
+      setError(err.message || t("salesUpload.readError", "Error reading Excel file."));
       setPreview(null);
     } finally {
       setParsing(false);
@@ -128,11 +141,11 @@ export default function SalesExcelUploadModal({
           : `/reconciliation/commit-daily-sales-excel?target_date=${targetDate}&warehouse_id=${warehouseId}`;
 
       const res = await apiRequest(url, "POST", payload);
-      alert(res.message || "Sales Excel uploaded successfully!");
+      toast.success(res.message || t("salesUpload.uploadSuccess", "Sales Excel uploaded successfully!"));
       if (onSuccess) onSuccess(res);
       onClose();
     } catch (err) {
-      setError(err.message || "Failed to apply sales Excel.");
+      setError(err.message || t("salesUpload.applyFailed", "Failed to apply sales Excel."));
     } finally {
       setCommitting(false);
     }
@@ -151,13 +164,13 @@ export default function SalesExcelUploadModal({
               <FileSpreadsheet className="w-5 h-5 text-emerald-600" />
               <span>
                 {mode === "MONTHLY"
-                  ? "Upload Monthly Sales Excel (.xls / .xlsx)"
-                  : "Upload Daily Sales Excel (.xls / .xlsx)"}
+                  ? t("salesUpload.monthlyTitle", "Upload Monthly Sales Excel (.xls / .xlsx)")
+                  : t("salesUpload.dailyTitle", "Upload Daily Sales Excel (.xls / .xlsx)")}
               </span>
             </h3>
             <p className="text-xs text-slate-500 mt-0.5">
-              Warehouse: <strong className="text-slate-700">{warehouseName || `#${warehouseId}`}</strong> •{" "}
-              {mode === "MONTHLY" ? `Cycle: ${cycleCode}` : `Date: ${targetDate}`}
+              {t("salesUpload.warehouseLabel", "Warehouse:")} <strong className="text-slate-700">{warehouseName || `#${warehouseId}`}</strong> •{" "}
+              {mode === "MONTHLY" ? `${t("salesUpload.cycleLabel", "Cycle:")} ${cycleCode}` : `${t("salesUpload.dateLabel", "Date:")} ${targetDate}`}
             </p>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 cursor-pointer">
@@ -168,14 +181,14 @@ export default function SalesExcelUploadModal({
         {/* File Picker */}
         <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
           <div className="text-xs text-slate-600">
-            <div className="font-bold text-slate-800">Select Excel Sales Report (.xls or .xlsx only)</div>
+            <div className="font-bold text-slate-800">{t("salesUpload.pickerTitle", "Select Excel Sales Report (.xls or .xlsx only)")}</div>
             <div className="text-[11px] text-slate-500 mt-0.5">
-              Supports POS/ERP exports with Item Code, Item Description, Quantity, and Sales columns.
+              {t("salesUpload.pickerDesc", "Supports English & Portuguese POS/ERP exports (Item Code / Cód. Artigo, Description / Descrição, Quantity / Quantidade, Sales / Vendas).")}
             </div>
           </div>
           <label className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer shadow-xs shrink-0">
             <Upload className="w-3.5 h-3.5" />
-            <span>{file ? "Change Excel File" : "Choose Excel File"}</span>
+            <span>{file ? t("salesUpload.changeFileBtn", "Change Excel File") : t("salesUpload.chooseFileBtn", "Choose Excel File")}</span>
             <input
               type="file"
               accept=".xls,.xlsx,application/vnd.ms-excel,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet"
@@ -195,7 +208,7 @@ export default function SalesExcelUploadModal({
         {parsing && (
           <div className="py-10 text-center text-xs text-slate-500 flex flex-col items-center gap-2">
             <RefreshCw className="w-6 h-6 animate-spin text-indigo-600" />
-            <span>Parsing Excel sales rows and matching catalog products...</span>
+            <span>{t("salesUpload.parsingText", "Parsing Excel sales rows and matching catalog products...")}</span>
           </div>
         )}
 
@@ -204,19 +217,19 @@ export default function SalesExcelUploadModal({
             {/* Summary Cards */}
             <div className="grid grid-cols-2 sm:grid-cols-4 gap-3 text-xs shrink-0">
               <div className="p-3 rounded-xl bg-slate-50 border border-slate-200">
-                <div className="text-[10px] font-bold text-slate-500 uppercase">Excel Rows</div>
+                <div className="text-[10px] font-bold text-slate-500 uppercase">{t("salesUpload.kpiRows", "Excel Rows")}</div>
                 <div className="text-lg font-black text-slate-900">{rows.length}</div>
               </div>
               <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200">
-                <div className="text-[10px] font-bold text-emerald-700 uppercase">Matched Products</div>
+                <div className="text-[10px] font-bold text-emerald-700 uppercase">{t("salesUpload.kpiMatched", "Matched Products")}</div>
                 <div className="text-lg font-black text-emerald-800">{matchedCount}</div>
               </div>
               <div className={`p-3 rounded-xl border ${unmatchedCount > 0 ? "bg-amber-50 border-amber-200" : "bg-slate-50 border-slate-200"}`}>
-                <div className="text-[10px] font-bold text-amber-700 uppercase">Needs Mapping</div>
+                <div className="text-[10px] font-bold text-amber-700 uppercase">{t("salesUpload.kpiUnmatched", "Needs Mapping")}</div>
                 <div className="text-lg font-black text-amber-800">{unmatchedCount}</div>
               </div>
               <div className="p-3 rounded-xl bg-indigo-50 border border-indigo-200">
-                <div className="text-[10px] font-bold text-indigo-700 uppercase">Total Units Sold</div>
+                <div className="text-[10px] font-bold text-indigo-700 uppercase">{t("salesUpload.kpiTotalSold", "Total Units Sold")}</div>
                 <div className="text-lg font-black text-indigo-800">{preview.total_units_sold?.toLocaleString()}</div>
               </div>
             </div>
@@ -231,21 +244,67 @@ export default function SalesExcelUploadModal({
                   className="rounded border-slate-300 text-indigo-600"
                 />
                 <Link2 className="w-3.5 h-3.5 text-indigo-600" />
-                <span>Remember POS Item Code mappings for future Excel uploads</span>
+                <span>{t("salesUpload.rememberAliases", "Remember POS Item Code mappings for future Excel uploads")}</span>
               </label>
               <span className="text-[11px] text-slate-400 font-mono">{preview.filename}</span>
             </div>
 
-            {/* Preview Table */}
-            <div className="flex-1 overflow-y-auto border border-slate-200 rounded-xl">
+            {/* Mobile Sales Mapping Cards (< 768px) */}
+            <div className="md:hidden flex-1 overflow-y-auto space-y-2.5">
+              {rows.map((r, idx) => (
+                <div
+                  key={`mob-su-${idx}`}
+                  className={`p-3 rounded-xl border space-y-2 text-xs ${
+                    !r.matched_product_id ? "border-amber-300 bg-amber-50/40" : "border-slate-200 bg-white"
+                  }`}
+                >
+                  <div className="flex items-start justify-between gap-2">
+                    <div className="min-w-0 flex-1">
+                      <div className="font-bold text-slate-900 break-words">{r.external_name}</div>
+                      <div className="text-[10px] font-mono text-slate-500">POS: {r.external_code || "—"}</div>
+                    </div>
+                    <div className="text-right shrink-0">
+                      <div className="font-mono font-black text-indigo-700">{r.quantity.toLocaleString()}</div>
+                      {r.matched_product_id ? (
+                        <span className="px-1.5 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[9px] font-bold">
+                          {r.match_type === "MANUAL_MAP" ? t("salesUpload.statusMapped", "Mapped") : t("salesUpload.statusMatched", "Matched")}
+                        </span>
+                      ) : (
+                        <span className="px-1.5 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[9px] font-bold">
+                          {t("salesUpload.statusUnmatched", "Unmatched")}
+                        </span>
+                      )}
+                    </div>
+                  </div>
+                  <PortalSelect
+                    value={r.matched_product_id || ""}
+                    onChange={(val) => handleMapProduct(idx, val)}
+                    searchable={true}
+                    menuMinWidth={260}
+                    options={[
+                      { value: "", label: t("salesUpload.skipUnmapped", "-- Skip / Unmapped --") },
+                      ...catalogProducts.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
+                    ]}
+                    className={`w-full px-2.5 py-2 rounded-lg border text-xs font-medium ${
+                      r.matched_product_id
+                        ? "border-slate-200 bg-white text-slate-800"
+                        : "border-amber-300 bg-amber-50 text-amber-900 font-bold"
+                    }`}
+                  />
+                </div>
+              ))}
+            </div>
+
+            {/* Preview Table (>= 768px) */}
+            <div className="hidden md:block flex-1 overflow-y-auto border border-slate-200 rounded-xl">
               <table className="w-full text-left text-xs border-collapse">
                 <thead className="sticky top-0 bg-slate-100 border-b border-slate-200 text-[10px] font-bold text-slate-600 uppercase">
                   <tr>
-                    <th className="py-2.5 px-3">POS Code</th>
-                    <th className="py-2.5 px-3">Excel Description</th>
-                    <th className="py-2.5 px-3 text-right">Qty Sold</th>
-                    <th className="py-2.5 px-3">Matched Catalog Product</th>
-                    <th className="py-2.5 px-3 text-center">Match</th>
+                    <th className="py-2.5 px-3">{t("salesUpload.colPosCode", "POS Code")}</th>
+                    <th className="py-2.5 px-3">{t("salesUpload.colExcelDesc", "Excel Description")}</th>
+                    <th className="py-2.5 px-3 text-right">{t("salesUpload.colQtySold", "Qty Sold")}</th>
+                    <th className="py-2.5 px-3">{t("salesUpload.colMatchedProduct", "Matched Catalog Product")}</th>
+                    <th className="py-2.5 px-3 text-center">{t("salesUpload.colMatch", "Match")}</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-slate-100">
@@ -257,31 +316,32 @@ export default function SalesExcelUploadModal({
                         {r.quantity.toLocaleString()}
                       </td>
                       <td className="py-2 px-3">
-                        <select
+                        <PortalSelect
                           value={r.matched_product_id || ""}
-                          onChange={(e) => handleMapProduct(idx, e.target.value)}
+                          onChange={(val) => handleMapProduct(idx, val)}
+                          searchable={true}
+                          menuMinWidth={280}
+                          options={[
+                            { value: "", label: t("salesUpload.skipUnmapped", "-- Skip / Unmapped --") },
+                            ...catalogProducts.map((p) => ({ value: p.id, label: `${p.name} (${p.sku})` })),
+                          ]}
                           className={`w-full px-2 py-1 rounded-lg border text-[11px] font-medium ${
                             r.matched_product_id
                               ? "border-slate-200 bg-white text-slate-800"
                               : "border-amber-300 bg-amber-50 text-amber-900 font-bold"
                           }`}
-                        >
-                          <option value="">-- Skip / Unmapped --</option>
-                          {catalogProducts.map((p) => (
-                            <option key={p.id} value={p.id}>
-                              {p.name} ({p.sku})
-                            </option>
-                          ))}
-                        </select>
+                        />
                       </td>
                       <td className="py-2 px-3 text-center">
                         {r.matched_product_id ? (
                           <span className="px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 border border-emerald-200 text-[10px] font-bold">
-                            {r.match_type === "MANUAL_MAP" ? "Mapped" : "Matched"}
+                            {r.match_type === "MANUAL_MAP"
+                              ? t("salesUpload.statusMapped", "Mapped")
+                              : t("salesUpload.statusMatched", "Matched")}
                           </span>
                         ) : (
                           <span className="px-2 py-0.5 rounded-full bg-amber-100 text-amber-800 border border-amber-200 text-[10px] font-bold">
-                            Unmatched
+                            {t("salesUpload.statusUnmatched", "Unmatched")}
                           </span>
                         )}
                       </td>
@@ -300,7 +360,7 @@ export default function SalesExcelUploadModal({
             onClick={onClose}
             className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
           >
-            Cancel
+            {t("common.cancel", "Cancel")}
           </button>
           <button
             type="button"
@@ -309,7 +369,11 @@ export default function SalesExcelUploadModal({
             className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
           >
             {committing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            <span>{committing ? "Applying Sales..." : `Apply Sales (${matchedCount} Products)`}</span>
+            <span>
+              {committing
+                ? t("salesUpload.applyingBtn", "Applying Sales...")
+                : t("salesUpload.applyBtn", `Apply Sales (${matchedCount} Products)`, { count: matchedCount })}
+            </span>
           </button>
         </div>
       </div>

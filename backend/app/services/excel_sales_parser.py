@@ -1,4 +1,5 @@
 import io
+import math
 import re
 import unicodedata
 from typing import List, Dict, Any, Optional, Tuple
@@ -46,6 +47,37 @@ def _read_excel_rows(file_bytes: bytes, filename: str) -> List[List[Any]]:
         raise ValueError("Invalid file format. Only Excel files (.xls or .xlsx) are supported.")
 
 
+def _clean_header(val: Any) -> str:
+    if val is None:
+        return ""
+    s = unicodedata.normalize("NFKD", str(val)).encode("ascii", "ignore").decode("ascii")
+    s = re.sub(r"[._]+", " ", s.lower())
+    s = re.sub(r"\s+", " ", s).strip()
+    return s
+
+
+def _to_number(val: Any, default: float = 0.0) -> float:
+    if val is None or val == "":
+        return default
+    if isinstance(val, (int, float)):
+        f = float(val)
+        return default if (math.isnan(f) or math.isinf(f)) else f
+    s = str(val).replace("\xa0", "").replace(" ", "").strip()
+    if not s:
+        return default
+    if "," in s and "." in s:
+        if s.rfind(",") > s.rfind("."):
+            s = s.replace(".", "").replace(",", ".")
+        else:
+            s = s.replace(",", "")
+    elif "," in s:
+        s = s.replace(",", ".")
+    try:
+        return float(s)
+    except (ValueError, TypeError):
+        return default
+
+
 def _find_col(headers: List[str], candidates: List[str]) -> int:
     for cand in candidates:
         for idx, h in enumerate(headers):
@@ -63,25 +95,48 @@ def parse_sales_excel(file_bytes: bytes, filename: str, db: Session, warehouse_i
     if not rows or len(rows) < 2:
         raise ValueError("Excel file is empty or has no data rows.")
 
-    # Locate header row (usually row 0, or first row containing code/description/quantity)
+    # Locate header row (handles both English and Portuguese POS/ERP exports)
     header_idx = 0
+    id_tokens = ("item", "code", "cod", "sku", "produto", "artigo", "descricao", "description")
+    qty_tokens = ("qty", "quantity", "quantidade", "qtd", "sales", "vendas")
     for r_idx in range(min(10, len(rows))):
-        row_str = " ".join(str(c or "").lower() for c in rows[r_idx])
-        if ("item" in row_str or "code" in row_str or "sku" in row_str or "produto" in row_str) and (
-            "qty" in row_str or "quantity" in row_str or "quantidade" in row_str or "sales" in row_str
-        ):
+        row_str = " ".join(_clean_header(c) for c in rows[r_idx])
+        if any(t in row_str for t in id_tokens) and any(t in row_str for t in qty_tokens):
             header_idx = r_idx
             break
 
-    headers = [str(c or "").strip().lower() for c in rows[header_idx]]
-    code_col = _find_col(headers, ["item code", "product code", "sku", "codigo", "code"])
-    desc_col = _find_col(headers, ["item description", "product name", "description", "produto", "descricao", "name"])
-    qty_col = _find_col(headers, ["quantity", "sales qty", "qty", "quantidade", "qtd"])
-    sales_col = _find_col(headers, ["sales", "total gross amount", "total", "amount", "valor"])
+    headers = [_clean_header(c) for c in rows[header_idx]]
+    code_col = _find_col(
+        headers,
+        [
+            "item code", "product code", "sku",
+            "cod artigo", "codigo artigo", "codigo do artigo",
+            "cod produto", "codigo produto", "codigo",
+            "artigo", "code", "cod",
+        ],
+    )
+    desc_col = _find_col(
+        headers,
+        [
+            "item description", "product name", "descricao",
+            "descricao artigo", "descricao do artigo",
+            "descricao produto", "descricao do produto",
+            "nome do produto", "nome produto", "produto",
+            "description", "name",
+        ],
+    )
+    qty_col = _find_col(
+        headers,
+        ["quantity", "sales qty", "qty", "quantidade", "qtd", "unidades", "units"],
+    )
+    sales_col = _find_col(
+        headers,
+        ["sales", "vendas", "total gross amount", "total bruto", "valor vendas", "valor", "amount", "total"],
+    )
 
     if qty_col == -1 or (code_col == -1 and desc_col == -1):
         raise ValueError(
-            "Could not detect required Excel columns. Expected 'Item Code'/'SKU', 'Item Description'/'Product Name', and 'Quantity'."
+            "Could not detect required Excel columns. Expected English ('Item Code'/'SKU', 'Item Description'/'Product Name', 'Quantity') or Portuguese ('Cód. Artigo', 'Descrição', 'Quantidade')."
         )
 
     # Load active catalog products & saved warehouse-scoped aliases
@@ -121,26 +176,25 @@ def parse_sales_excel(file_bytes: bytes, filename: str, db: Session, warehouse_i
         if not row:
             continue
 
-        raw_code = str(row[code_col] if code_col != -1 and code_col < len(row) else "").strip()
-        raw_desc = str(row[desc_col] if desc_col != -1 and desc_col < len(row) else "").strip()
+        raw_code_cell = row[code_col] if code_col != -1 and code_col < len(row) else None
+        raw_desc_cell = row[desc_col] if desc_col != -1 and desc_col < len(row) else None
+        if isinstance(raw_code_cell, float) and raw_code_cell.is_integer():
+            raw_code = str(int(raw_code_cell))
+        else:
+            raw_code = str(raw_code_cell).strip() if raw_code_cell is not None else ""
+        raw_desc = str(raw_desc_cell).strip() if raw_desc_cell is not None else ""
         raw_qty = row[qty_col] if qty_col < len(row) else 0
         raw_sales = row[sales_col] if sales_col != -1 and sales_col < len(row) else 0
 
-        # Skip blank / footer / total rows
+        # Skip blank / footer / total rows (EN & PT)
         if not raw_code and not raw_desc:
             continue
-        if raw_code.lower() in ("total", "grand total", "subtotal") or raw_desc.lower() in ("total", "grand total", "subtotal"):
+        footer_labels = ("total", "grand total", "subtotal", "sub-total", "total geral", "totais")
+        if raw_code.lower() in footer_labels or raw_desc.lower() in footer_labels:
             continue
 
-        try:
-            qty_val = int(round(float(raw_qty or 0)))
-        except (ValueError, TypeError):
-            qty_val = 0
-
-        try:
-            sales_val = float(raw_sales or 0)
-        except (ValueError, TypeError):
-            sales_val = 0.0
+        qty_val = int(round(_to_number(raw_qty, 0.0)))
+        sales_val = _to_number(raw_sales, 0.0)
 
         # Match product
         matched_product = None

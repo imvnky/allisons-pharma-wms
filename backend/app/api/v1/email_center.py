@@ -1,0 +1,660 @@
+import os
+import asyncio
+from datetime import datetime
+from zoneinfo import ZoneInfo, available_timezones
+from typing import Optional, List, Dict, Any
+from fastapi import APIRouter, Depends, HTTPException, Query
+from fastapi.responses import FileResponse
+from starlette.requests import Request
+from sqlalchemy.orm import Session
+from pydantic import BaseModel
+
+from app.core.config import settings
+from app.core.database import get_db, SessionLocal
+from app.core.deps import get_current_user, require_permission
+from app.models.entities import (
+    User, Warehouse, NotificationRule, NotificationRecipient,
+    EmailDispatchJob, EmailDispatchRecipient
+)
+from app.services.email_service import is_smtp_configured, send_email
+from app.services.email_report_builder import (
+    build_rule_email_content, dispatch_notification_job
+)
+
+router = APIRouter(prefix="/email-center", tags=["SMTP & Email Notification Center"])
+
+FEATURED_TIMEZONES: List[tuple] = [
+    ("Africa/Luanda", "West Africa Time — Luanda (WAT)"),
+    ("Asia/Kolkata", "India Standard Time — Kolkata / Mumbai (IST)"),
+    ("UTC", "Coordinated Universal Time (UTC)"),
+    ("Europe/Lisbon", "Western European Time — Lisbon (WET/WEST)"),
+    ("Europe/London", "Greenwich Mean Time — London (GMT/BST)"),
+    ("Europe/Paris", "Central European Time — Paris (CET/CEST)"),
+    ("Africa/Johannesburg", "South Africa Standard Time — Johannesburg (SAST)"),
+    ("Asia/Dubai", "Gulf Standard Time — Dubai (GST)"),
+    ("Asia/Singapore", "Singapore Standard Time (SGT)"),
+    ("Asia/Tokyo", "Japan Standard Time — Tokyo (JST)"),
+    ("America/New_York", "Eastern Time — New York (EST/EDT)"),
+    ("America/Chicago", "Central Time — Chicago (CST/CDT)"),
+    ("America/Los_Angeles", "Pacific Time — Los Angeles (PST/PDT)"),
+    ("America/Sao_Paulo", "Brasilia Time — Sao Paulo (BRT)"),
+    ("Australia/Sydney", "Australian Eastern Time — Sydney (AEST/AEDT)"),
+]
+
+
+def _format_tz_entry(tz_id: str, friendly: Optional[str] = None) -> Dict[str, Any]:
+    now_tz = datetime.now(ZoneInfo(tz_id))
+    offset = now_tz.utcoffset()
+    total_mins = int(offset.total_seconds() // 60) if offset is not None else 0
+    sign = "+" if total_mins >= 0 else "-"
+    abs_m = abs(total_mins)
+    hh, mm = divmod(abs_m, 60)
+    utc_str = f"UTC{sign}{hh:02d}:{mm:02d}"
+    abbr = now_tz.strftime("%Z")
+    label = f"({utc_str}) {friendly}" if friendly else f"({utc_str}) {tz_id.replace('_', ' ')} ({abbr})"
+    return {"value": tz_id, "label": label, "offset_minutes": total_mins}
+
+
+def get_standard_timezones() -> List[Dict[str, Any]]:
+    result: List[Dict[str, Any]] = []
+    featured_ids = set()
+    for tz_id, friendly in FEATURED_TIMEZONES:
+        try:
+            result.append(_format_tz_entry(tz_id, friendly))
+            featured_ids.add(tz_id)
+        except Exception:
+            pass
+
+    all_zones = sorted(
+        z for z in available_timezones()
+        if "/" in z and not z.startswith(("Etc/", "SystemV/", "posix/", "right/")) and z not in featured_ids
+    )
+    dynamic_entries: List[Dict[str, Any]] = []
+    for tz_id in all_zones:
+        try:
+            dynamic_entries.append(_format_tz_entry(tz_id))
+        except Exception:
+            pass
+    dynamic_entries.sort(key=lambda x: (x["offset_minutes"], x["value"]))
+    result.extend(dynamic_entries)
+    return [{"value": r["value"], "label": r["label"]} for r in result]
+
+
+TEMPLATE_PARAMETERS: List[Dict[str, str]] = [
+    {
+        "token": "{{date}}",
+        "description": "Current date in the rule's configured timezone (YYYY-MM-DD).",
+        "example": "2026-12-28",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{time}}",
+        "description": "Current dispatch time with timezone abbreviation.",
+        "example": "04:05 IST",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{period}}",
+        "description": "Current inventory/billing month (YYYY-MM).",
+        "example": "2026-12",
+        "applies_to": "Monthly Reports",
+    },
+    {
+        "token": "{{warehouse_name}}",
+        "description": "Selected warehouse scope name, or 'All Warehouses (Consolidated)'.",
+        "example": "Palanca Warehouse",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{rule_name}}",
+        "description": "Display title of the report or operational alert rule.",
+        "example": "Daily Book Stock Summary",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{sender_name}}",
+        "description": "Configured Sender Display Name for this rule.",
+        "example": "Amaldina WMS Reports",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{company_name}}",
+        "description": "Organization legal name.",
+        "example": "Amaldina Comércio Geral, Lda",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{portal_url}}",
+        "description": "Direct URL link to the WMS web portal.",
+        "example": "https://inventory.amaldina.com",
+        "applies_to": "All Reports & Alerts",
+    },
+    {
+        "token": "{{cycle_code}}",
+        "description": "Monthly Physical Inventory cycle identifier.",
+        "example": "INV-PALANCA-26122026-01",
+        "applies_to": "Inventory Cycle Alerts & Reports",
+    },
+    {
+        "token": "{{status}}",
+        "description": "Current status of the inventory cycle, arrival, or transfer.",
+        "example": "ACTIVE / COMPLETED / APPROVED",
+        "applies_to": "Operational Alerts",
+    },
+    {
+        "token": "{{reference}}",
+        "description": "Document / Request / Transfer / GRN tracking number.",
+        "example": "TR-2026-0001",
+        "applies_to": "Arrivals, Transfers & Sales Alerts",
+    },
+    {
+        "token": "{{user_name}}",
+        "description": "Full name of the user who triggered the action (or 'System Scheduler').",
+        "example": "Viren Joshi",
+        "applies_to": "Operational Alerts",
+    },
+    {
+        "token": "{{username}}",
+        "description": "Username of the user who triggered the action.",
+        "example": "superadmin",
+        "applies_to": "Operational Alerts",
+    },
+]
+
+
+class RuleUpdatePayload(BaseModel):
+    is_enabled: Optional[bool] = None
+    sender_email: Optional[str] = None
+    sender_name: Optional[str] = None
+    warehouse_scope: Optional[str] = None
+    schedule_frequency: Optional[str] = None
+    schedule_time: Optional[str] = None
+    schedule_day: Optional[int] = None
+    interval_hours: Optional[int] = None
+    timezone: Optional[str] = None
+    subject_template: Optional[str] = None
+    body_intro_template: Optional[str] = None
+    signature_html: Optional[str] = None
+    attach_excel: Optional[bool] = None
+    auto_include_supervisor: Optional[bool] = None
+
+
+class AddRecipientPayload(BaseModel):
+    user_id: Optional[int] = None
+    user_ids: Optional[List[int]] = None
+    email: Optional[str] = None
+    display_name: Optional[str] = None
+
+
+class SendTestPayload(BaseModel):
+    test_email: str
+
+
+def _ensure_super_admin(user: User):
+    if user.role.code != "SUPER_ADMIN":
+        raise HTTPException(status_code=403, detail="Only Super Admin can access SMTP & Email Configuration.")
+
+
+def _resolve_rule_recipients(db: Session, rule: NotificationRule) -> List[tuple]:
+    recips = [
+        (r.email.strip(), r.display_name or r.email.strip())
+        for r in rule.recipients
+        if r.is_active and r.email and r.email.strip()
+    ]
+    seen = {e.lower() for e, _ in recips}
+    if rule.auto_include_supervisor:
+        sup_q = db.query(User).filter(
+            User.is_active == True,
+            User.email.isnot(None),
+            User.role.has(code="SUPERVISOR"),
+        )
+        if rule.warehouse_scope and rule.warehouse_scope != "ALL":
+            wh_ids = [int(x.strip()) for x in rule.warehouse_scope.split(",") if x.strip().isdigit()]
+            if wh_ids:
+                sup_q = sup_q.filter(User.warehouse_id.in_(wh_ids))
+        for u in sup_q.all():
+            em = (u.email or "").strip()
+            if em and em.lower() not in seen:
+                seen.add(em.lower())
+                recips.append((em, u.full_name))
+    return recips
+
+
+@router.get("/overview")
+def get_email_center_overview(
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "VIEW")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+
+    rules = db.query(NotificationRule).order_by(NotificationRule.rule_type.desc(), NotificationRule.id.asc()).all()
+    users = db.query(User).filter(User.is_active == True).order_by(User.full_name.asc()).all()
+    warehouses = db.query(Warehouse).filter(Warehouse.is_active == True).order_by(Warehouse.id.asc()).all()
+
+    return {
+        "smtp": {
+            "configured": is_smtp_configured(),
+            "host": settings.SMTP_HOST or "",
+            "port": settings.SMTP_PORT,
+            "user": settings.SMTP_USER or "",
+            "password_masked": "••••••••••••" if settings.SMTP_PASSWORD else "",
+            "from_email": settings.SMTP_FROM_EMAIL or "",
+            "from_name": settings.SMTP_FROM_NAME or "",
+            "use_tls": settings.SMTP_USE_TLS,
+            "use_ssl": settings.SMTP_USE_SSL,
+        },
+        "rules": [
+            {
+                "id": r.id,
+                "rule_code": r.rule_code,
+                "rule_name": r.rule_name,
+                "rule_type": r.rule_type,
+                "is_enabled": r.is_enabled,
+                "sender_email": r.sender_email,
+                "sender_name": r.sender_name,
+                "warehouse_scope": r.warehouse_scope,
+                "schedule_frequency": r.schedule_frequency,
+                "schedule_time": r.schedule_time,
+                "schedule_day": r.schedule_day,
+                "interval_hours": r.interval_hours,
+                "timezone": r.timezone,
+                "subject_template": r.subject_template,
+                "body_intro_template": r.body_intro_template or "",
+                "signature_html": r.signature_html or "",
+                "attach_excel": r.attach_excel,
+                "auto_include_supervisor": r.auto_include_supervisor,
+                "last_run_slot": r.last_run_slot,
+                "recipients": [
+                    {
+                        "id": rec.id,
+                        "user_id": rec.user_id,
+                        "email": rec.email,
+                        "display_name": rec.display_name or rec.email,
+                        "is_active": rec.is_active,
+                    }
+                    for rec in r.recipients
+                ],
+            }
+            for r in rules
+        ],
+        "available_users": [
+            {
+                "id": u.id,
+                "username": u.username,
+                "full_name": u.full_name,
+                "email": u.email or "",
+                "role_name": u.role.name if u.role else "",
+                "warehouse_name": u.warehouse.name if u.warehouse else "All / HQ",
+            }
+            for u in users
+            if u.email
+        ],
+        "warehouses": [{"id": w.id, "code": w.code, "name": w.name} for w in warehouses],
+        "timezones": get_standard_timezones(),
+        "template_parameters": TEMPLATE_PARAMETERS,
+    }
+
+
+@router.put("/rules/{rule_id}")
+def update_notification_rule(
+    rule_id: int,
+    payload: RuleUpdatePayload,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "MANAGE_RULES")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Notification rule not found")
+
+    if payload.timezone is not None:
+        try:
+            ZoneInfo(payload.timezone)
+        except Exception:
+            raise HTTPException(status_code=400, detail=f"Invalid timezone: {payload.timezone}")
+        rule.timezone = payload.timezone
+
+    for field in (
+        "is_enabled", "sender_email", "sender_name", "warehouse_scope",
+        "schedule_frequency", "schedule_time", "schedule_day", "interval_hours",
+        "subject_template", "body_intro_template", "signature_html", "attach_excel", "auto_include_supervisor"
+    ):
+        val = getattr(payload, field)
+        if val is not None:
+            setattr(rule, field, val)
+
+    db.commit()
+    return {"status": "success", "message": f"Updated '{rule.rule_name}' settings."}
+
+
+@router.post("/rules/{rule_id}/recipients")
+def add_rule_recipient(
+    rule_id: int,
+    payload: AddRecipientPayload,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "MANAGE_RULES")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Notification rule not found")
+
+    # Batch user_ids support (multi-select WMS Users)
+    if payload.user_ids:
+        added = 0
+        users_to_add = db.query(User).filter(User.id.in_(payload.user_ids), User.is_active == True).all()
+        for u in users_to_add:
+            em = (u.email or "").strip()
+            if not em or "@" not in em:
+                continue
+            existing = db.query(NotificationRecipient).filter(
+                NotificationRecipient.rule_id == rule_id,
+                NotificationRecipient.email.ilike(em),
+            ).first()
+            if existing:
+                existing.is_active = True
+                if not existing.user_id:
+                    existing.user_id = u.id
+            else:
+                db.add(NotificationRecipient(
+                    rule_id=rule_id,
+                    user_id=u.id,
+                    email=em,
+                    display_name=u.full_name or em,
+                    is_active=True,
+                ))
+            added += 1
+        db.commit()
+        return {"status": "success", "added": added, "message": f"Added {added} user(s) to recipients."}
+
+    email_clean = (payload.email or "").strip()
+    if not email_clean or "@" not in email_clean:
+        if payload.user_id:
+            u = db.query(User).filter(User.id == payload.user_id).first()
+            if u and u.email:
+                email_clean = u.email.strip()
+        if not email_clean or "@" not in email_clean:
+            raise HTTPException(status_code=400, detail="Valid email address is required.")
+
+    existing = db.query(NotificationRecipient).filter(
+        NotificationRecipient.rule_id == rule_id,
+        NotificationRecipient.email.ilike(email_clean),
+    ).first()
+    if existing:
+        existing.is_active = True
+        db.commit()
+        return {"status": "success", "id": existing.id, "message": f"{email_clean} re-enabled."}
+
+    rec = NotificationRecipient(
+        rule_id=rule_id,
+        user_id=payload.user_id,
+        email=email_clean,
+        display_name=(payload.display_name or email_clean).strip(),
+        is_active=True,
+    )
+    db.add(rec)
+    db.commit()
+    db.refresh(rec)
+    return {"status": "success", "id": rec.id, "message": f"Added {email_clean}."}
+
+
+@router.delete("/recipients/{recipient_id}")
+def remove_rule_recipient(
+    recipient_id: int,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "MANAGE_RULES")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    rec = db.query(NotificationRecipient).filter(NotificationRecipient.id == recipient_id).first()
+    if not rec:
+        raise HTTPException(status_code=404, detail="Recipient not found")
+    email = rec.email
+    db.delete(rec)
+    db.commit()
+    return {"status": "success", "message": f"Removed {email}."}
+
+
+@router.post("/rules/{rule_id}/preview")
+def preview_rule_draft(
+    rule_id: int,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "VIEW")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Notification rule not found")
+
+    content = build_rule_email_content(db, rule)
+    return {
+        "rule_code": rule.rule_code,
+        "rule_name": rule.rule_name,
+        "from_email": rule.sender_email,
+        "from_name": rule.sender_name,
+        "subject": content["subject"],
+        "html_body": content["html_body"],
+        "attachment_filename": content["attachment_filename"],
+    }
+
+
+@router.post("/rules/{rule_id}/send-test")
+def send_rule_test_draft(
+    rule_id: int,
+    payload: SendTestPayload,
+    request: Request,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "SEND_TEST")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Notification rule not found")
+
+    target = (payload.test_email or "").strip()
+    if not target or "@" not in target:
+        raise HTTPException(status_code=400, detail="Valid test email is required.")
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    job = dispatch_notification_job(
+        db=db,
+        rule=rule,
+        recipients=[(target, current_user.full_name)],
+        trigger_mode="TEST_DRAFT",
+        triggered_by_user=current_user,
+        request_id=req_id,
+    )
+    return {
+        "status": "success" if job.sent_count > 0 else "failed",
+        "job_id": job.id,
+        "sent_count": job.sent_count,
+        "failed_count": job.failed_count,
+        "message": f"Test draft dispatched to {target} ({job.sent_count} sent, {job.failed_count} failed).",
+    }
+
+
+@router.post("/smtp-test")
+def test_smtp_connectivity(
+    payload: SendTestPayload,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "SEND_TEST")),
+):
+    _ensure_super_admin(current_user)
+    target = (payload.test_email or "").strip()
+    if not target or "@" not in target:
+        raise HTTPException(status_code=400, detail="Valid test email address is required.")
+
+    ok, err = send_email(
+        to_email=target,
+        subject="Amaldina WMS — SMTP Connectivity Test",
+        html_body=(
+            f"<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0;border-radius:12px;'>"
+            f"<h2 style='color:#1e3a8a;margin-top:0;'>Amaldina • Alisons IMS SMTP Test</h2>"
+            f"<p>This confirms your SMTP transport (<strong>{settings.SMTP_HOST}:{settings.SMTP_PORT}</strong>) "
+            f"is connected and authorized to send from <code>{settings.SMTP_FROM_EMAIL}</code>.</p>"
+            f"<p style='font-size:12px;color:#64748b;'>Triggered by: {current_user.full_name} ({current_user.username})</p>"
+            f"</div>"
+        ),
+    )
+    if not ok:
+        raise HTTPException(status_code=500, detail=f"SMTP send failed: {err}")
+    return {"status": "success", "message": f"SMTP test email sent successfully to {target}."}
+
+
+@router.post("/rules/{rule_id}/run-now")
+def run_rule_now(
+    rule_id: int,
+    request: Request,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "SEND_TEST")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    rule = db.query(NotificationRule).filter(NotificationRule.id == rule_id).first()
+    if not rule:
+        raise HTTPException(status_code=404, detail="Notification rule not found")
+
+    recips = _resolve_rule_recipients(db, rule)
+    if not recips:
+        raise HTTPException(status_code=400, detail="No active recipients configured for this rule.")
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    job = dispatch_notification_job(
+        db=db,
+        rule=rule,
+        recipients=recips,
+        trigger_mode="MANUAL",
+        triggered_by_user=current_user,
+        request_id=req_id,
+    )
+    return {
+        "status": "success",
+        "job_id": job.id,
+        "sent_count": job.sent_count,
+        "failed_count": job.failed_count,
+        "message": f"Sent to {job.sent_count}/{job.total_recipients} recipients.",
+    }
+
+
+@router.get("/jobs")
+def list_email_dispatch_jobs(
+    limit: int = Query(50, le=200),
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "VIEW_LOGS")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    jobs = db.query(EmailDispatchJob).order_by(EmailDispatchJob.created_at.desc()).limit(limit).all()
+
+    return [
+        {
+            "id": j.id,
+            "rule_code": j.rule_code,
+            "job_title": j.job_title,
+            "triggered_by_name": j.triggered_by_name,
+            "trigger_mode": j.trigger_mode,
+            "sender_email": j.sender_email,
+            "sender_name": j.sender_name,
+            "subject": j.subject,
+            "rendered_html": j.rendered_html,
+            "has_attachment": bool(j.attachment_path and os.path.exists(j.attachment_path)),
+            "attachment_filename": j.attachment_filename,
+            "total_recipients": j.total_recipients,
+            "sent_count": j.sent_count,
+            "failed_count": j.failed_count,
+            "request_id": j.request_id,
+            "created_at": j.created_at.strftime("%Y-%m-%d %H:%M:%S") if j.created_at else "",
+            "recipients": [
+                {
+                    "id": r.id,
+                    "recipient_email": r.recipient_email,
+                    "recipient_name": r.recipient_name or r.recipient_email,
+                    "status": r.status,
+                    "error_message": r.error_message or "",
+                    "sent_at": r.sent_at.strftime("%Y-%m-%d %H:%M:%S") if r.sent_at else "",
+                }
+                for r in j.recipients
+            ],
+        }
+        for j in jobs
+    ]
+
+
+@router.get("/jobs/{job_id}/attachment")
+def download_job_attachment(
+    job_id: int,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "VIEW_LOGS")),
+    db: Session = Depends(get_db),
+):
+    _ensure_super_admin(current_user)
+    job = db.query(EmailDispatchJob).filter(EmailDispatchJob.id == job_id).first()
+    if not job or not job.attachment_path or not os.path.exists(job.attachment_path):
+        raise HTTPException(status_code=404, detail="Archived attachment not found for this job.")
+
+    return FileResponse(
+        path=job.attachment_path,
+        filename=job.attachment_filename or f"report_job_{job.id}.xlsx",
+        media_type="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+    )
+
+
+def _is_rule_due(rule: NotificationRule, now_local: datetime) -> Optional[str]:
+    hhmm = now_local.strftime("%H:%M")
+    if rule.schedule_frequency == "DAILY":
+        if hhmm == rule.schedule_time:
+            return f"{now_local.strftime('%Y-%m-%d')}@{rule.schedule_time}"
+    elif rule.schedule_frequency == "WEEKLY":
+        target_wd = rule.schedule_day if rule.schedule_day is not None else 0
+        if now_local.weekday() == target_wd and hhmm == rule.schedule_time:
+            return f"{now_local.strftime('%Y-W%W')}@{rule.schedule_time}"
+    elif rule.schedule_frequency == "MONTHLY":
+        target_day = rule.schedule_day if rule.schedule_day is not None else 1
+        if now_local.day == target_day and hhmm == rule.schedule_time:
+            return f"{now_local.strftime('%Y-%m')}@{rule.schedule_time}"
+    elif rule.schedule_frequency == "INTERVAL_HOURS":
+        hrs = max(1, int(rule.interval_hours or 24))
+        if now_local.minute == 0 and (now_local.hour % hrs == 0):
+            return now_local.strftime("%Y-%m-%dT%H:00")
+    return None
+
+
+def run_email_scheduler_tick():
+    """Checks all enabled SCHEDULED_REPORT rules and dispatches due jobs idempotently."""
+    if not is_smtp_configured():
+        return
+    db: Session = SessionLocal()
+    try:
+        rules = db.query(NotificationRule).filter(
+            NotificationRule.rule_type == "SCHEDULED_REPORT",
+            NotificationRule.is_enabled == True,
+        ).all()
+        for rule in rules:
+            try:
+                tz = ZoneInfo(rule.timezone or "Africa/Luanda")
+            except Exception:
+                tz = ZoneInfo("UTC")
+            now_local = datetime.now(tz)
+            slot = _is_rule_due(rule, now_local)
+            if not slot or rule.last_run_slot == slot:
+                continue
+            recips = _resolve_rule_recipients(db, rule)
+            if not recips:
+                continue
+            rule.last_run_slot = slot
+            db.commit()
+            dispatch_notification_job(
+                db=db,
+                rule=rule,
+                recipients=recips,
+                trigger_mode="SCHEDULER",
+            )
+    except Exception as exc:
+        print(f"[Email Scheduler Notice] {exc}")
+    finally:
+        db.close()
+
+
+async def email_scheduler_loop():
+    await asyncio.sleep(10)
+    while True:
+        try:
+            await asyncio.to_thread(run_email_scheduler_tick)
+        except Exception as exc:
+            print(f"[Email Scheduler Loop Error] {exc}")
+        await asyncio.sleep(55)

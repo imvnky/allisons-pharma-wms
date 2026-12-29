@@ -54,6 +54,11 @@ class User(Base):
     email = Column(String(100), unique=True, index=True, nullable=True)
     full_name = Column(String(100), nullable=False)
     hashed_password = Column(String(255), nullable=False)
+    must_change_password = Column(Boolean, default=False, nullable=False)
+    temp_password_hash = Column(String(255), nullable=True)
+    temp_password_expires_at = Column(DateTime(timezone=True), nullable=True)
+    token_version = Column(Integer, default=1, nullable=False)
+    password_changed_at = Column(DateTime(timezone=True), nullable=True)
     role_id = Column(Integer, ForeignKey("roles.id"), nullable=False)
     warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=True) # None for HQ/SuperAdmin
     is_active = Column(Boolean, default=True)
@@ -145,10 +150,13 @@ class Product(Base):
 
 class InventorySession(Base):
     __tablename__ = "inventory_sessions"
+    __table_args__ = (
+        UniqueConstraint("warehouse_id", "audit_date", name="uq_inventory_session_wh_date"),
+    )
 
     id = Column(Integer, primary_key=True, index=True)
-    warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False)
-    audit_date = Column(Date, nullable=False)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False, index=True)
+    audit_date = Column(Date, nullable=False, index=True)
     audit_cycle_number = Column(String(50), nullable=True) # e.g. "AUD-MUL-20261122"
     status = Column(String(30), default="UNDER_PROCESS") # 'NOT_STARTED', 'UNDER_PROCESS', 'INVENTORY_DONE'
     finalized_by = Column(Integer, ForeignKey("users.id"), nullable=True)
@@ -164,11 +172,14 @@ class DailyReconciliationRecord(Base):
 
     id = Column(Integer, primary_key=True, index=True)
     docket_number = Column(String(50), nullable=True) # e.g. "VAR-2026-0001"
-    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     
     opening_stock = Column(Integer, default=0, nullable=False)
     arrivals_qty = Column(Integer, default=0, nullable=False)
+    sea_arrivals_qty = Column(Integer, default=0, nullable=False)
+    air_arrivals_qty = Column(Integer, default=0, nullable=False)
+    internal_arrivals_qty = Column(Integer, default=0, nullable=False)
     transfers_qty = Column(Integer, default=0, nullable=False)
     sales_qty = Column(Integer, default=0, nullable=False) # Entered manually by Supervisor
     
@@ -193,12 +204,13 @@ class PhysicalCount(Base):
     id = Column(Integer, primary_key=True, index=True)
     ticket_number = Column(String(50), index=True, nullable=True) # e.g. "CNT-2026-0001"
     request_id = Column(String(50), nullable=True) # e.g. "REQ-20261122-A8C3F"
-    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False)
-    monthly_cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="SET NULL"), nullable=True)
-    product_id = Column(Integer, ForeignKey("products.id"), nullable=False)
+    session_id = Column(Integer, ForeignKey("inventory_sessions.id", ondelete="CASCADE"), nullable=False, index=True)
+    monthly_cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="SET NULL"), nullable=True, index=True)
+    product_id = Column(Integer, ForeignKey("products.id"), nullable=False, index=True)
     submitted_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     count_type = Column(String(20), nullable=False) # 'CARTON', 'LOOSE', 'DISPLAY'
     quantity = Column(Integer, nullable=False)
+    expiry_date = Column(Date, nullable=True)
     change_reason_key = Column(String(50), nullable=True) # Required for display change
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
@@ -293,11 +305,17 @@ class Transfer(Base):
     status = Column(String(30), default="IN_TRANSIT") # 'DRAFT', 'IN_TRANSIT', 'APPROVED', 'DISCREPANCY'
     approved_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     approved_at = Column(DateTime(timezone=True), nullable=True)
+    verified_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    verified_at = Column(DateTime(timezone=True), nullable=True)
+    verification_status = Column(String(30), nullable=True) # 'MATCHED' | 'DISCREPANCY'
+    verification_notes = Column(Text, nullable=True)
     notes = Column(Text, nullable=True)
 
     items = relationship("TransferItem", back_populates="transfer", cascade="all, delete-orphan")
     from_warehouse = relationship("Warehouse", foreign_keys=[from_warehouse_id])
     to_warehouse = relationship("Warehouse", foreign_keys=[to_warehouse_id])
+    approver = relationship("User", foreign_keys=[approved_by])
+    verifier = relationship("User", foreign_keys=[verified_by])
 
 class TransferItem(Base):
     __tablename__ = "transfer_items"
@@ -308,10 +326,16 @@ class TransferItem(Base):
     item_category = Column(String(30), default="MEDICINE", nullable=False) # 'MEDICINE' or 'GIFT_ARTICLE'
     custom_item_name = Column(String(150), nullable=True)
     batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
     carton_packing = Column(Integer, default=1, nullable=False) # Carton Packing (How much Qty in a Carton)
     cartons_dispatched = Column(Integer, default=0, nullable=False) # Quantity of Cartons
-    dispatched_qty = Column(Integer, nullable=False) # Total Units (cartons * packing)
+    sent_loose_qty = Column(Integer, default=0, nullable=False) # Optional loose units sent
+    dispatched_qty = Column(Integer, nullable=False) # Total Units (cartons * packing + loose)
+    received_cartons = Column(Integer, nullable=True)
+    received_loose_qty = Column(Integer, nullable=True)
     received_qty = Column(Integer, nullable=True)
+    variance_units = Column(Integer, nullable=True)
+    verification_status = Column(String(20), nullable=True) # 'MATCHED' | 'SHORTAGE' | 'SURPLUS'
 
     transfer = relationship("Transfer", back_populates="items")
     product = relationship("Product")
@@ -357,6 +381,8 @@ class MonthlyInventoryCycle(Base):
     id = Column(Integer, primary_key=True, index=True)
     warehouse_id = Column(Integer, ForeignKey("warehouses.id"), nullable=False, index=True)
     cycle_month = Column(String(7), nullable=False, index=True) # e.g. "2026-05"
+    period_start_date = Column(Date, nullable=True)
+    period_end_date = Column(Date, nullable=True)
     cycle_code = Column(String(50), unique=True, nullable=False) # e.g. "INV-PALANCA-202605-01"
     status = Column(String(20), default="ACTIVE", nullable=False) # 'ACTIVE', 'COMPLETED'
     started_by = Column(Integer, ForeignKey("users.id"), nullable=False)
@@ -382,6 +408,9 @@ class MonthlyInventoryItem(Base):
 
     opening_stock = Column(Integer, default=0, nullable=False)
     arrivals_qty = Column(Integer, default=0, nullable=False)
+    sea_arrivals_qty = Column(Integer, default=0, nullable=False)
+    air_arrivals_qty = Column(Integer, default=0, nullable=False)
+    internal_arrivals_qty = Column(Integer, default=0, nullable=False)
     transfers_qty = Column(Integer, default=0, nullable=False)
     sales_qty = Column(Integer, default=0, nullable=False)
 
@@ -394,10 +423,37 @@ class MonthlyInventoryItem(Base):
     variance = Column(Integer, default=0, nullable=False)
     remarks = Column(Text, nullable=True)
     is_physical_reset = Column(Boolean, default=False, nullable=False)
+    is_rectified = Column(Boolean, default=False, nullable=False)
+    rectified_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    rectified_at = Column(DateTime(timezone=True), nullable=True)
+    rectified_reason = Column(String(255), nullable=True)
+    rectified_carton_lots = Column(JSON, nullable=True)
+    rectified_loose_lots = Column(JSON, nullable=True)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
 
     cycle = relationship("MonthlyInventoryCycle", back_populates="items")
     product = relationship("Product")
+    rectifier = relationship("User", foreign_keys=[rectified_by])
+    rectification_logs = relationship("MonthlyInventoryRectificationLog", back_populates="monthly_item", cascade="all, delete-orphan")
+
+
+class MonthlyInventoryRectificationLog(Base):
+    __tablename__ = "monthly_inventory_rectifications"
+
+    id = Column(Integer, primary_key=True, index=True)
+    cycle_id = Column(Integer, ForeignKey("monthly_inventory_cycles.id", ondelete="CASCADE"), nullable=False, index=True)
+    monthly_item_id = Column(Integer, ForeignKey("monthly_inventory_items.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False)
+    performed_by = Column(Integer, ForeignKey("users.id"), nullable=False)
+    performed_at = Column(DateTime(timezone=True), server_default=func.now())
+    reason = Column(String(255), nullable=True)
+    previous_values = Column(JSON, nullable=True)
+    new_values = Column(JSON, nullable=True)
+
+    cycle = relationship("MonthlyInventoryCycle")
+    monthly_item = relationship("MonthlyInventoryItem", back_populates="rectification_logs")
+    product = relationship("Product")
+    actor = relationship("User", foreign_keys=[performed_by])
 
 
 class SalesUploadLog(Base):
@@ -436,6 +492,8 @@ class WarehouseOpeningStock(Base):
     loose_qty = Column(Integer, default=0, nullable=False)
     display_qty = Column(Integer, default=0, nullable=False)
     total_units = Column(Integer, default=0, nullable=False)
+    batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
     remarks = Column(String(255), nullable=True)
     entered_by = Column(Integer, ForeignKey("users.id"), nullable=False)
     updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
@@ -459,4 +517,113 @@ class WarehouseOpeningStockAuditLog(Base):
 
     warehouse = relationship("Warehouse")
     actor = relationship("User", foreign_keys=[performed_by])
+
+
+class WarehouseOpeningStockLot(Base):
+    __tablename__ = "warehouse_opening_stock_lots"
+
+    id = Column(Integer, primary_key=True, index=True)
+    warehouse_id = Column(Integer, ForeignKey("warehouses.id", ondelete="CASCADE"), nullable=False, index=True)
+    product_id = Column(Integer, ForeignKey("products.id", ondelete="CASCADE"), nullable=False, index=True)
+    opening_date = Column(Date, nullable=False)
+    batch_number = Column(String(50), nullable=True)
+    expiry_date = Column(Date, nullable=True)
+    total_units = Column(Integer, default=0, nullable=False)
+    remarks = Column(String(255), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    warehouse = relationship("Warehouse")
+    product = relationship("Product")
+
+
+class SystemSetting(Base):
+    __tablename__ = "system_settings"
+
+    key = Column(String(100), primary_key=True)
+    bool_value = Column(Boolean, default=True, nullable=False)
+    updated_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+
+    updater = relationship("User", foreign_keys=[updated_by])
+
+
+class NotificationRule(Base):
+    __tablename__ = "notification_rules"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_code = Column(String(80), unique=True, index=True, nullable=False)
+    rule_name = Column(String(150), nullable=False)
+    rule_type = Column(String(30), nullable=False) # 'SCHEDULED_REPORT' or 'EVENT_TRIGGER'
+    is_enabled = Column(Boolean, default=False, nullable=False)
+    sender_email = Column(String(150), default="noreply@amaldina.com", nullable=False)
+    sender_name = Column(String(150), default="Amaldina • Alisons IMS", nullable=False)
+    warehouse_scope = Column(String(120), default="ALL", nullable=False) # 'ALL' or comma-separated warehouse IDs
+    schedule_frequency = Column(String(30), default="DAILY", nullable=False) # 'DAILY', 'WEEKLY', 'MONTHLY', 'INTERVAL_HOURS'
+    schedule_time = Column(String(10), default="08:00", nullable=False) # 'HH:MM'
+    schedule_day = Column(Integer, nullable=True) # 0-6 for WEEKLY, 1-28 for MONTHLY
+    interval_hours = Column(Integer, default=24, nullable=False)
+    timezone = Column(String(64), default="Africa/Luanda", nullable=False)
+    subject_template = Column(String(255), nullable=False)
+    body_intro_template = Column(Text, nullable=True)
+    signature_html = Column(Text, nullable=True)
+    attach_excel = Column(Boolean, default=True, nullable=False)
+    auto_include_supervisor = Column(Boolean, default=False, nullable=False)
+    last_run_slot = Column(String(64), nullable=True)
+    updated_at = Column(DateTime(timezone=True), server_default=func.now(), onupdate=func.now())
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    recipients = relationship("NotificationRecipient", back_populates="rule", cascade="all, delete-orphan")
+
+
+class NotificationRecipient(Base):
+    __tablename__ = "notification_recipients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_id = Column(Integer, ForeignKey("notification_rules.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    email = Column(String(150), nullable=False)
+    display_name = Column(String(150), nullable=True)
+    is_active = Column(Boolean, default=True, nullable=False)
+    created_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    rule = relationship("NotificationRule", back_populates="recipients")
+    user = relationship("User")
+
+
+class EmailDispatchJob(Base):
+    __tablename__ = "email_dispatch_jobs"
+
+    id = Column(Integer, primary_key=True, index=True)
+    rule_code = Column(String(80), index=True, nullable=False)
+    job_title = Column(String(200), nullable=False)
+    triggered_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    triggered_by_name = Column(String(150), default="System Scheduler", nullable=False)
+    trigger_mode = Column(String(30), default="SCHEDULER", nullable=False) # 'SCHEDULER', 'EVENT', 'TEST_DRAFT'
+    sender_email = Column(String(150), nullable=False)
+    sender_name = Column(String(150), nullable=False)
+    subject = Column(String(255), nullable=False)
+    rendered_html = Column(Text, nullable=True)
+    attachment_filename = Column(String(255), nullable=True)
+    attachment_path = Column(String(500), nullable=True)
+    total_recipients = Column(Integer, default=0, nullable=False)
+    sent_count = Column(Integer, default=0, nullable=False)
+    failed_count = Column(Integer, default=0, nullable=False)
+    request_id = Column(String(50), nullable=True)
+    created_at = Column(DateTime(timezone=True), server_default=func.now(), index=True)
+
+    recipients = relationship("EmailDispatchRecipient", back_populates="job", cascade="all, delete-orphan")
+
+
+class EmailDispatchRecipient(Base):
+    __tablename__ = "email_dispatch_recipients"
+
+    id = Column(Integer, primary_key=True, index=True)
+    job_id = Column(Integer, ForeignKey("email_dispatch_jobs.id", ondelete="CASCADE"), nullable=False, index=True)
+    recipient_email = Column(String(150), nullable=False)
+    recipient_name = Column(String(150), nullable=True)
+    status = Column(String(20), default="SENT", nullable=False) # 'SENT', 'FAILED'
+    error_message = Column(Text, nullable=True)
+    sent_at = Column(DateTime(timezone=True), server_default=func.now())
+
+    job = relationship("EmailDispatchJob", back_populates="recipients")
 
