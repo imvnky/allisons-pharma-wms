@@ -86,7 +86,7 @@ def main():
     db: Session = SessionLocal()
     try:
         print("=" * 68)
-        print("  ALISONS WMS — CLEAN OPERATIONAL DATA RESET (CATALOG PRESERVED)")
+        print("  ALISONS IMS — CLEAN OPERATIONAL DATA RESET (CATALOG PRESERVED)")
         print("=" * 68)
 
         print("\n[PRESERVED MASTER DATA COUNTS]")

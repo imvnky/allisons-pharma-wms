@@ -403,7 +403,7 @@ def execute_transfer_cleanup(
 
 def _print_plan(plan: Dict) -> None:
     print("=" * 84)
-    print("  ALISONS WMS - TRANSFER CLEANUP & DATE-ORDERED SEQUENCE REPLACEMENT")
+    print("  ALISONS IMS - TRANSFER CLEANUP & DATE-ORDERED SEQUENCE REPLACEMENT")
     print("=" * 84)
     print("\n[CURRENT TRANSFERS IN DATABASE]")
     for t in plan["all_transfers"]:

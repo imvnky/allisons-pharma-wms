@@ -222,7 +222,7 @@ def main():
     db: Session = SessionLocal()
     try:
         print("=" * 74)
-        print("  ALISONS WMS - PRODUCTION RESET (KEEP ONLY PRODUCT CATALOG & CONFIG)")
+        print("  ALISONS IMS - PRODUCTION RESET (KEEP ONLY PRODUCT CATALOG & CONFIG)")
         print("=" * 74)
 
         preview = collect_production_reset_preview(db)

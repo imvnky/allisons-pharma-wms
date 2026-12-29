@@ -43,7 +43,7 @@ def main():
         )
 
         print("=" * 64)
-        print("  ALISONS WMS — RESET PRODUCT UNIT PRICES TO $0.00")
+        print("  ALISONS IMS — RESET PRODUCT UNIT PRICES TO $0.00")
         print("=" * 64)
         print(f"  Total products in catalog : {total_products}")
         print(f"  Products with price != 0  : {non_zero_count}")

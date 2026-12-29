@@ -556,7 +556,7 @@ class NotificationRule(Base):
     rule_type = Column(String(30), nullable=False) # 'SCHEDULED_REPORT' or 'EVENT_TRIGGER'
     is_enabled = Column(Boolean, default=False, nullable=False)
     sender_email = Column(String(150), default="noreply@amaldina.com", nullable=False)
-    sender_name = Column(String(150), default="Amaldina • Alisons WMS", nullable=False)
+    sender_name = Column(String(150), default="Amaldina • Alisons IMS", nullable=False)
     warehouse_scope = Column(String(120), default="ALL", nullable=False) # 'ALL' or comma-separated warehouse IDs
     schedule_frequency = Column(String(30), default="DAILY", nullable=False) # 'DAILY', 'WEEKLY', 'MONTHLY', 'INTERVAL_HOURS'
     schedule_time = Column(String(10), default="08:00", nullable=False) # 'HH:MM'

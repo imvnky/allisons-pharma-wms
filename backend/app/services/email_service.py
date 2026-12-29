@@ -19,7 +19,7 @@ def _html_to_plain_text(html_content: str) -> str:
     text = html_lib.unescape(text)
     lines = [ln.strip() for ln in text.splitlines()]
     cleaned = "\n".join(ln for ln in lines if ln)
-    return cleaned or "Amaldina • Alisons WMS Notification"
+    return cleaned or "Amaldina • Alisons IMS Notification"
 
 
 def is_smtp_configured() -> bool:
@@ -44,7 +44,7 @@ def send_email(
         raise RuntimeError("SMTP is not configured.")
 
     eff_from_email = (from_email or settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "").strip()
-    eff_from_name = (from_name or settings.SMTP_FROM_NAME or "Amaldina • Alisons WMS").strip()
+    eff_from_name = (from_name or settings.SMTP_FROM_NAME or "Amaldina • Alisons IMS").strip()
     domain = eff_from_email.split("@")[-1] if "@" in eff_from_email else "amaldina.com"
 
     msg = EmailMessage()
@@ -102,12 +102,12 @@ def send_temp_password_email(
         raise RuntimeError("SMTP is not configured.")
 
     from_email = (settings.SMTP_FROM_EMAIL or settings.SMTP_USER or "").strip()
-    from_name = (settings.SMTP_FROM_NAME or "Amaldina • Alisons WMS").strip()
+    from_name = (settings.SMTP_FROM_NAME or "Amaldina • Alisons IMS").strip()
     portal_url = (settings.FRONTEND_URL or "https://inventory.amaldina.com").strip().rstrip("/")
 
     domain = from_email.split("@")[-1] if "@" in from_email else "amaldina.com"
     msg = EmailMessage()
-    msg["Subject"] = "Amaldina • Alisons WMS — Temporary Password (Valid 15 Minutes)"
+    msg["Subject"] = "Amaldina • Alisons IMS — Temporary Password (Valid 15 Minutes)"
     msg["From"] = formataddr((from_name, from_email))
     msg["Reply-To"] = formataddr((from_name, from_email))
     msg["To"] = to_email
@@ -116,7 +116,7 @@ def send_temp_password_email(
 
     plain_body = (
         f"Hello {full_name},\n\n"
-        f"A temporary password reset was requested for your Amaldina • Alisons WMS account ({username}).\n\n"
+        f"A temporary password reset was requested for your Amaldina • Alisons IMS account ({username}).\n\n"
         f"Temporary Password: {temp_password}\n"
         f"Valid For: {expires_minutes} minutes (single-use)\n"
         f"Portal URL: {portal_url}\n\n"
@@ -125,7 +125,7 @@ def send_temp_password_email(
     )
     html_body = f"""
     <div style="font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, sans-serif; color: #0f172a; max-width: 520px; margin: 0 auto; padding: 24px; border: 1px solid #e2e8f0; border-radius: 14px;">
-      <h2 style="margin: 0 0 8px 0; font-size: 18px; color: #312e81;">Amaldina • Alisons WMS</h2>
+      <h2 style="margin: 0 0 8px 0; font-size: 18px; color: #312e81;">Amaldina • Alisons IMS</h2>
       <p style="margin: 0 0 16px 0; font-size: 13px; color: #475569;">Temporary Password Reset</p>
       <p style="font-size: 14px; line-height: 1.5;">Hello <strong>{full_name}</strong>,</p>
       <p style="font-size: 14px; line-height: 1.5;">

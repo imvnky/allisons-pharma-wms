@@ -163,7 +163,7 @@ def main():
     args = parser.parse_args()
 
     print("=" * 84)
-    print("  ALISONS WMS - MONTHLY INVENTORY CYCLE CODE END-DATE RENAME (DDMMYYYY)")
+    print("  ALISONS IMS - MONTHLY INVENTORY CYCLE CODE END-DATE RENAME (DDMMYYYY)")
     print("=" * 84)
 
     db = SessionLocal()

@@ -178,7 +178,7 @@ def main():
     db: Session = SessionLocal()
     try:
         print("=" * 72)
-        print("  ALISONS WMS - CLEAN OPERATIONAL RESET (OPENING STOCK PRESERVED)")
+        print("  ALISONS IMS - CLEAN OPERATIONAL RESET (OPENING STOCK PRESERVED)")
         print("=" * 72)
 
         preview = collect_reset_preview(db, keep_api_logs=args.keep_api_logs)

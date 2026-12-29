@@ -487,7 +487,7 @@ def test_smtp_connectivity(
         subject="Amaldina WMS — SMTP Connectivity Test",
         html_body=(
             f"<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0;border-radius:12px;'>"
-            f"<h2 style='color:#1e3a8a;margin-top:0;'>Amaldina • Alisons WMS SMTP Test</h2>"
+            f"<h2 style='color:#1e3a8a;margin-top:0;'>Amaldina • Alisons IMS SMTP Test</h2>"
             f"<p>This confirms your SMTP transport (<strong>{settings.SMTP_HOST}:{settings.SMTP_PORT}</strong>) "
             f"is connected and authorized to send from <code>{settings.SMTP_FROM_EMAIL}</code>.</p>"
             f"<p style='font-size:12px;color:#64748b;'>Triggered by: {current_user.full_name} ({current_user.username})</p>"

@@ -300,7 +300,7 @@ export default function ReconciliationPage() {
       : null;
 
   return (
-    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3 lg:gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden print:h-auto print:overflow-visible print:p-0">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3 lg:gap-4 w-full lg:h-full lg:min-h-0 lg:overflow-hidden print:h-auto print:overflow-visible print:p-0">
       {/* Top Header & Operational Upload Date Picker */}
       <div className="shrink-0 flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>

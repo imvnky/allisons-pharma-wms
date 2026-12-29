@@ -1282,7 +1282,7 @@ function buildDailyBookSheetConfig({
     Array.from({ length: Math.max(0, count) }, () => ({ v: "", s: style }));
 
   const row1Cells = [
-    { v: `AMALDINA • ALISONS WMS  —  ${modeLabel}`, s: S.SLATE_HEADER },
+    { v: `AMALDINA • ALISONS IMS  —  ${modeLabel}`, s: S.SLATE_HEADER },
     ...padCells(headers.length - 1, S.SLATE_HEADER),
   ];
 

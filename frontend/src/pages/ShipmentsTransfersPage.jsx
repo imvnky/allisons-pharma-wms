@@ -1504,7 +1504,7 @@ export default function ShipmentsTransfersPage() {
   }
 
   return (
-    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {viewMode === "hub" && (
       <div className={viewTransferModal || viewArrivalModal || deleteArrivalModal ? "flex flex-col gap-5 lg:flex-1 lg:min-h-0 no-print" : "flex flex-col gap-5 lg:flex-1 lg:min-h-0"}>
       {/* Top Header */}

@@ -225,7 +225,7 @@ export default function DashboardPage({ setCurrentView }) {
     salesList.length > 0 && salesList.every((s) => Boolean(s.uploaded));
 
   return (
-    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-3 sm:p-5 lg:p-8 flex flex-col gap-3.5 lg:gap-5 w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Banner & Quick Controls */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
         <div>

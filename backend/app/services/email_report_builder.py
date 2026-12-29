@@ -191,7 +191,7 @@ def _write_daily_book_worksheet(
     font_banner_main = Font(name="Calibri", size=12, bold=True, color="FFFFFF")
     font_banner_sub = Font(name="Calibri", size=10, bold=True, color="1E293B")
 
-    row1 = [f"AMALDINA • ALISONS WMS  —  {mode_label}"] + [""] * max(0, num_cols - 1)
+    row1 = [f"AMALDINA • ALISONS IMS  —  {mode_label}"] + [""] * max(0, num_cols - 1)
     ws.append(row1[:num_cols])
     ws.row_dimensions[1].height = 28
     if num_cols > 1:
@@ -539,7 +539,7 @@ def _build_daily_book_report_payload(
 
 DEFAULT_SIGNATURE_HTML = (
     "<p style='margin:0;'>Best regards,<br/>"
-    "<strong>Amaldina • Alisons WMS</strong><br/>"
+    "<strong>Amaldina • Alisons IMS</strong><br/>"
     "<span style='color:#64748b;font-size:12px;'>Automated Inventory &amp; Distribution Reporting</span></p>"
 )
 
@@ -564,7 +564,7 @@ def _wrap_html_email(
     return f"""
     <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;max-width:680px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;">
       <div style="border-bottom:2px solid #1e3a8a;padding-bottom:12px;margin-bottom:18px;">
-        <div style="font-size:18px;font-weight:900;color:#1e3a8a;">Amaldina • Alisons WMS</div>
+        <div style="font-size:18px;font-weight:900;color:#1e3a8a;">Amaldina • Alisons IMS</div>
         <div style="font-size:13px;font-weight:700;color:#475569;margin-top:2px;">{title}</div>
       </div>
       <div style="font-size:13.5px;line-height:1.65;color:#1e293b;">{intro}</div>

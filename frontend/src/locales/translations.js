@@ -1,5 +1,5 @@
 /**
- * Alisons WMS — Bilingual Localization Dictionary
+ * Alisons IMS — Bilingual Localization Dictionary
  * Supported Languages:
  *   - 'pt': Português (Angola) - Official National Language & Warehouse Operations
  *   - 'en': English (UK/US) - Headquarters & Technical Overview
@@ -7,7 +7,7 @@
 
 export const translations = {
   "en": {
-    "appTitle": "Alisons WMS",
+    "appTitle": "Alisons IMS",
     "appSubtitle": "Warehouse Management System",
     "warehouse": "Warehouse",
     "warehouses": "Warehouses",
@@ -1329,7 +1329,7 @@ export const translations = {
     }
   },
   "pt": {
-    "appTitle": "Alisons WMS",
+    "appTitle": "Alisons IMS",
     "appSubtitle": "Sistema de Gestão de Armazém",
     "warehouse": "Armazém",
     "warehouses": "Armazéns",

@@ -434,7 +434,7 @@ def _print_plan(plan: Dict[str, Any]) -> None:
     a = plan["after_item_preview"]
 
     print("=" * 84)
-    print("  ALISONS WMS - SCOPED MONTHLY SALE CORRECTION PLAN")
+    print("  ALISONS IMS - SCOPED MONTHLY SALE CORRECTION PLAN")
     print("=" * 84)
     print(f"\n[TARGET SCOPE]")
     print(f"  Warehouse : {wh.code} ({wh.name}, id={wh.id})")

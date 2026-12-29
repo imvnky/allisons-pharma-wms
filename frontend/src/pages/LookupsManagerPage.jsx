@@ -99,7 +99,7 @@ export default function LookupsManagerPage() {
   }
 
   return (
-    <div className="p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-6 lg:p-8 flex flex-col gap-5 w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Top Header */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>
@@ -130,169 +130,168 @@ export default function LookupsManagerPage() {
 
       {/* Split View */}
       <div className="lg:flex-1 lg:min-h-0 lg:overflow-y-auto pr-0.5">
-      <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
-        {/* Left Panel: Categories (4 cols) */}
-        <div className="md:col-span-4 bento-card p-4 space-y-3">
-          <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider px-2">
-            {t("lookups.categoriesTitle", "Configurable Dictionaries")} ({lookups.length})
-          </div>
+        <div className="grid grid-cols-1 md:grid-cols-12 gap-6">
+          {/* Left Panel: Categories (4 cols) */}
+          <div className="md:col-span-4 bento-card p-4 space-y-3">
+            <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider px-2">
+              {t("lookups.categoriesTitle", "Configurable Dictionaries")} ({lookups.length})
+            </div>
 
-          <div className="space-y-1">
-            {lookups.map((lt) => {
-              const isSelected = selectedType?.type_code === lt.type_code;
-              return (
-                <button
-                  key={lt.type_code}
-                  onClick={() => setSelectedType(lt)}
-                  className={`w-full text-left p-3 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer ${isSelected
+            <div className="space-y-1">
+              {lookups.map((lt) => {
+                const isSelected = selectedType?.type_code === lt.type_code;
+                return (
+                  <button
+                    key={lt.type_code}
+                    onClick={() => setSelectedType(lt)}
+                    className={`w-full text-left p-3 rounded-xl text-xs flex items-center justify-between transition-colors cursor-pointer ${isSelected
                       ? "bg-indigo-50/80 text-indigo-900 font-bold border border-indigo-200 shadow-2xs"
                       : "hover:bg-slate-50 text-slate-700"
-                    }`}
-                >
-                  <div className="space-y-0.5 min-w-0">
-                    <div className="truncate">{lt.type_name}</div>
-                    <div className="text-[10px] text-slate-400 font-mono">{lt.type_code}</div>
+                      }`}
+                  >
+                    <div className="space-y-0.5 min-w-0">
+                      <div className="truncate">{lt.type_name}</div>
+                      <div className="text-[10px] text-slate-400 font-mono">{lt.type_code}</div>
+                    </div>
+                    <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
+                      {lt.values?.length || 0}
+                    </span>
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+
+          {/* Right Panel: Values Grid (8 cols) */}
+          <div className="md:col-span-8 bento-card overflow-hidden">
+            {selectedType ? (
+              <div>
+                <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
+                  <div>
+                    <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
+                      {selectedType.type_name}
+                    </h2>
+                    <p className="text-[10px] text-slate-400 font-mono mt-0.5">{selectedType.type_code}</p>
                   </div>
-                  <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-slate-100 text-slate-600 shrink-0">
-                    {lt.values?.length || 0}
+                  <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
+                    {selectedType.values?.length || 0} {t("lookups.availableOptions", "Available Options")}
                   </span>
-                </button>
-              );
-            })}
+                </div>
+
+                {/* Mobile Lookup Cards (< 768px) */}
+                <div className="md:hidden p-3 space-y-2.5">
+                  {selectedType.values?.map((val) => (
+                    <div
+                      key={`mob-lk-${val.id}`}
+                      className={`p-3 rounded-xl border border-slate-200 bg-white space-y-2 ${!val.is_active ? "opacity-65 bg-slate-50" : ""
+                        }`}
+                    >
+                      <div className="flex items-start justify-between gap-2">
+                        <div className="min-w-0">
+                          <div className="text-sm font-bold text-slate-900 break-words">{val.label}</div>
+                          <div className="text-[11px] font-mono text-indigo-700 font-bold mt-0.5">
+                            #{val.sort_order} • {val.key}
+                          </div>
+                        </div>
+                        {val.is_active ? (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 shrink-0">
+                            {t("common.enabled", "Enabled")}
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 shrink-0">
+                            {t("common.disabled", "Disabled")}
+                          </span>
+                        )}
+                      </div>
+                      <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-100">
+                        <button
+                          type="button"
+                          onClick={() => handleToggleValue(val)}
+                          className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          {val.is_active ? <Ban className="w-3 h-3" /> : <RotateCcw className="w-3 h-3" />}
+                          <span>{val.is_active ? t("common.disabled", "Disable") : t("common.enabled", "Enable")}</span>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleDeleteValue(val)}
+                          className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
+                        >
+                          <Trash2 className="w-3 h-3" />
+                          <span>{t("common.delete", "Delete")}</span>
+                        </button>
+                      </div>
+                    </div>
+                  ))}
+                </div>
+
+                <div className="hidden md:block overflow-x-auto">
+                  <table className="w-full text-left text-xs border-collapse">
+                    <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
+                      <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
+                        <th className="py-3 px-4 w-16 text-center">{t("lookups.colOrder", "Order")}</th>
+                        <th className="py-3 px-4">{t("lookups.colKey", "Database Key")}</th>
+                        <th className="py-3 px-4">{t("lookups.colLabel", "Display Label (Shown in UI Dropdown)")}</th>
+                        <th className="py-3 px-4 text-center">{t("lookups.colStatus", "Active Status")}</th>
+                        <th className="py-3 px-4 text-right">{t("common.actions", "Actions")}</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-slate-100 text-slate-700">
+                      {selectedType.values?.map((val) => (
+                        <tr key={val.id} className={`hover:bg-slate-50/70 transition-colors ${!val.is_active ? "opacity-60 bg-slate-50/40" : ""}`}>
+                          <td className="py-3 px-4 text-center font-mono font-bold text-slate-400">
+                            {val.sort_order}
+                          </td>
+                          <td className="py-3 px-4 font-mono font-bold text-indigo-700">
+                            {val.key}
+                          </td>
+                          <td className="py-3 px-4 font-semibold text-slate-900">
+                            {val.label}
+                          </td>
+                          <td className="py-3 px-4 text-center">
+                            {val.is_active ? (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
+                                <Check className="w-3 h-3 text-emerald-600" />
+                                <span>{t("common.enabled", "Enabled")}</span>
+                              </span>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
+                                <Ban className="w-3 h-3 text-slate-400" />
+                                <span>{t("common.disabled", "Disabled")}</span>
+                              </span>
+                            )}
+                          </td>
+                          <td className="py-3 px-4 text-right">
+                            <div className="flex items-center justify-end gap-1.5">
+                              <button
+                                onClick={() => handleToggleValue(val)}
+                                className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
+                                title={val.is_active ? t("lookups.disableTooltip", "Disable Option") : t("lookups.enableTooltip", "Enable Option")}
+                              >
+                                {val.is_active ? <Ban className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
+                              </button>
+                              <button
+                                onClick={() => handleDeleteValue(val)}
+                                className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
+                                title={t("lookups.deleteTooltip", "Delete Option")}
+                              >
+                                <Trash2 className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </td>
+                        </tr>
+                      ))}
+                    </tbody>
+                  </table>
+                </div>
+              </div>
+            ) : (
+              <div className="p-12 text-center text-slate-400 text-xs">
+                {t("lookups.selectCategoryPrompt", "Select a category on the left to inspect or add options.")}
+              </div>
+            )}
           </div>
         </div>
-
-        {/* Right Panel: Values Grid (8 cols) */}
-        <div className="md:col-span-8 bento-card overflow-hidden">
-          {selectedType ? (
-            <div>
-              <div className="p-4 border-b border-slate-100 flex items-center justify-between bg-slate-50/50">
-                <div>
-                  <h2 className="text-xs font-bold text-slate-900 uppercase tracking-wider">
-                    {selectedType.type_name}
-                  </h2>
-                  <p className="text-[10px] text-slate-400 font-mono mt-0.5">{selectedType.type_code}</p>
-                </div>
-                <span className="text-[10px] font-bold text-indigo-700 bg-indigo-50 border border-indigo-200 px-2 py-0.5 rounded-full">
-                  {selectedType.values?.length || 0} {t("lookups.availableOptions", "Available Options")}
-                </span>
-              </div>
-
-              {/* Mobile Lookup Cards (< 768px) */}
-              <div className="md:hidden p-3 space-y-2.5">
-                {selectedType.values?.map((val) => (
-                  <div
-                    key={`mob-lk-${val.id}`}
-                    className={`p-3 rounded-xl border border-slate-200 bg-white space-y-2 ${
-                      !val.is_active ? "opacity-65 bg-slate-50" : ""
-                    }`}
-                  >
-                    <div className="flex items-start justify-between gap-2">
-                      <div className="min-w-0">
-                        <div className="text-sm font-bold text-slate-900 break-words">{val.label}</div>
-                        <div className="text-[11px] font-mono text-indigo-700 font-bold mt-0.5">
-                          #{val.sort_order} • {val.key}
-                        </div>
-                      </div>
-                      {val.is_active ? (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 shrink-0">
-                          {t("common.enabled", "Enabled")}
-                        </span>
-                      ) : (
-                        <span className="px-2 py-0.5 rounded-full text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 shrink-0">
-                          {t("common.disabled", "Disabled")}
-                        </span>
-                      )}
-                    </div>
-                    <div className="flex items-center justify-end gap-2 pt-1.5 border-t border-slate-100">
-                      <button
-                        type="button"
-                        onClick={() => handleToggleValue(val)}
-                        className="px-2.5 py-1 rounded-lg border border-slate-200 text-slate-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        {val.is_active ? <Ban className="w-3 h-3" /> : <RotateCcw className="w-3 h-3" />}
-                        <span>{val.is_active ? t("common.disabled", "Disable") : t("common.enabled", "Enable")}</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => handleDeleteValue(val)}
-                        className="px-2.5 py-1 rounded-lg border border-rose-200 text-rose-600 text-[11px] font-bold inline-flex items-center gap-1 cursor-pointer"
-                      >
-                        <Trash2 className="w-3 h-3" />
-                        <span>{t("common.delete", "Delete")}</span>
-                      </button>
-                    </div>
-                  </div>
-                ))}
-              </div>
-
-              <div className="hidden md:block overflow-x-auto">
-                <table className="w-full text-left text-xs border-collapse">
-                  <thead className="sticky top-0 z-10 bg-slate-50 shadow-2xs">
-                    <tr className="bg-slate-50 border-b border-slate-200/80 text-[11px] font-bold text-slate-500 uppercase tracking-wider">
-                      <th className="py-3 px-4 w-16 text-center">{t("lookups.colOrder", "Order")}</th>
-                      <th className="py-3 px-4">{t("lookups.colKey", "Database Key")}</th>
-                      <th className="py-3 px-4">{t("lookups.colLabel", "Display Label (Shown in UI Dropdown)")}</th>
-                      <th className="py-3 px-4 text-center">{t("lookups.colStatus", "Active Status")}</th>
-                      <th className="py-3 px-4 text-right">{t("common.actions", "Actions")}</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-slate-100 text-slate-700">
-                    {selectedType.values?.map((val) => (
-                      <tr key={val.id} className={`hover:bg-slate-50/70 transition-colors ${!val.is_active ? "opacity-60 bg-slate-50/40" : ""}`}>
-                        <td className="py-3 px-4 text-center font-mono font-bold text-slate-400">
-                          {val.sort_order}
-                        </td>
-                        <td className="py-3 px-4 font-mono font-bold text-indigo-700">
-                          {val.key}
-                        </td>
-                        <td className="py-3 px-4 font-semibold text-slate-900">
-                          {val.label}
-                        </td>
-                        <td className="py-3 px-4 text-center">
-                          {val.is_active ? (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded-full">
-                              <Check className="w-3 h-3 text-emerald-600" />
-                              <span>{t("common.enabled", "Enabled")}</span>
-                            </span>
-                          ) : (
-                            <span className="inline-flex items-center gap-1 text-[10px] font-bold text-slate-500 bg-slate-100 border border-slate-200 px-2 py-0.5 rounded-full">
-                              <Ban className="w-3 h-3 text-slate-400" />
-                              <span>{t("common.disabled", "Disabled")}</span>
-                            </span>
-                          )}
-                        </td>
-                        <td className="py-3 px-4 text-right">
-                          <div className="flex items-center justify-end gap-1.5">
-                            <button
-                              onClick={() => handleToggleValue(val)}
-                              className="p-1.5 rounded-lg border border-slate-200 text-slate-600 hover:text-indigo-600 hover:bg-indigo-50 cursor-pointer"
-                              title={val.is_active ? t("lookups.disableTooltip", "Disable Option") : t("lookups.enableTooltip", "Enable Option")}
-                            >
-                              {val.is_active ? <Ban className="w-3.5 h-3.5" /> : <RotateCcw className="w-3.5 h-3.5" />}
-                            </button>
-                            <button
-                              onClick={() => handleDeleteValue(val)}
-                              className="p-1.5 rounded-lg border border-rose-200 text-rose-600 hover:bg-rose-50 cursor-pointer"
-                              title={t("lookups.deleteTooltip", "Delete Option")}
-                            >
-                              <Trash2 className="w-3.5 h-3.5" />
-                            </button>
-                          </div>
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            </div>
-          ) : (
-            <div className="p-12 text-center text-slate-400 text-xs">
-              {t("lookups.selectCategoryPrompt", "Select a category on the left to inspect or add options.")}
-            </div>
-          )}
-        </div>
-      </div>
       </div>
 
       {/* Add Option Modal */}

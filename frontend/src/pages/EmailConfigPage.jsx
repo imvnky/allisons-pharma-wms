@@ -625,7 +625,7 @@ export default function EmailConfigPage() {
 
   return (
     <div className="flex-1 min-h-0 overflow-y-auto w-full">
-      <div className="p-6 lg:p-8 space-y-6 max-w-[1600px] mx-auto">
+      <div className="p-6 lg:p-8 space-y-6">
         {/* Header */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
           <div>
@@ -1426,7 +1426,7 @@ export default function EmailConfigPage() {
                       <RichTextEditor
                         value={
                           activeEdit.signature_html ||
-                          "<p>Best regards,<br/><strong>Amaldina • Alisons WMS</strong><br/>Automated Inventory &amp; Distribution Reporting</p>"
+                          "<p>Best regards,<br/><strong>Amaldina • Alisons IMS</strong><br/>Automated Inventory &amp; Distribution Reporting</p>"
                         }
                         onChange={(html) => updateField(activeRule.id, "signature_html", html)}
                         parameters={overview?.template_parameters || []}

@@ -3,6 +3,7 @@ import { useAuth } from "../context/AuthContext";
 import { useLanguage } from "../context/LanguageContext";
 import { apiRequest } from "../services/api";
 import ChangePasswordModal from "./ChangePasswordModal";
+import { getVisibleNavSections, findNavItemById } from "../config/navigationConfig";
 import {
   MapPin,
   Shield,
@@ -20,22 +21,25 @@ import {
   Copy,
   ExternalLink,
   ArrowRight,
+  ArrowLeft,
   FileSpreadsheet,
   Truck,
   Ship,
   Boxes,
   Terminal,
   Package,
-  Menu
+  LayoutGrid,
+  User as UserIcon
 } from "lucide-react";
 
-export default function Navbar({ currentView, setCurrentView, onToggleMobileNav }) {
+export default function Navbar({ currentView, setCurrentView }) {
   const { user, activeWarehouse, setActiveWarehouse, logout } = useAuth();
   const { language, setLanguage, t } = useLanguage();
   const [showUserMenu, setShowUserMenu] = useState(false);
   const [showChangePasswordModal, setShowChangePasswordModal] = useState(false);
   const [showWhMenu, setShowWhMenu] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [showAppSwitcher, setShowAppSwitcher] = useState(false);
 
   // Universal Activity & Audit Tracker Modal State
   const [showTrackerModal, setShowTrackerModal] = useState(false);
@@ -69,7 +73,7 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           setWarehouses(list);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
   }, [user?.id]);
 
   useEffect(() => {
@@ -181,57 +185,150 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
     }
   }
 
+  const navSections = !isCountingStaffOnly ? getVisibleNavSections(user, t) : [];
+  const activeModule = currentView && currentView !== "home" ? findNavItemById(user, t, currentView) : null;
+
   return (
-    <header className="h-14 sm:h-16 shrink-0 bg-white border-b border-slate-200/90 px-2.5 sm:px-6 flex items-center justify-between gap-1.5 sm:gap-2 z-30 shadow-xs">
-      {/* Left: Mobile Drawer Button (non-counting roles) + Brand + Universal Searchbar */}
-      <div className="flex items-center gap-1.5 sm:gap-6 lg:gap-8 shrink-0 lg:flex-1 lg:min-w-0 lg:max-w-2xl">
-        {!isCountingStaffOnly && onToggleMobileNav && (
-          <button
-            type="button"
-            onClick={onToggleMobileNav}
-            aria-label={language === "pt" ? "Abrir Menu" : "Toggle Menu"}
-            className="lg:hidden p-1.5 sm:p-2 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200 text-slate-700 shrink-0 cursor-pointer"
-          >
-            <Menu className="w-4 h-4" />
-          </button>
-        )}
+    <header className="h-14 shrink-0 bg-white border-b border-[#C4C5D7] px-3 sm:px-6 flex items-center justify-between gap-2 z-30">
+      {/* Left: Brand + Home/App Switcher (non-counting roles) + Universal Searchbar */}
+      <div className="flex items-center gap-1.5 sm:gap-3 lg:gap-4 shrink-0 lg:flex-1 lg:min-w-0">
         <div
           onClick={() => {
             if (!setCurrentView) return;
             const isCountingOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
-            setCurrentView(isCountingOnly ? "counting" : "dashboard");
+            setCurrentView(isCountingOnly ? "counting" : "home");
+            setShowAppSwitcher(false);
           }}
-          className="flex items-center gap-2.5 sm:gap-3 cursor-pointer group shrink-0"
-          title="Amaldina Comércio Geral • Alisons WMS"
+          className="flex items-center gap-2 sm:gap-2.5 cursor-pointer group shrink-0"
+          title="Amaldina Comércio Geral • Alisons IMS"
         >
-          <div className="w-8 h-8 sm:w-10 sm:h-10 rounded-xl overflow-hidden shadow-xs flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all">
+          <div className="w-8 h-8 sm:w-9 sm:h-9 rounded-xl overflow-hidden shadow-xs flex items-center justify-center shrink-0 group-hover:scale-105 group-hover:shadow-md transition-all">
             <img
               src="/app-logo.png"
               alt="Amaldina Logo"
               className="w-full h-full object-contain"
             />
           </div>
-          <div className={isCountingStaffOnly ? "" : "hidden sm:block"}>
+          <div className={isCountingStaffOnly ? "" : "hidden md:block"}>
             <div className="text-sm font-black text-slate-900 tracking-tight leading-none">
               Amaldina
             </div>
             <div className="text-[10px] font-semibold text-slate-500 tracking-wider uppercase mt-0.5">
-              Alisons WMS
+              Alisons IMS
             </div>
           </div>
         </div>
 
-        {/* Universal Activity & Audit Tracking Search Pill (Pulled to Left) */}
+        {/* Home & Quick App Switcher (Non-counting roles) */}
+        {!isCountingStaffOnly && (
+          <div className="flex items-center gap-1.5 relative shrink-0">
+            {currentView !== "home" && (
+              <button
+                type="button"
+                onClick={() => {
+                  setCurrentView("home");
+                  setShowAppSwitcher(false);
+                }}
+                className="px-2.5 py-1.5 rounded-lg bg-[#F3F2FE] hover:bg-[#EDEDF9] text-[#1A1B23] hover:text-[#0037B0] border border-[#C4C5D7] hover:border-[#0037B0] text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors"
+                title={language === "pt" ? "Voltar ao Início" : "Back to Home Tiles"}
+              >
+                <ArrowLeft className="w-3.5 h-3.5 text-[#0037B0]" />
+                <span className="hidden sm:inline">{language === "pt" ? "Início" : "Home"}</span>
+              </button>
+            )}
+
+            <button
+              type="button"
+              onClick={() => {
+                setShowAppSwitcher((p) => !p);
+                setShowWhMenu(false);
+                setShowNotifications(false);
+                setShowUserMenu(false);
+              }}
+              className={`px-2.5 py-1.5 rounded-lg border text-xs font-semibold flex items-center gap-1.5 cursor-pointer transition-colors ${showAppSwitcher
+                ? "bg-[#0037B0] text-white border-[#0037B0]"
+                : "bg-[#F3F2FE] hover:bg-[#EDEDF9] text-[#1A1B23] border-[#C4C5D7] hover:border-[#0037B0]"
+                }`}
+              title={language === "pt" ? "Mudar de Módulo" : "Switch App / Module"}
+            >
+              <LayoutGrid className={`w-3.5 h-3.5 ${showAppSwitcher ? "text-white" : "text-[#0037B0]"}`} />
+              <span className="hidden sm:inline">
+                {activeModule ? activeModule.label : language === "pt" ? "Módulos" : "Apps"}
+              </span>
+              <ChevronDown className={`w-3.5 h-3.5 transition-transform ${showAppSwitcher ? "rotate-180" : ""}`} />
+            </button>
+
+            {showAppSwitcher && (
+              <>
+                <div
+                  className="fixed inset-0 z-40"
+                  onClick={() => setShowAppSwitcher(false)}
+                />
+                <div className="absolute left-0 top-full mt-2 w-[320px] sm:w-[440px] max-h-[75vh] overflow-y-auto bg-white border border-slate-200 rounded-2xl shadow-2xl p-4 z-50 space-y-4">
+                  <div className="flex items-center justify-between border-b border-slate-100 pb-2.5">
+                    <div className="text-xs font-black text-slate-900 flex items-center gap-1.5">
+                      <LayoutGrid className="w-4 h-4 text-indigo-600" />
+                      <span>{language === "pt" ? "Mudar de Módulo" : "Quick App Switcher"}</span>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setCurrentView("home");
+                        setShowAppSwitcher(false);
+                      }}
+                      className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
+                    >
+                      {language === "pt" ? "Ver Todos os Blocos →" : "All Tiles →"}
+                    </button>
+                  </div>
+
+                  {navSections.map((sec) => (
+                    <div key={sec.id} className="space-y-1.5">
+                      <div className="text-[10px] font-black text-slate-400 uppercase tracking-wider px-1">
+                        {sec.title}
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-1.5">
+                        {sec.items.map((item) => {
+                          const Icon = item.icon;
+                          const isCurrent = currentView === item.id;
+                          return (
+                            <button
+                              key={item.id}
+                              type="button"
+                              onClick={() => {
+                                setCurrentView(item.id);
+                                setShowAppSwitcher(false);
+                              }}
+                              className={`flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left text-xs font-bold transition-colors cursor-pointer ${isCurrent
+                                ? "bg-indigo-600 text-white shadow-xs"
+                                : "bg-slate-50/70 hover:bg-indigo-50 text-slate-700 hover:text-indigo-700"
+                                }`}
+                            >
+                              <Icon className={`w-4 h-4 shrink-0 ${isCurrent ? "text-white" : "text-indigo-600"}`} />
+                              <span className="truncate">{item.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  ))}
+                </div>
+              </>
+            )}
+          </div>
+        )}
+
+        {/* Universal Activity & Audit Tracking Search Pill */}
         <div className="hidden lg:flex items-center flex-1 max-w-md">
           <div
             onClick={() => setShowTrackerModal(true)}
             className="relative w-full cursor-pointer group"
           >
-            <Search className="w-3.5 h-3.5 absolute left-3.5 top-1/2 -translate-y-1/2 text-slate-400 group-hover:text-indigo-600 transition-colors" />
-            <div className="w-full pl-9 pr-16 py-1.5 bg-slate-50 hover:bg-slate-100/90 text-xs border border-slate-200 rounded-xl text-slate-400 flex items-center transition-all select-none">
+            <Search className="w-3.5 h-3.5 absolute left-3 top-1/2 -translate-y-1/2 text-[#434655] group-hover:text-[#0037B0] transition-colors" />
+            <div className="w-full pl-9 pr-14 py-1.5 bg-[#F3F2FE] hover:bg-white text-xs border border-[#C4C5D7] group-hover:border-[#0037B0] rounded-lg text-[#434655] flex items-center transition-colors select-none">
               <span>{t("nav.searchTrackPlaceholder", "Track Request ID, TRN, GRN, Ticket, or SKU...")}</span>
             </div>
-            <div className="absolute right-2.5 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1.5 py-0.5 bg-white border border-slate-200 rounded-md text-[10px] font-semibold text-slate-400 shadow-2xs">
+            <div className="absolute right-2 top-1/2 -translate-y-1/2 flex items-center gap-0.5 px-1.5 py-0.5 bg-white border border-[#C4C5D7] rounded font-mono text-[10px] font-medium text-[#434655]">
               <Command className="w-2.5 h-2.5" />
               <span>K</span>
             </div>
@@ -255,16 +352,16 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           <button
             onClick={() => setShowWhMenu(!showWhMenu)}
             disabled={user?.role?.code !== "SUPER_ADMIN" && user?.role?.code !== "HQ_ADMIN"}
-            className="flex items-center gap-1 sm:gap-2 px-1.5 sm:px-3 py-1 sm:py-1.5 rounded-xl bg-slate-50 hover:bg-slate-100 border border-slate-200/90 text-slate-800 text-[11px] sm:text-xs font-semibold transition-colors shadow-2xs"
+            className="flex items-center gap-1.5 sm:gap-2 px-2.5 sm:px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F2FE] border border-[#C4C5D7] hover:border-[#0037B0] text-[#1A1B23] text-[11px] sm:text-xs font-semibold transition-colors cursor-pointer"
           >
-            <MapPin className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-            <span className="truncate max-w-[66px] sm:max-w-[180px]">
+            <MapPin className="w-3.5 h-3.5 text-[#0037B0] shrink-0" />
+            <span className="truncate max-w-[66px] sm:max-w-[190px]">
               {activeWarehouse?.id === "ALL"
                 ? allWarehousesLabel
                 : activeWarehouse?.name || warehouses[0]?.name || "Mulemba"}
             </span>
             {(user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") && (
-              <ChevronDown className="w-3 h-3 text-slate-400 ml-0.5" />
+              <ChevronDown className="w-3.5 h-3.5 text-[#434655] ml-0.5" />
             )}
           </button>
 
@@ -294,15 +391,15 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
         </div>
 
         {/* Live System Indicator */}
-        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-emerald-50 border border-emerald-200/70 text-emerald-700 text-[11px] font-bold">
-          <span className="w-1.5 h-1.5 rounded-full bg-emerald-500 animate-pulse"></span>
+        <div className="hidden sm:flex items-center gap-1.5 px-2.5 py-1 rounded-full bg-[#DCFCE7] text-[#14532D] text-[11px] font-bold">
+          <span className="w-2 h-2 rounded-full bg-[#15803D]"></span>
           <span>{t("online", "Online")}</span>
         </div>
 
         {/* Country & Language Switcher — always reachable on Mobile, Tablet & Desktop */}
         <button
           onClick={() => setLanguage(language === "pt" ? "en" : "pt")}
-          className="flex items-center gap-1 px-1.5 sm:px-2.5 py-1 rounded-lg bg-slate-100 hover:bg-slate-200/80 border border-slate-200/60 text-[11px] font-bold text-slate-700 transition-colors cursor-pointer"
+          className="flex items-center gap-1 px-2 sm:px-2.5 py-1.5 rounded-lg bg-white hover:bg-[#F3F2FE] border border-[#C4C5D7] font-mono text-[11px] font-semibold text-[#1A1B23] transition-colors cursor-pointer"
           title={`Active Language: ${language === "pt" ? "Português (AO)" : "English"}. Click to switch.`}
         >
           <span className="hidden sm:inline">{language === "pt" ? "🇦🇴" : "🇬🇧"}</span>
@@ -314,11 +411,11 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
           <div className="relative">
             <button
               onClick={() => setShowNotifications(!showNotifications)}
-              className="relative p-1.5 sm:p-2 rounded-xl hover:bg-slate-100 text-slate-600 border border-transparent hover:border-slate-200 transition-colors cursor-pointer"
+              className="relative w-9 h-9 rounded-lg flex items-center justify-center bg-white hover:bg-[#F3F2FE] text-[#434655] hover:text-[#1A1B23] border border-[#C4C5D7] transition-colors cursor-pointer"
             >
               <Bell className="w-4 h-4" />
               {notifications.length > 0 && (
-                <span className="absolute top-1 right-1 w-2 h-2 rounded-full bg-rose-500 ring-2 ring-white"></span>
+                <span className="absolute top-1.5 right-1.5 w-2 h-2 rounded-full bg-[#BA1A1A]"></span>
               )}
             </button>
 
@@ -360,61 +457,66 @@ export default function Navbar({ currentView, setCurrentView, onToggleMobileNav 
         {/* Vertical divider */}
         <div className="hidden sm:block w-px h-6 bg-slate-200"></div>
 
-        {/* User Profile Menu */}
+        {/* User Profile Menu (Icon-only trigger; details appear on click) */}
         <div className="relative">
           <button
-            onClick={() => setShowUserMenu(!showUserMenu)}
-            className="flex items-center gap-1 sm:gap-2 pl-0.5 sm:pl-1.5 pr-0.5 sm:pr-2 py-1 rounded-xl hover:bg-slate-100/80 transition-all border border-transparent hover:border-slate-200 cursor-pointer"
+            type="button"
+            onClick={() => {
+              setShowUserMenu((prev) => !prev);
+              setShowAppSwitcher(false);
+              setShowWhMenu(false);
+              setShowNotifications(false);
+            }}
+            aria-label={user?.full_name || "User Profile"}
+            title={user?.full_name ? `${user.full_name} (${user?.role?.name || "User"})` : "User Profile"}
+            className={`w-9 h-9 rounded-lg flex items-center justify-center border transition-colors cursor-pointer ${showUserMenu
+              ? "bg-[#1D4ED8] text-white border-[#1D4ED8]"
+              : "bg-[#0037B0] hover:bg-[#1D4ED8] text-white border-[#0037B0]"
+              }`}
           >
-            <div className="w-8 h-8 rounded-xl bg-gradient-to-tr from-indigo-600 to-blue-600 text-white font-bold flex items-center justify-center text-xs shadow-xs">
-              {user?.full_name ? user.full_name.split(" ").map((n) => n[0]).join("") : "U"}
-            </div>
-            <div className="text-left hidden xl:block">
-              <div className="text-xs font-bold text-slate-900 leading-tight truncate max-w-[120px]">
-                {user?.full_name || "User"}
-              </div>
-              <div className="text-[10px] text-indigo-600 font-semibold">{user?.role?.name || "Staff"}</div>
-            </div>
-            <ChevronDown className="hidden sm:block w-3.5 h-3.5 text-slate-400" />
+            <UserIcon className="w-4 h-4" />
           </button>
 
           {showUserMenu && (
-            <div className="absolute top-full mt-1.5 right-0 w-64 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40 animate-slideDown">
-              <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/60 rounded-t-2xl">
-                <div className="text-xs font-bold text-slate-900">{user?.full_name}</div>
-                <div className="text-[11px] text-slate-500 mt-0.5">{user?.email || user?.username}</div>
-                <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
-                  <Shield className="w-2.5 h-2.5 text-indigo-600" />
-                  <span>{user?.role?.name}</span>
+            <>
+              <div className="fixed inset-0 z-30" onClick={() => setShowUserMenu(false)} />
+              <div className="absolute top-full mt-1.5 right-0 w-64 bg-white rounded-2xl shadow-xl border border-slate-200 py-2 z-40 animate-slideDown">
+                <div className="px-4 py-3 border-b border-slate-100 bg-slate-50/60 rounded-t-2xl">
+                  <div className="text-xs font-bold text-slate-900">{user?.full_name}</div>
+                  <div className="text-[11px] text-slate-500 mt-0.5">{user?.email || user?.username}</div>
+                  <div className="mt-2 inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full bg-indigo-100 text-indigo-800 text-[10px] font-bold">
+                    <Shield className="w-2.5 h-2.5 text-indigo-600" />
+                    <span>{user?.role?.name}</span>
+                  </div>
+                  <div className="text-[10px] text-slate-500 mt-1.5">
+                    {t("scope", "Scope")}: <span className="font-semibold text-slate-700">{user?.warehouse?.name || t("nationalScope", "All Angola (HQ)")}</span>
+                  </div>
                 </div>
-                <div className="text-[10px] text-slate-500 mt-1.5">
-                  {t("scope", "Scope")}: <span className="font-semibold text-slate-700">{user?.warehouse?.name || t("nationalScope", "All Angola (HQ)")}</span>
-                </div>
-              </div>
 
-              <div className="p-2 space-y-1">
-                <button
-                  onClick={() => {
-                    setShowUserMenu(false);
-                    setShowChangePasswordModal(true);
-                  }}
-                  className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 rounded-xl font-bold flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
-                  <span>{t("login.changePasswordTitle", "Change Password")}</span>
-                </button>
-                <button
-                  onClick={() => {
-                    logout();
-                    setShowUserMenu(false);
-                  }}
-                  className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50 rounded-xl font-bold flex items-center gap-2 transition-colors cursor-pointer"
-                >
-                  <LogOut className="w-3.5 h-3.5 text-rose-600" />
-                  <span>{t("signOut", "Sign Out")}</span>
-                </button>
+                <div className="p-2 space-y-1">
+                  <button
+                    onClick={() => {
+                      setShowUserMenu(false);
+                      setShowChangePasswordModal(true);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs text-slate-700 hover:bg-slate-100 rounded-xl font-bold flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <KeyRound className="w-3.5 h-3.5 text-indigo-600" />
+                    <span>{t("login.changePasswordTitle", "Change Password")}</span>
+                  </button>
+                  <button
+                    onClick={() => {
+                      logout();
+                      setShowUserMenu(false);
+                    }}
+                    className="w-full text-left px-3 py-2 text-xs text-rose-600 hover:bg-rose-50 rounded-xl font-bold flex items-center gap-2 transition-colors cursor-pointer"
+                  >
+                    <LogOut className="w-3.5 h-3.5 text-rose-600" />
+                    <span>{t("signOut", "Sign Out")}</span>
+                  </button>
+                </div>
               </div>
-            </div>
+            </>
           )}
         </div>
       </div>

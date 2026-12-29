@@ -494,7 +494,7 @@ export default function StockCountingPage() {
       : t("counting.displayFloor", "Display Floor");
 
   return (
-    <div className="p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 flex flex-col gap-3 sm:gap-4 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
+    <div className="p-3.5 sm:p-5 lg:p-8 pb-24 lg:pb-8 flex flex-col gap-3 sm:gap-4 w-full lg:h-full lg:min-h-0 lg:overflow-hidden">
       {/* Header */}
       <div className="shrink-0 flex flex-col lg:flex-row lg:items-center justify-between gap-3 sm:gap-4 border-b border-slate-200/90 pb-3 sm:pb-4">
         <div>

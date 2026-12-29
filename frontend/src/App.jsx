@@ -3,11 +3,11 @@ import { AuthProvider, useAuth } from "./context/AuthContext";
 import { LanguageProvider, useLanguage } from "./context/LanguageContext";
 import { DialogProvider } from "./context/DialogContext";
 import Navbar from "./components/Navbar";
-import Sidebar from "./components/Sidebar";
 import LoginPage from "./pages/LoginPage";
 import ChangePasswordModal from "./components/ChangePasswordModal";
 
 // Pages
+import HomeLauncherPage from "./pages/HomeLauncherPage";
 import DashboardPage from "./pages/DashboardPage";
 import StockCountingPage from "./pages/StockCountingPage";
 import ReconciliationPage from "./pages/ReconciliationPage";
@@ -24,19 +24,17 @@ import ReportsPage from "./pages/ReportsPage";
 import EmailConfigPage from "./pages/EmailConfigPage";
 
 function MainApp() {
-  const [currentView, setCurrentView] = useState("dashboard");
-  const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [currentView, setCurrentView] = useState("home");
   const { user, loading } = useAuth();
   const { language } = useLanguage();
   const isCountingStaffOnly = ["CARTON_STAFF", "LOOSE_STAFF", "DISPLAY_STAFF"].includes(user?.role?.code);
 
   useEffect(() => {
-    setMobileNavOpen(false);
     if (!user) {
-      setCurrentView("dashboard");
+      setCurrentView("home");
       return;
     }
-    setCurrentView(isCountingStaffOnly ? "counting" : "dashboard");
+    setCurrentView(isCountingStaffOnly ? "counting" : "home");
   }, [user?.id, isCountingStaffOnly]);
 
   if (loading) {
@@ -49,8 +47,8 @@ function MainApp() {
           <div className="w-7 h-7 border-3 border-indigo-600 border-t-transparent rounded-full animate-spin mx-auto shadow-xs"></div>
           <div className="text-slate-600 font-semibold tracking-wide">
             {language === "pt"
-              ? "A ligar ao Portal Amaldina • Alisons WMS..."
-              : "Connecting to Amaldina • Alisons WMS Portal..."}
+              ? "A ligar ao Portal Amaldina • Alisons IMS..."
+              : "Connecting to Amaldina • Alisons IMS Portal..."}
           </div>
         </div>
       </div>
@@ -73,6 +71,8 @@ function MainApp() {
 
   function renderView() {
     switch (currentView) {
+      case "home":
+        return isCountingStaffOnly ? <StockCountingPage /> : <HomeLauncherPage setCurrentView={setCurrentView} />;
       case "dashboard":
         return isCountingStaffOnly ? <StockCountingPage /> : <DashboardPage setCurrentView={setCurrentView} />;
       case "counting":
@@ -102,24 +102,17 @@ function MainApp() {
       case "logs":
         return <ApiLogsPage />;
       default:
-        return isCountingStaffOnly ? <StockCountingPage /> : <DashboardPage setCurrentView={setCurrentView} />;
+        return isCountingStaffOnly ? <StockCountingPage /> : <HomeLauncherPage setCurrentView={setCurrentView} />;
     }
   }
 
   return (
-    <div key={user.id} className="h-[100dvh] lg:h-screen flex flex-col bg-[#F8FAFC] text-slate-900 font-sans antialiased overflow-hidden">
+    <div key={user.id} className="h-[100dvh] lg:h-screen flex flex-col bg-[#FAF8FF] text-[#1A1B23] font-sans antialiased overflow-hidden">
       <Navbar
         currentView={currentView}
         setCurrentView={setCurrentView}
-        onToggleMobileNav={() => setMobileNavOpen((prev) => !prev)}
       />
       <div className="flex flex-1 min-h-0 overflow-hidden">
-        <Sidebar
-          currentView={currentView}
-          setCurrentView={setCurrentView}
-          isOpen={mobileNavOpen}
-          onClose={() => setMobileNavOpen(false)}
-        />
         <main className="flex-1 flex flex-col min-h-0 overflow-y-auto lg:overflow-hidden">
           {renderView()}
         </main>

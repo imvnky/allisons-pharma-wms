@@ -400,7 +400,7 @@ export default function ReportsPage() {
   const selectedWh = warehouses.find((w) => w.warehouse_id === selectedWhId);
 
   return (
-    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-5 max-w-[1600px] mx-auto w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
+    <div className="p-4 sm:p-6 lg:p-8 flex flex-col gap-5 w-full lg:h-full lg:min-h-0 lg:overflow-hidden font-sans">
       {/* Header */}
       <div className="shrink-0 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-slate-200/90 pb-4">
         <div>

@@ -251,7 +251,7 @@ export default function LoginPage() {
         {/* Footer */}
         <div className="mt-6 text-center space-y-1">
           <p className="text-xs text-slate-400">
-            Amaldina Comércio Geral, Lda • Alisons WMS • Luanda & Benguela, Angola
+            Amaldina Comércio Geral, Lda • Alisons IMS • Luanda & Benguela, Angola
           </p>
           <p className="text-[11px] text-slate-400/90 font-medium">
             {t("login.developedBy", "Developed by VDAJ Services LLP for Amaldina Lda")}
