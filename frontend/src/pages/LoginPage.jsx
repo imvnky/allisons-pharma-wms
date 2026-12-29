@@ -11,11 +11,12 @@ import {
   ArrowRight,
   ShieldCheck,
   Building2,
+  Warehouse,
   Check,
   Mail,
   KeyRound,
   Globe,
-  X
+  X,
 } from "lucide-react";
 
 export default function LoginPage() {
@@ -34,6 +35,8 @@ export default function LoginPage() {
   const [forgotError, setForgotError] = useState("");
   const [forgotSuccess, setForgotSuccess] = useState("");
   const [smtpEnabled, setSmtpEnabled] = useState(null);
+
+  const isPt = language === "pt";
 
   async function openForgotModal() {
     setForgotModal(true);
@@ -63,7 +66,10 @@ export default function LoginPage() {
       });
       setForgotSuccess(
         res?.message ||
-          t("login.forgotSuccessFallback", "If an active account with a registered email exists, a 15-minute temporary password has been sent.")
+          t(
+            "login.forgotSuccessFallback",
+            "If an active account with a registered email exists, a 15-minute temporary password has been sent."
+          )
       );
     } catch (err) {
       setForgotError(err.message || t("login.forgotErrorFallback", "Could not process password reset."));
@@ -84,202 +90,260 @@ export default function LoginPage() {
     try {
       await login(username.trim(), password);
     } catch (err) {
-      setError(err.message || t("login.invalidCredentials", "Invalid credentials. Please verify your username and password."));
+      setError(
+        err.message ||
+          t("login.invalidCredentials", "Invalid credentials. Please verify your username and password.")
+      );
     } finally {
       setLoading(false);
     }
   }
 
   return (
-    <div className="min-h-[100dvh] bg-[#F8FAFC] flex flex-col justify-center py-10 sm:py-12 px-4 sm:px-6 lg:px-8 relative overflow-hidden">
-      {/* Top-Right Language Switcher */}
-      <div className="absolute top-4 right-4 z-20">
-        <button
-          type="button"
-          onClick={() => setLanguage(language === "pt" ? "en" : "pt")}
-          className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full bg-indigo-50/90 hover:bg-indigo-100 border border-indigo-200/80 shadow-2xs text-xs font-bold text-slate-800 transition-colors cursor-pointer"
-          title={language === "pt" ? "Mudar idioma para Inglês (EN)" : "Switch language to Portuguese (PT)"}
-        >
-          <Globe className="w-3.5 h-3.5 text-indigo-600 shrink-0" />
-          <span>{language === "pt" ? "PT" : "EN"}</span>
-        </button>
-      </div>
-      {/* Background Decorative Blur Orbs */}
-      <div className="absolute top-0 -left-20 w-80 h-80 bg-indigo-500/10 rounded-full blur-3xl pointer-events-none"></div>
-      <div className="absolute bottom-0 -right-20 w-80 h-80 bg-blue-500/10 rounded-full blur-3xl pointer-events-none"></div>
-
-      <div className="sm:mx-auto sm:w-full sm:max-w-md relative z-10">
-        {/* Brand Header */}
-        <div className="text-center mb-8">
-          <div className="inline-flex items-center justify-center w-24 h-24 rounded-2xl overflow-hidden shadow-lg shadow-blue-900/15 mb-3.5 hover:scale-105 transition-transform duration-300">
-            <img
-              src="/app-logo.png"
-              alt="Amaldina Logo"
-              className="w-full h-full object-contain"
-            />
-          </div>
-          <h1 className="text-2xl font-black text-slate-900 tracking-tight sm:text-3xl">
-            Amaldina • Alisons Pharma
-          </h1>
-          <p className="mt-1 text-xs text-indigo-700 font-bold tracking-wider uppercase">
-            {t("login.portalBadge", "Multi-Warehouse Inventory & Audit Portal • Angola")}
-          </p>
-          <div className="mt-2.5 inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-slate-100 text-slate-600 text-[11px] font-semibold border border-slate-200/80">
-            <Building2 className="w-3.5 h-3.5 text-indigo-600" />
-            <span>Amaldina Comércio Geral, Lda</span>
+    <div className="min-h-[100dvh] bg-[#FAF8FF] text-[#1A1B23] grid grid-cols-1 lg:grid-cols-12">
+      {/* Left Executive Context Panel */}
+      <aside className="lg:col-span-5 bg-[#0F172A] text-[#F8FAFC] border-b lg:border-b-0 lg:border-r border-[#334155] p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-8">
+        {/* Brand Lockup */}
+        <div className="flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/95 border border-[#334155] flex items-center justify-center shrink-0">
+              <img src="/app-logo.png" alt="Amaldina Logo" className="w-full h-full object-contain" />
+            </div>
+            <div className="flex flex-col">
+              <span className="font-headline text-base sm:text-lg font-semibold text-white leading-tight">
+                Amaldina • Alisons Pharma
+              </span>
+              <span className="font-mono text-xs text-[#C4C5D7] tracking-wider">ALISONS IMS</span>
+            </div>
           </div>
         </div>
 
-        {/* Login Card */}
-        <div className="bg-white py-8 px-6 shadow-xl shadow-slate-200/60 rounded-3xl sm:px-10 border border-slate-200/90">
-          <div className="mb-6">
-            <h2 className="text-base font-bold text-slate-900">{t("login.signInTitle", "Sign in to your account")}</h2>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {t("login.signInSubtitle", "Enter your assigned staff or supervisor credentials")}
+        {/* Portal Positioning & Architectural Spec Cards */}
+        <div className="flex flex-col gap-6 my-auto py-4">
+          <div className="flex flex-col gap-3">
+            <div className="inline-flex items-center gap-1.5 self-start px-3 py-1 rounded bg-[#1E293B] border border-[#334155]">
+              <Building2 className="w-3.5 h-3.5 text-[#B7C4FF]" />
+              <span className="text-xs font-bold text-white">Amaldina Comércio Geral, Lda</span>
+            </div>
+            <h1 className="font-headline text-2xl sm:text-4xl font-semibold text-white leading-tight tracking-tight">
+              {t("login.portalHeadline", "Multi-Warehouse Inventory & Audit Portal")}
+            </h1>
+            <p className="text-sm text-[#C4C5D7] leading-relaxed max-w-prose">
+              {isPt
+                ? "Governação centralizada de stock farmacêutico, rastreabilidade de lotes FEFO e contagem física em tempo real nos armazéns de Angola."
+                : "Centralized pharmaceutical stock governance, FEFO batch traceability, and real-time floor counting across Angola distribution hubs."}
             </p>
           </div>
 
-          {error && (
-            <div className="mb-5 p-3.5 rounded-xl bg-rose-50 border border-rose-200 flex items-start gap-3 text-xs text-rose-700 animate-fadeIn">
-              <AlertCircle className="w-4 h-4 text-rose-600 shrink-0 mt-0.5" />
-              <div className="font-semibold leading-relaxed">{error}</div>
-            </div>
-          )}
-
-          <form onSubmit={handleSubmit} className="space-y-4">
-            <div>
-              <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider mb-1.5">
-                {t("login.usernameLabel", "Username or Email")}
-              </label>
-              <div className="relative rounded-xl shadow-2xs">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <User className="w-4 h-4" />
-                </div>
-                <input
-                  type="text"
-                  autoComplete="username"
-                  required
-                  value={username}
-                  onChange={(e) => setUsername(e.target.value)}
-                  placeholder={t("login.usernamePlaceholder", "e.g. viren.j or user@amaldina.com")}
-                  className="block w-full pl-10 pr-3.5 py-2.5 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-900 placeholder:text-slate-400 transition-all bg-slate-50 focus:bg-white"
-                />
+          <div className="flex flex-col gap-3">
+            <div className="p-4 rounded-lg bg-[#1E293B] border border-[#334155] flex items-start gap-3">
+              <div className="w-9 h-9 rounded bg-[#0F172A] border border-[#334155] flex items-center justify-center text-[#B7C4FF] shrink-0">
+                <Warehouse className="w-4 h-4" />
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="font-headline text-sm font-semibold text-white">
+                  {t("login.threeWarehouses", "3 Angola Warehouses")}
+                </span>
+                <span className="text-xs text-[#C4C5D7] leading-relaxed">
+                  {isPt
+                    ? "Visibilidade consolidada nos armazéns de Mulemba, Palanca e Lobito."
+                    : "Consolidated visibility across Mulemba, Palanca, and Lobito distribution hubs."}
+                </span>
               </div>
             </div>
 
-            <div>
-              <div className="flex items-center justify-between mb-1.5">
-                <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider">
-                  {t("login.passwordLabel", "Password")}
+            <div className="p-4 rounded-lg bg-[#1E293B] border border-[#334155] flex items-start gap-3">
+              <div className="w-9 h-9 rounded bg-[#0F172A] border border-[#334155] flex items-center justify-center text-[#B7C4FF] shrink-0">
+                <ShieldCheck className="w-4 h-4" />
+              </div>
+              <div className="flex flex-col gap-0.5">
+                <span className="font-headline text-sm font-semibold text-white">
+                  {t("login.rbacGuarded", "Dynamic RBAC Guarded")}
+                </span>
+                <span className="text-xs text-[#C4C5D7] leading-relaxed">
+                  {isPt
+                    ? "Autorização granular por módulo, sessões por armazém e registos completos de auditoria."
+                    : "Granular module authorization, warehouse-scoped sessions, and full API audit logs."}
+                </span>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        {/* Attribution Footer */}
+        <footer className="pt-4 border-t border-[#334155] flex flex-col gap-1">
+          <p className="text-xs text-[#C4C5D7]">
+            Amaldina Comércio Geral, Lda • Alisons IMS • Luanda &amp; Benguela, Angola
+          </p>
+          <p className="font-mono text-xs text-[#94A3B8]">
+            {t("login.developedBy", "Developed by VDAJ Services LLP for Amaldina Lda")}
+          </p>
+        </footer>
+      </aside>
+
+      {/* Right Authentication Workspace */}
+      <main className="lg:col-span-7 bg-[#FAF8FF] p-6 sm:p-8 lg:p-10 flex flex-col justify-between gap-6">
+        {/* Top Utility Bar */}
+        <div className="flex items-center justify-end">
+          <button
+            type="button"
+            onClick={() => setLanguage(isPt ? "en" : "pt")}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white hover:bg-[#F3F2FE] border border-[#C4C5D7] hover:border-[#0037B0] font-mono text-xs font-semibold text-[#1A1B23] transition-colors cursor-pointer"
+            title={isPt ? "Mudar idioma para Inglês (EN)" : "Switch language to Portuguese (PT)"}
+          >
+            <Globe className="w-3.5 h-3.5 text-[#434655]" />
+            <span>{isPt ? "PT" : "EN"}</span>
+          </button>
+        </div>
+
+        {/* Centered Sign-In Card */}
+        <div className="w-full max-w-md mx-auto my-auto flex flex-col gap-5">
+          <section className="p-6 sm:p-8 rounded-lg bg-white border border-[#C4C5D7] flex flex-col gap-6 shadow-xs">
+            <header className="flex flex-col gap-1">
+              <h2 className="font-headline text-2xl font-semibold text-[#1A1B23]">
+                {t("login.signInTitle", "Sign in to your account")}
+              </h2>
+              <p className="text-sm text-[#434655]">
+                {t("login.signInSubtitle", "Enter your assigned staff or supervisor credentials")}
+              </p>
+            </header>
+
+            {error && (
+              <div className="p-3 rounded-lg bg-[#FFDAD6] border border-[#BA1A1A] flex items-start gap-2.5 text-xs text-[#93000A]">
+                <AlertCircle className="w-4 h-4 text-[#BA1A1A] shrink-0 mt-0.5" />
+                <div className="font-semibold leading-relaxed">{error}</div>
+              </div>
+            )}
+
+            <form onSubmit={handleSubmit} className="flex flex-col gap-4">
+              {/* Username or Email */}
+              <div className="flex flex-col gap-1.5">
+                <label className="text-xs font-bold uppercase tracking-wider text-[#434655]">
+                  {t("login.usernameLabel", "Username or Email")}
                 </label>
-                <button
-                  type="button"
-                  onClick={openForgotModal}
-                  className="text-[11px] font-bold text-indigo-600 hover:text-indigo-800 cursor-pointer"
-                >
-                  {t("login.forgotPassword", "Forgot Password?")}
-                </button>
-              </div>
-              <div className="relative rounded-xl shadow-2xs">
-                <div className="absolute inset-y-0 left-0 pl-3.5 flex items-center pointer-events-none text-slate-400">
-                  <Lock className="w-4 h-4" />
+                <div className="relative flex items-center">
+                  <User className="w-4 h-4 text-[#434655] absolute left-3 pointer-events-none" />
+                  <input
+                    type="text"
+                    autoComplete="username"
+                    required
+                    value={username}
+                    onChange={(e) => setUsername(e.target.value)}
+                    placeholder={t("login.usernamePlaceholder", "e.g. viren.j or user@amaldina.com")}
+                    className="w-full pl-10 pr-3.5 py-2.5 rounded-lg bg-[#F3F2FE] border border-[#C4C5D7] text-sm text-[#1A1B23] placeholder:text-[#747686] focus:bg-white focus:border-[#0037B0] focus:ring-1 focus:ring-[#0037B0] focus:outline-none transition-colors"
+                  />
                 </div>
-                <input
-                  type={showPassword ? "text" : "password"}
-                  autoComplete="current-password"
-                  required
-                  value={password}
-                  onChange={(e) => setPassword(e.target.value)}
-                  placeholder="••••••••"
-                  className="block w-full pl-10 pr-10 py-2.5 text-xs border border-slate-200 rounded-xl focus:ring-2 focus:ring-indigo-500/20 focus:border-indigo-500 text-slate-900 placeholder:text-slate-400 transition-all bg-slate-50 focus:bg-white"
-                />
-                <button
-                  type="button"
-                  onClick={() => setShowPassword(!showPassword)}
-                  className="absolute inset-y-0 right-0 pr-3.5 flex items-center text-slate-400 hover:text-slate-600 cursor-pointer"
-                >
-                  {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
-                </button>
               </div>
-            </div>
 
-            <div className="flex items-center pt-1">
-              <label className="flex items-center gap-2 cursor-pointer">
+              {/* Password */}
+              <div className="flex flex-col gap-1.5">
+                <div className="flex items-center justify-between gap-2">
+                  <label className="text-xs font-bold uppercase tracking-wider text-[#434655]">
+                    {t("login.passwordLabel", "Password")}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={openForgotModal}
+                    className="text-xs font-semibold text-[#0037B0] hover:underline cursor-pointer"
+                  >
+                    {t("login.forgotPassword", "Forgot Password?")}
+                  </button>
+                </div>
+                <div className="relative flex items-center">
+                  <Lock className="w-4 h-4 text-[#434655] absolute left-3 pointer-events-none" />
+                  <input
+                    type={showPassword ? "text" : "password"}
+                    autoComplete="current-password"
+                    required
+                    value={password}
+                    onChange={(e) => setPassword(e.target.value)}
+                    placeholder={t("login.passwordPlaceholder", "Enter your password")}
+                    className="w-full pl-10 pr-10 py-2.5 rounded-lg bg-[#F3F2FE] border border-[#C4C5D7] text-sm text-[#1A1B23] placeholder:text-[#747686] focus:bg-white focus:border-[#0037B0] focus:ring-1 focus:ring-[#0037B0] focus:outline-none transition-colors"
+                  />
+                  <button
+                    type="button"
+                    onClick={() => setShowPassword(!showPassword)}
+                    aria-label={showPassword ? "Hide password" : "Show password"}
+                    className="absolute right-2.5 p-1 rounded text-[#434655] hover:text-[#1A1B23] cursor-pointer"
+                  >
+                    {showPassword ? <EyeOff className="w-4 h-4" /> : <Eye className="w-4 h-4" />}
+                  </button>
+                </div>
+              </div>
+
+              {/* Keep me signed in */}
+              <label className="inline-flex items-center gap-2 cursor-pointer pt-0.5">
                 <input
                   type="checkbox"
                   defaultChecked
-                  className="w-3.5 h-3.5 text-indigo-600 rounded-sm border-slate-300 focus:ring-indigo-500"
+                  className="w-4 h-4 rounded-sm border-[#C4C5D7] text-[#0037B0] focus:ring-[#0037B0]"
                 />
-                <span className="text-xs text-slate-600 font-medium">
+                <span className="text-xs text-[#1A1B23] font-medium">
                   {t("login.keepMeSignedIn", "Keep me signed in")}
                 </span>
               </label>
-            </div>
 
-            <button
-              type="submit"
-              disabled={loading}
-              className="w-full mt-2 flex items-center justify-center gap-2 py-2.5 px-4 rounded-xl text-xs font-bold text-white bg-indigo-600 hover:bg-indigo-700 shadow-md shadow-indigo-600/20 transition-all disabled:opacity-60 cursor-pointer"
-            >
-              {loading ? (
-                <>
-                  <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin"></div>
-                  <span>{t("login.authenticating", "Authenticating...")}</span>
-                </>
-              ) : (
-                <>
-                  <span>{t("login.signInBtn", "Sign In to Portal")}</span>
-                  <ArrowRight className="w-3.5 h-3.5" />
-                </>
-              )}
-            </button>
-          </form>
+              {/* Primary Submit CTA */}
+              <button
+                type="submit"
+                disabled={loading}
+                className="w-full mt-1 inline-flex items-center justify-center gap-2 px-4 py-3 rounded-lg bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-sm font-semibold transition-colors disabled:opacity-60 cursor-pointer"
+              >
+                {loading ? (
+                  <>
+                    <div className="w-4 h-4 border-2 border-white border-t-transparent rounded-full animate-spin" />
+                    <span>{t("login.authenticating", "Authenticating...")}</span>
+                  </>
+                ) : (
+                  <>
+                    <span>{t("login.signInBtn", "Sign In to Portal")}</span>
+                    <ArrowRight className="w-4 h-4" />
+                  </>
+                )}
+              </button>
+            </form>
+          </section>
 
-          {/* Security Features Info */}
-          <div className="mt-6 pt-5 border-t border-slate-100 flex items-center justify-between text-[11px] text-slate-500">
-            <div className="flex items-center gap-1.5">
-              <ShieldCheck className="w-3.5 h-3.5 text-emerald-600" />
+          {/* Bottom Security & Scope Strip */}
+          <div className="flex flex-wrap items-center justify-center gap-6 text-xs font-bold text-[#434655]">
+            <div className="inline-flex items-center gap-1.5">
+              <ShieldCheck className="w-4 h-4 text-[#15803D]" />
               <span>{t("login.rbacGuarded", "Dynamic RBAC Guarded")}</span>
             </div>
-            <div className="flex items-center gap-1.5">
-              <Building2 className="w-3.5 h-3.5 text-indigo-600" />
+            <div className="inline-flex items-center gap-1.5">
+              <Warehouse className="w-4 h-4 text-[#0037B0]" />
               <span>{t("login.threeWarehouses", "3 Angola Warehouses")}</span>
             </div>
           </div>
         </div>
 
-        {/* Footer */}
-        <div className="mt-6 text-center space-y-1">
-          <p className="text-xs text-slate-400">
-            Amaldina Comércio Geral, Lda • Alisons IMS • Luanda & Benguela, Angola
-          </p>
-          <p className="text-[11px] text-slate-400/90 font-medium">
-            {t("login.developedBy", "Developed by VDAJ Services LLP for Amaldina Lda")}
-          </p>
+        {/* Bottom Spacer for Vertical Balance */}
+        <div className="flex items-center justify-end">
+          <span className="font-mono text-xs text-[#434655]">TLS 1.3 • Session Protected</span>
         </div>
-      </div>
+      </main>
 
       {/* Self-Service Email Temporary Password Modal */}
       {forgotModal && (
-        <div className="fixed inset-0 bg-slate-900/45 backdrop-blur-xs flex items-center justify-center p-4 z-50">
-          <div className="bg-white rounded-3xl max-w-md w-full p-6 shadow-2xl border border-slate-200 space-y-4">
-            <div className="flex items-center justify-between border-b border-slate-100 pb-3">
+        <div className="fixed inset-0 bg-[#0F172A]/50 backdrop-blur-xs flex items-center justify-center p-4 z-50">
+          <div className="bg-white rounded-lg max-w-md w-full p-6 shadow-2xl border border-[#C4C5D7] space-y-4">
+            <div className="flex items-center justify-between border-b border-[#E2E1ED] pb-3">
               <div className="flex items-center gap-2">
-                <KeyRound className="w-4 h-4 text-indigo-600" />
-                <h3 className="text-sm font-bold text-slate-900">
+                <KeyRound className="w-4 h-4 text-[#0037B0]" />
+                <h3 className="font-headline text-sm font-bold text-[#1A1B23]">
                   {t("login.forgotTitle", "Reset Password via Email")}
                 </h3>
               </div>
               <button
                 type="button"
                 onClick={() => setForgotModal(false)}
-                className="text-slate-400 hover:text-slate-600 cursor-pointer"
+                className="text-[#434655] hover:text-[#1A1B23] cursor-pointer"
               >
                 <X className="w-4 h-4" />
               </button>
             </div>
 
-            <p className="text-xs text-slate-600 leading-relaxed">
+            <p className="text-xs text-[#434655] leading-relaxed">
               {t(
                 "login.forgotSubtitle",
                 "Enter your username or registered email to receive a 15-minute single-use temporary password."
@@ -287,7 +351,7 @@ export default function LoginPage() {
             </p>
 
             {smtpEnabled === false && (
-              <div className="p-3 rounded-xl bg-amber-50 border border-amber-200 text-xs text-amber-900 font-semibold leading-relaxed">
+              <div className="p-3 rounded-lg bg-[#FEF3C7] border border-[#B45309]/40 text-xs text-[#78350F] font-semibold leading-relaxed">
                 {t(
                   "login.smtpPendingNotice",
                   "Self-service email reset is ready, awaiting SMTP configuration. Please contact Super Admin for an Emergency Password Reset."
@@ -296,48 +360,48 @@ export default function LoginPage() {
             )}
 
             {forgotError && (
-              <div className="p-3 rounded-xl bg-rose-50 border border-rose-200 text-xs font-semibold text-rose-700">
+              <div className="p-3 rounded-lg bg-[#FFDAD6] border border-[#BA1A1A] text-xs font-semibold text-[#93000A]">
                 {forgotError}
               </div>
             )}
 
             {forgotSuccess && (
-              <div className="p-3 rounded-xl bg-emerald-50 border border-emerald-200 text-xs font-semibold text-emerald-800 flex items-start gap-2">
-                <Check className="w-4 h-4 text-emerald-600 shrink-0 mt-0.5" />
+              <div className="p-3 rounded-lg bg-[#DCFCE7] border border-[#15803D] text-xs font-semibold text-[#14532D] flex items-start gap-2">
+                <Check className="w-4 h-4 text-[#15803D] shrink-0 mt-0.5" />
                 <span>{forgotSuccess}</span>
               </div>
             )}
 
             <form onSubmit={handleForgotSubmit} className="space-y-3 text-xs">
               <div>
-                <label className="block text-[11px] font-black text-slate-700 uppercase tracking-wider mb-1">
+                <label className="block text-[11px] font-bold text-[#434655] uppercase tracking-wider mb-1">
                   {t("login.usernameLabel", "Username or Email")}
                 </label>
-                <div className="relative">
-                  <Mail className="w-4 h-4 text-slate-400 absolute left-3 top-1/2 -translate-y-1/2" />
+                <div className="relative flex items-center">
+                  <Mail className="w-4 h-4 text-[#434655] absolute left-3 pointer-events-none" />
                   <input
                     type="text"
                     required
                     value={forgotIdentifier}
                     onChange={(e) => setForgotIdentifier(e.target.value)}
                     placeholder={t("login.emailPlaceholder", "e.g. user@amaldina.com")}
-                    className="w-full pl-9 pr-3 py-2 border border-slate-200 rounded-xl bg-slate-50 focus:bg-white text-xs"
+                    className="w-full pl-9 pr-3 py-2 border border-[#C4C5D7] rounded-lg bg-[#F3F2FE] focus:bg-white focus:border-[#0037B0] focus:outline-none text-xs text-[#1A1B23]"
                   />
                 </div>
               </div>
 
-              <div className="flex items-center justify-end gap-2 pt-2 border-t border-slate-100">
+              <div className="flex items-center justify-end gap-2 pt-2 border-t border-[#E2E1ED]">
                 <button
                   type="button"
                   onClick={() => setForgotModal(false)}
-                  className="px-3.5 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+                  className="px-3.5 py-2 rounded-lg border border-[#C4C5D7] text-xs font-semibold text-[#434655] hover:bg-[#F3F2FE] cursor-pointer"
                 >
                   {t("cancel", "Cancel")}
                 </button>
                 <button
                   type="submit"
                   disabled={forgotLoading || smtpEnabled === false}
-                  className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold shadow-xs disabled:opacity-50 cursor-pointer"
+                  className="px-4 py-2 rounded-lg bg-[#0037B0] hover:bg-[#1D4ED8] text-white text-xs font-semibold disabled:opacity-50 cursor-pointer"
                 >
                   {forgotLoading
                     ? t("login.sendingBtn", "Sending...")
