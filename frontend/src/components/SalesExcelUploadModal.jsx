@@ -1,4 +1,5 @@
 import React, { useState, useEffect } from "react";
+import { createPortal } from "react-dom";
 import { apiRequest, API_BASE_URL } from "../services/api";
 import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
@@ -23,6 +24,7 @@ export default function SalesExcelUploadModal({
   targetDate,
   cycleId,
   cycleCode,
+  isAlreadyUploaded = false,
   onSuccess
 }) {
   const { t } = useLanguage();
@@ -154,9 +156,9 @@ export default function SalesExcelUploadModal({
   const matchedCount = rows.filter((r) => r.matched_product_id).length;
   const unmatchedCount = rows.length - matchedCount;
 
-  return (
-    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-center justify-center p-4 z-50 overflow-y-auto">
-      <div className="bento-card max-w-4xl w-full p-6 space-y-4 my-8 max-h-[90vh] flex flex-col">
+  return createPortal(
+    <div className="fixed inset-0 bg-slate-900/50 backdrop-blur-xs flex items-end sm:items-center justify-center p-0 sm:p-4 z-[10002] overflow-y-auto">
+      <div className="bento-card max-w-4xl w-full rounded-t-3xl rounded-b-none sm:rounded-2xl p-4 sm:p-6 space-y-4 sm:my-8 max-h-[92dvh] sm:max-h-[90vh] flex flex-col">
         {/* Header */}
         <div className="flex items-center justify-between border-b border-slate-100 pb-3 shrink-0">
           <div>
@@ -168,15 +170,38 @@ export default function SalesExcelUploadModal({
                   : t("salesUpload.dailyTitle", "Upload Daily Sales Excel (.xls / .xlsx)")}
               </span>
             </h3>
-            <p className="text-xs text-slate-500 mt-0.5">
-              {t("salesUpload.warehouseLabel", "Warehouse:")} <strong className="text-slate-700">{warehouseName || `#${warehouseId}`}</strong> •{" "}
-              {mode === "MONTHLY" ? `${t("salesUpload.cycleLabel", "Cycle:")} ${cycleCode}` : `${t("salesUpload.dateLabel", "Date:")} ${targetDate}`}
-            </p>
+            <div className="mt-1.5 inline-flex flex-wrap items-center gap-1.5 px-2.5 py-1 rounded-lg bg-indigo-50 border border-indigo-200 text-xs text-indigo-950 font-semibold">
+              <span className="text-[10px] font-black uppercase tracking-wider text-indigo-600">
+                {t("salesUpload.applyingTo", "Applying to:")}
+              </span>
+              <strong>{warehouseName || `#${warehouseId}`}</strong>
+              <span className="text-indigo-400">•</span>
+              <span className="font-mono font-bold">
+                {mode === "MONTHLY" ? `${cycleCode}` : `${targetDate}`}
+              </span>
+              {isAlreadyUploaded && (
+                <span className="ml-1 px-2 py-0.5 rounded-full bg-amber-100 text-amber-900 border border-amber-300 text-[10px] font-black">
+                  {t("salesUpload.replaceNoticeTag", "Full Replace Active")}
+                </span>
+              )}
+            </div>
           </div>
           <button onClick={onClose} className="text-slate-400 hover:text-slate-600 cursor-pointer">
             <X className="w-5 h-5" />
           </button>
         </div>
+
+        {isAlreadyUploaded && (
+          <div className="p-2.5 rounded-xl bg-amber-50 border border-amber-200 text-[11px] text-amber-900 font-medium flex items-center gap-2 shrink-0">
+            <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0" />
+            <span>
+              {t(
+                "salesUpload.fullReplaceBanner",
+                "Replacing an existing upload overwrites all product sales for this scope (any SKU omitted from this file resets to 0) and archives the previous log as SUPERSEDED."
+              )}
+            </span>
+          </div>
+        )}
 
         {/* File Picker */}
         <div className="p-4 rounded-xl bg-slate-50 border border-dashed border-slate-300 flex flex-col sm:flex-row items-center justify-between gap-3 shrink-0">
@@ -354,29 +379,40 @@ export default function SalesExcelUploadModal({
         )}
 
         {/* Footer */}
-        <div className="flex items-center justify-end gap-2.5 pt-3 border-t border-slate-100 shrink-0">
-          <button
-            type="button"
-            onClick={onClose}
-            className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
-          >
-            {t("common.cancel", "Cancel")}
-          </button>
-          <button
-            type="button"
-            disabled={!preview || matchedCount === 0 || committing}
-            onClick={handleCommit}
-            className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
-          >
-            {committing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
-            <span>
-              {committing
-                ? t("salesUpload.applyingBtn", "Applying Sales...")
-                : t("salesUpload.applyBtn", `Apply Sales (${matchedCount} Products)`, { count: matchedCount })}
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-3 border-t border-slate-100 shrink-0">
+          <div className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-slate-100 border border-slate-200 text-[11px] text-slate-700 font-semibold w-fit">
+            <span>{t("salesUpload.applyingTo", "Applying to:")}</span>
+            <strong className="text-slate-900">{warehouseName || `#${warehouseId}`}</strong>
+            <span>•</span>
+            <span className="font-mono font-bold text-indigo-700">
+              {mode === "MONTHLY" ? `${cycleCode}` : `${targetDate}`}
             </span>
-          </button>
+          </div>
+          <div className="flex items-center justify-end gap-2.5">
+            <button
+              type="button"
+              onClick={onClose}
+              className="px-4 py-2 rounded-xl border border-slate-200 text-xs font-semibold text-slate-600 hover:bg-slate-50 cursor-pointer"
+            >
+              {t("common.cancel", "Cancel")}
+            </button>
+            <button
+              type="button"
+              disabled={!preview || matchedCount === 0 || committing}
+              onClick={handleCommit}
+              className="px-5 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-700 disabled:opacity-50 text-white text-xs font-bold shadow-xs cursor-pointer flex items-center gap-1.5"
+            >
+              {committing ? <RefreshCw className="w-3.5 h-3.5 animate-spin" /> : <Check className="w-3.5 h-3.5" />}
+              <span>
+                {committing
+                  ? t("salesUpload.applyingBtn", "Applying Sales...")
+                  : t("salesUpload.applyBtn", `Apply Sales (${matchedCount} Products)`, { count: matchedCount })}
+              </span>
+            </button>
+          </div>
         </div>
       </div>
-    </div>
+    </div>,
+    document.body
   );
 }

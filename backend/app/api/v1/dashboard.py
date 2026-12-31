@@ -105,8 +105,9 @@ def get_dashboard_summary(
                 SalesUploadLog.warehouse_id == wh.id,
                 SalesUploadLog.upload_type == "DAILY",
                 SalesUploadLog.target_date == t_date,
+                SalesUploadLog.status == "ACTIVE",
             )
-            .order_by(SalesUploadLog.created_at.desc())
+            .order_by(SalesUploadLog.id.desc())
             .first()
         )
         daily_sales_status.append({
@@ -377,6 +378,7 @@ def get_dashboard_stock_runway(
             .filter(
                 SalesUploadLog.warehouse_id == wh.id,
                 SalesUploadLog.upload_type == "DAILY",
+                SalesUploadLog.status == "ACTIVE",
                 SalesUploadLog.target_date.isnot(None),
                 SalesUploadLog.target_date >= start_window,
                 SalesUploadLog.target_date <= t_date,

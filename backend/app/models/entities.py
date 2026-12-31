@@ -472,10 +472,17 @@ class SalesUploadLog(Base):
     unmatched_rows = Column(Integer, default=0, nullable=False)
     total_units_sold = Column(Integer, default=0, nullable=False)
     total_sales_amount = Column(Numeric(14, 2), default=0.0, nullable=False)
+    status = Column(String(20), default="ACTIVE", nullable=False)  # 'ACTIVE' | 'SUPERSEDED' | 'REVERSED'
+    previous_sales_snapshot = Column(Text, nullable=True)  # JSON map {product_id: prior_sales_qty}
+    created_alias_ids = Column(Text, nullable=True)  # JSON list [alias_id, ...]
+    reversed_by = Column(Integer, ForeignKey("users.id"), nullable=True)
+    reversed_at = Column(DateTime(timezone=True), nullable=True)
+    reversal_reason = Column(String(500), nullable=True)
     created_at = Column(DateTime(timezone=True), server_default=func.now())
 
     warehouse = relationship("Warehouse")
-    uploader = relationship("User")
+    uploader = relationship("User", foreign_keys=[uploaded_by])
+    reverser = relationship("User", foreign_keys=[reversed_by])
 
 
 class WarehouseOpeningStock(Base):

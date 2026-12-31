@@ -57,8 +57,9 @@ def get_warehouse_status(
         daily_upload = db.query(SalesUploadLog).filter(
             SalesUploadLog.warehouse_id == w.id,
             SalesUploadLog.upload_type == "DAILY",
-            SalesUploadLog.target_date == audit_date
-        ).first()
+            SalesUploadLog.target_date == audit_date,
+            SalesUploadLog.status == "ACTIVE",
+        ).order_by(SalesUploadLog.id.desc()).first()
 
         # Supervisor
         supervisor = db.query(User).filter(

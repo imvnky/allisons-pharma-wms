@@ -4,6 +4,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
+import SalesUploadHistoryModal from "../components/SalesUploadHistoryModal";
 import FefoExpiryBadges from "../components/FefoExpiryBadges";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import { exportDailyBookStockXlsx, computeDailyBookColumnFlags } from "../utils/exportUtils";
@@ -19,6 +20,8 @@ import {
   Info,
   X,
   Lock,
+  Unlock,
+  RotateCcw,
   History,
   Layers,
   Building2,
@@ -28,7 +31,7 @@ import {
 export default function ReconciliationPage() {
   const { user, activeWarehouse, setActiveWarehouse, canAccessTile } = useAuth();
   const { language, t } = useLanguage();
-  const { toast } = useDialog();
+  const { toast, showConfirm } = useDialog();
   const isPt = language === "pt";
   const todayStr = new Date().toISOString().split("T")[0];
   const isSuperAdmin = user?.role?.code === "SUPER_ADMIN";
@@ -48,6 +51,7 @@ export default function ReconciliationPage() {
   const [search, setSearch] = useState("");
   const [finalizeModal, setFinalizeModal] = useState(false);
   const [showSalesUploadModal, setShowSalesUploadModal] = useState(false);
+  const [showUploadHistoryModal, setShowUploadHistoryModal] = useState(false);
   const [selectedDetailIdx, setSelectedDetailIdx] = useState(null);
   const [loading, setLoading] = useState(false);
   const [exportingExcel, setExportingExcel] = useState(false);
@@ -59,6 +63,15 @@ export default function ReconciliationPage() {
   const canViewCrossWhDemand = isAdminViewer && Boolean(sheetData?.can_view_cross_warehouse_demand);
   const isConsolidated = sheetData?.is_consolidated || activeWarehouse?.id === "ALL" || activeWarehouse?.code === "ALL";
   const isAlreadyUploadedToday = Boolean(sheetData?.daily_sales_uploaded);
+  const isSessionFinalized = sheetData?.session?.status === "INVENTORY_DONE";
+  const canRevertDaily =
+    !isConsolidated &&
+    !isHistoryMode &&
+    !isSessionFinalized &&
+    isAlreadyUploadedToday &&
+    Boolean(sheetData?.daily_sales_log?.id) &&
+    ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"].includes(user?.role?.code) &&
+    (isSuperAdmin || effectiveDate === todayStr);
 
   useEffect(() => {
     if (!isSuperAdmin && selectedDate !== todayStr) {
@@ -105,6 +118,79 @@ export default function ReconciliationPage() {
       loadSheet();
     } catch (err) {
       toast.error(`${t("reconciliation.finalizeFailed", "Finalize failed:")} ${err.message}`);
+    }
+  }
+
+  async function handleRevertSalesUpload() {
+    const uploadLog = sheetData?.daily_sales_log;
+    if (!uploadLog?.id) return;
+    const targetWhId = sheetData?.session?.warehouse_id || activeWarehouse?.id;
+    const targetWhName = sheetData?.session?.warehouse_name || activeWarehouse?.name || "";
+    const { confirmed, value } = await showConfirm({
+      tone: "danger",
+      title: t("salesUpload.revertTitle", "Revert Last Sales Upload"),
+      message: t(
+        "salesUpload.revertDailyDesc",
+        `Revert "${uploadLog.filename}" for ${targetWhName} on ${effectiveDate}? Sales will return to the prior state, mistaken auto-saved aliases from this file will be removed, and subsequent open days will recalculate automatically.`,
+        { filename: uploadLog.filename, warehouse: targetWhName, date: effectiveDate }
+      ),
+      withInput: true,
+      inputLabel: t("salesUpload.reversalReasonLabel", "Reversal Reason (Mandatory)"),
+      inputPlaceholder: t("salesUpload.reversalReasonPlaceholder", "e.g., Wrong warehouse Excel uploaded by mistake..."),
+      confirmLabel: t("salesUpload.confirmRevertBtn", "Revert Upload"),
+    });
+    if (!confirmed) return;
+    const reason = (value || "").trim();
+    if (reason.length < 3) {
+      toast.error(t("salesUpload.reasonRequiredErr", "Please enter a clear reason (at least 3 characters)."));
+      return;
+    }
+    try {
+      const res = await apiRequest("/reconciliation/revert-sales-upload", "POST", {
+        upload_id: uploadLog.id,
+        warehouse_id: targetWhId,
+        target_date: effectiveDate,
+        reason,
+      });
+      toast.success(res.message || t("salesUpload.revertSuccess", "Sales upload reverted cleanly."));
+      loadSheet();
+    } catch (err) {
+      toast.error(err.message || t("salesUpload.revertFailed", "Failed to revert sales upload."));
+    }
+  }
+
+  async function handleUnlockSession() {
+    const targetWhId = sheetData?.session?.warehouse_id || activeWarehouse?.id;
+    const targetWhName = sheetData?.session?.warehouse_name || activeWarehouse?.name || "";
+    const { confirmed, value } = await showConfirm({
+      tone: "warning",
+      title: t("reconciliation.unlockTitle", "Unlock Finalized Daily Session"),
+      message: t(
+        "reconciliation.unlockDesc",
+        `Unlock the finalized Daily Book Stock session for ${targetWhName} on ${effectiveDate} so Super Admin can revert or replace the uploaded sales file?`,
+        { warehouse: targetWhName, date: effectiveDate }
+      ),
+      withInput: true,
+      inputLabel: t("reconciliation.unlockReasonLabel", "Audit Reason (Mandatory)"),
+      inputPlaceholder: t("reconciliation.unlockReasonPlaceholder", "e.g., Need to replace wrong Dec 31 sales Excel..."),
+      confirmLabel: t("reconciliation.confirmUnlockBtn", "Unlock Session"),
+    });
+    if (!confirmed) return;
+    const reason = (value || "").trim();
+    if (reason.length < 3) {
+      toast.error(t("salesUpload.reasonRequiredErr", "Please enter a clear reason (at least 3 characters)."));
+      return;
+    }
+    try {
+      const res = await apiRequest("/reconciliation/unlock-session", "POST", {
+        warehouse_id: targetWhId,
+        target_date: effectiveDate,
+        reason,
+      });
+      toast.success(res.message || t("reconciliation.unlockSuccess", "Daily session unlocked."));
+      loadSheet();
+    } catch (err) {
+      toast.error(err.message || t("reconciliation.unlockFailed", "Failed to unlock session."));
     }
   }
 
@@ -381,7 +467,8 @@ export default function ReconciliationPage() {
 
           {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN" || user?.role?.code === "HQ_ADMIN") &&
             !isConsolidated &&
-            !isHistoryMode && (
+            !isHistoryMode &&
+            !isSessionFinalized && (
               !isSuperAdmin && isAlreadyUploadedToday ? (
                 <button
                   type="button"
@@ -403,6 +490,40 @@ export default function ReconciliationPage() {
               )
             )}
 
+          {canRevertDaily && (
+            <button
+              type="button"
+              onClick={handleRevertSalesUpload}
+              title={t("salesUpload.revertBtnTooltip", "Undo last sales upload for this date")}
+              className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <RotateCcw className="w-3.5 h-3.5" />
+              <span>{t("salesUpload.revertBtn", "Revert Upload")}</span>
+            </button>
+          )}
+
+          {isSuperAdmin && !isConsolidated && !isHistoryMode && isSessionFinalized && (
+            <button
+              type="button"
+              onClick={handleUnlockSession}
+              className="px-3.5 py-2 rounded-xl bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-300 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Unlock className="w-3.5 h-3.5" />
+              <span>{t("reconciliation.unlockBtn", "Unlock Day")}</span>
+            </button>
+          )}
+
+          {!isConsolidated && (
+            <button
+              type="button"
+              onClick={() => setShowUploadHistoryModal(true)}
+              className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <History className="w-3.5 h-3.5 text-indigo-600" />
+              <span>{t("salesUpload.historyBtn", "Upload History")}</span>
+            </button>
+          )}
+
           <button
             type="button"
             disabled={exportingExcel || !filteredRecords.length}
@@ -423,7 +544,8 @@ export default function ReconciliationPage() {
 
           {(user?.role?.code === "SUPERVISOR" || user?.role?.code === "SUPER_ADMIN") &&
             !isConsolidated &&
-            !isHistoryMode && (
+            !isHistoryMode &&
+            !isSessionFinalized && (
               <button
                 onClick={() => setFinalizeModal(true)}
                 className="px-4 py-2 rounded-xl bg-indigo-600 hover:bg-indigo-700 text-white text-xs font-bold flex items-center gap-1.5 shadow-xs transition-colors cursor-pointer"
@@ -434,6 +556,34 @@ export default function ReconciliationPage() {
             )}
         </div>
       </div>
+
+      {/* Active Sales Upload Banner (Operational Mode) */}
+      {!isConsolidated && !isHistoryMode && isAlreadyUploadedToday && sheetData?.daily_sales_log && (
+        <div className="shrink-0 px-3.5 py-2 rounded-2xl bg-emerald-50/75 border border-emerald-200 text-xs text-emerald-950 flex flex-wrap items-center justify-between gap-2">
+          <div className="flex flex-wrap items-center gap-x-4 gap-y-1 text-[11px]">
+            <span className="font-bold text-emerald-800 inline-flex items-center gap-1.5">
+              <CheckCircle2 className="w-3.5 h-3.5 text-emerald-600 shrink-0" />
+              {isPt ? "Excel de Vendas Aplicado:" : "Active Sales Excel:"}{" "}
+              <strong className="font-mono">{sheetData.daily_sales_log.filename}</strong>
+            </span>
+            <span>
+              <strong>{isPt ? "Unidades:" : "Units:"}</strong>{" "}
+              {(sheetData.daily_sales_log.total_units_sold || 0).toLocaleString()}
+            </span>
+            <span>
+              <strong>{isPt ? "Carregado por:" : "Uploaded by:"}</strong>{" "}
+              {sheetData.daily_sales_log.uploaded_by} ({sheetData.daily_sales_log.created_at})
+            </span>
+          </div>
+          {isSessionFinalized && isSuperAdmin && (
+            <span className="text-[11px] font-semibold text-amber-800">
+              {isPt
+                ? "Dia finalizado — clique em 'Desbloquear Dia' para reverter ou substituir."
+                : "Day finalized — click 'Unlock Day' to revert or replace."}
+            </span>
+          )}
+        </div>
+      )}
 
       {/* Historical View Read-Only Banner + Sales Upload Details */}
       {isHistoryMode && (
@@ -1124,10 +1274,20 @@ export default function ReconciliationPage() {
         isOpen={showSalesUploadModal}
         onClose={() => setShowSalesUploadModal(false)}
         mode="DAILY"
-        warehouseId={activeWarehouse?.id || 1}
-        warehouseName={activeWarehouse?.name || "Mulemba"}
+        warehouseId={sheetData?.session?.warehouse_id || activeWarehouse?.id || 1}
+        warehouseName={sheetData?.session?.warehouse_name || activeWarehouse?.name || "Mulemba"}
         targetDate={effectiveDate}
+        isAlreadyUploaded={isAlreadyUploadedToday}
         onSuccess={() => loadSheet()}
+      />
+
+      <SalesUploadHistoryModal
+        isOpen={showUploadHistoryModal}
+        onClose={() => setShowUploadHistoryModal(false)}
+        uploadType="DAILY"
+        warehouseId={sheetData?.session?.warehouse_id || activeWarehouse?.id || 1}
+        warehouseName={sheetData?.session?.warehouse_name || activeWarehouse?.name || "Mulemba"}
+        targetDate={queryDate}
       />
 
       {/* Progressive Disclosure Detail Bottom Sheet for Mobile/Tablet */}

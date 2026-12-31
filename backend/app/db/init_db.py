@@ -172,6 +172,33 @@ def run_migrations():
                     CREATE INDEX IF NOT EXISTS idx_api_logs_created_at ON api_logs (created_at DESC);
                 """))
 
+            # Idempotent governance & revert columns for sales_upload_logs
+            with engine.begin() as su_conn:
+                su_conn.execute(text("""
+                    ALTER TABLE sales_upload_logs ADD COLUMN IF NOT EXISTS status VARCHAR(20) DEFAULT 'ACTIVE';
+                    UPDATE sales_upload_logs SET status = 'ACTIVE' WHERE status IS NULL;
+                    ALTER TABLE sales_upload_logs ALTER COLUMN status SET NOT NULL;
+                    ALTER TABLE sales_upload_logs ADD COLUMN IF NOT EXISTS previous_sales_snapshot TEXT;
+                    ALTER TABLE sales_upload_logs ADD COLUMN IF NOT EXISTS created_alias_ids TEXT;
+                    ALTER TABLE sales_upload_logs ADD COLUMN IF NOT EXISTS reversed_by INTEGER REFERENCES users(id);
+                    ALTER TABLE sales_upload_logs ADD COLUMN IF NOT EXISTS reversed_at TIMESTAMPTZ;
+                    ALTER TABLE sales_upload_logs ADD COLUMN IF NOT EXISTS reversal_reason VARCHAR(500);
+                    CREATE INDEX IF NOT EXISTS idx_sales_upload_logs_scope_status
+                        ON sales_upload_logs (warehouse_id, upload_type, target_date, status);
+                    UPDATE sales_upload_logs AS older
+                    SET status = 'SUPERSEDED'
+                    FROM sales_upload_logs AS newer
+                    WHERE older.status = 'ACTIVE'
+                      AND newer.status = 'ACTIVE'
+                      AND older.id < newer.id
+                      AND older.warehouse_id = newer.warehouse_id
+                      AND older.upload_type = newer.upload_type
+                      AND (
+                          (older.upload_type = 'DAILY' AND older.target_date IS NOT NULL AND older.target_date = newer.target_date)
+                          OR (older.upload_type = 'MONTHLY' AND older.cycle_id IS NOT NULL AND older.cycle_id = newer.cycle_id)
+                      );
+                """))
+
             # Isolate unique session index in its own transaction so legacy duplicate rows cannot roll back prior DDL
             try:
                 with engine.begin() as idx_conn:

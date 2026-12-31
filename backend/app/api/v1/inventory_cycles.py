@@ -1,6 +1,7 @@
+import json
 from datetime import date, datetime
 import calendar
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, HTTPException, UploadFile, File, Form, status
 from starlette.requests import Request
 from sqlalchemy.orm import Session, joinedload
@@ -13,7 +14,8 @@ from app.models.entities import (
     User, Warehouse, Product, ProductCodeAlias,
     MonthlyInventoryCycle, MonthlyInventoryItem, MonthlyInventoryRectificationLog, SalesUploadLog,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem,
-    Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock
+    Transfer, TransferItem, InventorySession, DailyReconciliationRecord, WarehouseOpeningStock,
+    ApiLog,
 )
 from app.schemas.dto import MonthlyItemRectifyRequest, MonthlyItemRemarksRequest
 from app.services.excel_sales_parser import parse_sales_excel
@@ -50,6 +52,83 @@ class SalesMappingRow(BaseModel):
 class CommitSalesUploadRequest(BaseModel):
     filename: str
     rows: List[SalesMappingRow]
+
+
+class RevertMonthlySalesRequest(BaseModel):
+    upload_id: Optional[int] = None
+    reason: str
+
+
+def process_sales_upload_rows(
+    db: Session,
+    warehouse_id: int,
+    rows: List[SalesMappingRow],
+) -> Tuple[Dict[int, int], int, int, int, float, List[int]]:
+    """Aggregates matched sales rows by product_id and persists new POS aliases, returning created alias IDs."""
+    sales_by_product: Dict[int, int] = {}
+    matched = 0
+    unmatched = 0
+    total_units = 0
+    total_amount = 0.0
+    created_alias_ids: List[int] = []
+
+    for r in rows:
+        if r.product_id:
+            matched += 1
+            qty = max(0, int(r.quantity or 0))
+            sales_by_product[r.product_id] = sales_by_product.get(r.product_id, 0) + qty
+            total_units += qty
+            total_amount += max(0.0, float(r.sales_amount or 0.0))
+
+            if r.save_alias and ((r.external_code and r.external_code.strip()) or (r.external_name and r.external_name.strip())):
+                ext_code = r.external_code.strip().upper() if r.external_code and r.external_code.strip() else None
+                ext_name = (r.external_name or "").strip()[:200]
+                alias = db.query(ProductCodeAlias).filter(
+                    ProductCodeAlias.warehouse_id == warehouse_id,
+                    ProductCodeAlias.product_id == r.product_id,
+                    ProductCodeAlias.external_code == ext_code,
+                    ProductCodeAlias.external_name == ext_name,
+                ).first()
+                if not alias:
+                    new_alias = ProductCodeAlias(
+                        warehouse_id=warehouse_id,
+                        external_code=ext_code,
+                        external_name=ext_name,
+                        product_id=r.product_id,
+                    )
+                    db.add(new_alias)
+                    db.flush()
+                    created_alias_ids.append(new_alias.id)
+        else:
+            unmatched += 1
+
+    return sales_by_product, matched, unmatched, total_units, total_amount, created_alias_ids
+
+
+def cleanup_created_aliases(
+    db: Session,
+    warehouse_id: int,
+    created_alias_ids_raw: Optional[str],
+) -> int:
+    """Deletes ProductCodeAlias rows originally created by a reverted upload."""
+    if not created_alias_ids_raw:
+        return 0
+    try:
+        parsed = json.loads(created_alias_ids_raw)
+        alias_ids = [int(x) for x in parsed if isinstance(x, (int, str)) and str(x).isdigit()]
+    except Exception:
+        alias_ids = []
+    if not alias_ids:
+        return 0
+    return int(
+        db.query(ProductCodeAlias)
+        .filter(
+            ProductCodeAlias.warehouse_id == warehouse_id,
+            ProductCodeAlias.id.in_(alias_ids),
+        )
+        .delete(synchronize_session=False)
+        or 0
+    )
 
 
 def _month_date_bounds(cycle_month: str):
@@ -833,50 +912,36 @@ def commit_monthly_sales_excel(
     if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and cycle.warehouse_id != current_user.warehouse_id:
         raise HTTPException(status_code=403, detail="Cannot upload sales for another warehouse.")
 
-    sales_by_product: Dict[int, int] = {}
-    matched = 0
-    unmatched = 0
-    total_units = 0
-    total_amount = 0.0
-
-    for r in payload.rows:
-        if r.product_id:
-            matched += 1
-            qty = max(0, r.quantity)
-            sales_by_product[r.product_id] = sales_by_product.get(r.product_id, 0) + qty
-            total_units += qty
-            total_amount += max(0.0, r.sales_amount)
-
-            if r.save_alias and ((r.external_code and r.external_code.strip()) or (r.external_name and r.external_name.strip())):
-                ext_code = r.external_code.strip().upper() if r.external_code and r.external_code.strip() else None
-                ext_name = (r.external_name or "").strip()[:200]
-                alias = db.query(ProductCodeAlias).filter(
-                    ProductCodeAlias.warehouse_id == cycle.warehouse_id,
-                    ProductCodeAlias.product_id == r.product_id,
-                    ProductCodeAlias.external_code == ext_code,
-                    ProductCodeAlias.external_name == ext_name
-                ).first()
-                if not alias:
-                    db.add(ProductCodeAlias(
-                        warehouse_id=cycle.warehouse_id,
-                        external_code=ext_code,
-                        external_name=ext_name,
-                        product_id=r.product_id
-                    ))
-        else:
-            unmatched += 1
-
     items = (
         db.query(MonthlyInventoryItem)
+        .options(joinedload(MonthlyInventoryItem.product))
         .join(Product, MonthlyInventoryItem.product_id == Product.id)
         .filter(MonthlyInventoryItem.cycle_id == cycle.id)
         .order_by(func.lower(Product.name).asc(), Product.sku.asc())
         .all()
     )
+    previous_sales_snapshot = {
+        str(it.product_id): int(it.sales_qty or 0)
+        for it in items
+    }
+
+    sales_by_product, matched, unmatched, total_units, total_amount, created_alias_ids = process_sales_upload_rows(
+        db, cycle.warehouse_id, payload.rows
+    )
+
+    # Full Replace across all items so mistaken SKUs omitted from corrected file reset cleanly to 0
     for it in items:
-        if it.product_id in sales_by_product:
-            it.sales_qty = sales_by_product[it.product_id]
-            _recalc_monthly_item(it, it.product)
+        it.sales_qty = int(sales_by_product.get(it.product_id, 0) or 0)
+        _recalc_monthly_item(it, it.product)
+
+    prior_active_logs = db.query(SalesUploadLog).filter(
+        SalesUploadLog.warehouse_id == cycle.warehouse_id,
+        SalesUploadLog.upload_type == "MONTHLY",
+        SalesUploadLog.cycle_id == cycle.id,
+        SalesUploadLog.status == "ACTIVE",
+    ).all()
+    for plog in prior_active_logs:
+        plog.status = "SUPERSEDED"
 
     cycle.monthly_sales_uploaded = True
     cycle.monthly_sales_filename = payload.filename
@@ -893,7 +958,10 @@ def commit_monthly_sales_excel(
         matched_rows=matched,
         unmatched_rows=unmatched,
         total_units_sold=total_units,
-        total_sales_amount=total_amount
+        total_sales_amount=total_amount,
+        status="ACTIVE",
+        previous_sales_snapshot=json.dumps(previous_sales_snapshot),
+        created_alias_ids=json.dumps(created_alias_ids),
     ))
     db.commit()
 
@@ -902,7 +970,137 @@ def commit_monthly_sales_excel(
         "matched_rows": matched,
         "unmatched_rows": unmatched,
         "total_units_sold": total_units,
+        "superseded_count": len(prior_active_logs),
+        "created_aliases_count": len(created_alias_ids),
         "message": f"Monthly sales Excel applied ({total_units:,} units across {matched} products)."
+    }
+
+
+@router.post("/{cycle_id}/revert-sales-upload")
+def revert_monthly_sales_upload(
+    cycle_id: int,
+    payload: RevertMonthlySalesRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN", "SUPERVISOR"]:
+        raise HTTPException(status_code=403, detail="Only Supervisor, HQ Admin, or Super Admin can revert monthly sales.")
+
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(status_code=400, detail="Please provide a clear reversal reason (minimum 3 characters).")
+
+    cycle = db.query(MonthlyInventoryCycle).filter(MonthlyInventoryCycle.id == cycle_id).first()
+    if not cycle:
+        raise HTTPException(status_code=404, detail="Monthly inventory cycle not found.")
+    if cycle.status == "COMPLETED":
+        raise HTTPException(status_code=400, detail="Cannot revert sales on a completed monthly inventory cycle.")
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and cycle.warehouse_id != current_user.warehouse_id:
+        raise HTTPException(status_code=403, detail="Cannot revert sales for another warehouse.")
+
+    q = db.query(SalesUploadLog).filter(
+        SalesUploadLog.warehouse_id == cycle.warehouse_id,
+        SalesUploadLog.upload_type == "MONTHLY",
+        SalesUploadLog.cycle_id == cycle.id,
+        SalesUploadLog.status == "ACTIVE",
+    )
+    if payload.upload_id is not None:
+        q = q.filter(SalesUploadLog.id == payload.upload_id)
+    target_log = q.order_by(SalesUploadLog.id.desc()).first()
+    if not target_log:
+        raise HTTPException(status_code=404, detail="No active monthly sales upload found to revert.")
+
+    snapshot: Dict[str, Any] = {}
+    if target_log.previous_sales_snapshot:
+        try:
+            snapshot = json.loads(target_log.previous_sales_snapshot) or {}
+        except Exception:
+            snapshot = {}
+
+    items = (
+        db.query(MonthlyInventoryItem)
+        .options(joinedload(MonthlyInventoryItem.product))
+        .filter(MonthlyInventoryItem.cycle_id == cycle.id)
+        .all()
+    )
+    for it in items:
+        it.sales_qty = max(0, int(snapshot.get(str(it.product_id), 0) or 0))
+        _recalc_monthly_item(it, it.product)
+
+    removed_aliases = cleanup_created_aliases(db, cycle.warehouse_id, target_log.created_alias_ids)
+
+    target_log.status = "REVERSED"
+    target_log.reversed_by = current_user.id
+    target_log.reversed_at = func.now()
+    target_log.reversal_reason = reason[:500]
+
+    prior_superseded = None
+    if target_log.previous_sales_snapshot is not None:
+        prior_superseded = (
+            db.query(SalesUploadLog)
+            .filter(
+                SalesUploadLog.warehouse_id == cycle.warehouse_id,
+                SalesUploadLog.upload_type == "MONTHLY",
+                SalesUploadLog.cycle_id == cycle.id,
+                SalesUploadLog.status == "SUPERSEDED",
+                SalesUploadLog.id < target_log.id,
+            )
+            .order_by(SalesUploadLog.id.desc())
+            .first()
+        )
+    if prior_superseded:
+        prior_superseded.status = "ACTIVE"
+        cycle.monthly_sales_uploaded = True
+        cycle.monthly_sales_filename = prior_superseded.filename
+    else:
+        if target_log.previous_sales_snapshot is None:
+            legacy_dupes = (
+                db.query(SalesUploadLog)
+                .filter(
+                    SalesUploadLog.warehouse_id == cycle.warehouse_id,
+                    SalesUploadLog.upload_type == "MONTHLY",
+                    SalesUploadLog.cycle_id == cycle.id,
+                    SalesUploadLog.status == "ACTIVE",
+                    SalesUploadLog.id != target_log.id,
+                )
+                .all()
+            )
+            for ld in legacy_dupes:
+                ld.status = "SUPERSEDED"
+        cycle.monthly_sales_uploaded = False
+        cycle.monthly_sales_filename = None
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    db.add(ApiLog(
+        request_id=req_id,
+        message=f"Reverted Monthly Sales Upload '{target_log.filename}' ({cycle.cycle_code}): {reason}"[:255],
+        user_id=current_user.id,
+        username=current_user.username,
+        warehouse_id=cycle.warehouse_id,
+        level="WARN",
+        module_name="MONTHLY_INVENTORY",
+        method_name="revert_monthly_sales_upload",
+        activity_title="Monthly Sales Upload Reverted",
+        status_code=200,
+        payload={
+            "cycle_id": cycle.id,
+            "cycle_code": cycle.cycle_code,
+            "upload_id": target_log.id,
+            "filename": target_log.filename,
+            "reason": reason,
+            "removed_aliases": removed_aliases,
+        },
+    ))
+    db.commit()
+
+    return {
+        "status": "success",
+        "reverted_upload_id": target_log.id,
+        "monthly_sales_uploaded": bool(cycle.monthly_sales_uploaded),
+        "monthly_sales_filename": cycle.monthly_sales_filename,
+        "removed_aliases": removed_aliases,
+        "message": f"Reverted monthly sales upload '{target_log.filename}'.",
     }
 
 

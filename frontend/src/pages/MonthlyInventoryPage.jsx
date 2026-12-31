@@ -5,6 +5,7 @@ import { useLanguage } from "../context/LanguageContext";
 import { useDialog } from "../context/DialogContext";
 import { apiRequest } from "../services/api";
 import SalesExcelUploadModal from "../components/SalesExcelUploadModal";
+import SalesUploadHistoryModal from "../components/SalesUploadHistoryModal";
 import ResponsiveDetailSheet from "../components/ResponsiveDetailSheet";
 import { exportMonthlyPhysicalSheetXlsx } from "../utils/exportUtils";
 import { formatShortDate, formatExpiryMonthYear, MonthYearInput } from "../components/FefoExpiryBadges";
@@ -17,6 +18,7 @@ import {
   RefreshCw,
   Building2,
   Lock,
+  RotateCcw,
   Calendar,
   AlertTriangle,
   History,
@@ -98,6 +100,7 @@ export default function MonthlyInventoryPage() {
   const [loading, setLoading] = useState(true);
   const [toggling, setToggling] = useState(false);
   const [showSalesModal, setShowSalesModal] = useState(false);
+  const [showUploadHistoryModal, setShowUploadHistoryModal] = useState(false);
   const [search, setSearch] = useState("");
   const [onlyMissingExpiry, setOnlyMissingExpiry] = useState(false);
   const [remarkDrafts, setRemarkDrafts] = useState({});
@@ -111,6 +114,46 @@ export default function MonthlyInventoryPage() {
   const [rectReason, setRectReason] = useState("");
   const [rectifying, setRectifying] = useState(false);
   const [selectedDetailIdx, setSelectedDetailIdx] = useState(null);
+
+  async function handleRevertMonthlySales() {
+    if (!sheetData?.cycle?.id || !sheetData.cycle.monthly_sales_uploaded) return;
+    const fname = sheetData.cycle.monthly_sales_filename || "Monthly Sales Excel";
+    const { confirmed, value } = await showConfirm({
+      tone: "danger",
+      title: t("salesUpload.revertTitle", "Revert Last Sales Upload"),
+      message: t(
+        "salesUpload.revertMonthlyDesc",
+        `Revert "${fname}" for ${sheetData.cycle.warehouse_name} (${sheetData.cycle.cycle_code})? Monthly sales will return to the prior state and mistaken auto-saved aliases from this upload will be removed.`,
+        {
+          filename: fname,
+          warehouse: sheetData.cycle.warehouse_name,
+          cycle: sheetData.cycle.cycle_code,
+        }
+      ),
+      withInput: true,
+      inputLabel: t("salesUpload.reversalReasonLabel", "Reversal Reason (Mandatory)"),
+      inputPlaceholder: t("salesUpload.reversalReasonPlaceholder", "e.g., Wrong warehouse Excel uploaded by mistake..."),
+      confirmLabel: t("salesUpload.confirmRevertBtn", "Revert Upload"),
+    });
+    if (!confirmed) return;
+    const reason = (value || "").trim();
+    if (reason.length < 3) {
+      toast.error(t("salesUpload.reasonRequiredErr", "Please enter a clear reason (at least 3 characters)."));
+      return;
+    }
+    try {
+      const res = await apiRequest(
+        `/inventory-cycles/${sheetData.cycle.id}/revert-sales-upload`,
+        "POST",
+        { reason }
+      );
+      toast.success(res.message || t("salesUpload.revertSuccess", "Sales upload reverted cleanly."));
+      loadStatus();
+      loadCycleSheet(sheetData.cycle.id);
+    } catch (err) {
+      toast.error(err.message || t("salesUpload.revertFailed", "Failed to revert sales upload."));
+    }
+  }
 
   function openRectifyModal(it) {
     setRectifyItem(it);
@@ -810,6 +853,24 @@ export default function MonthlyInventoryPage() {
                 <Download className="w-3.5 h-3.5" />
                 <span>{t("monthlyInventory.exportExcelBtn", "Export Excel")}</span>
               </button>
+              <button
+                type="button"
+                onClick={() => setShowUploadHistoryModal(true)}
+                className="px-3 py-2 rounded-xl bg-white hover:bg-slate-50 text-slate-700 border border-slate-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+              >
+                <History className="w-3.5 h-3.5 text-indigo-600" />
+                <span>{t("salesUpload.historyBtn", "Upload History")}</span>
+              </button>
+              {canUploadSales && sheetData.cycle.status === "ACTIVE" && sheetData.cycle.monthly_sales_uploaded && (
+                <button
+                  type="button"
+                  onClick={handleRevertMonthlySales}
+                  className="px-3 py-2 rounded-xl bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 text-xs font-bold flex items-center gap-1.5 cursor-pointer shrink-0 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t("salesUpload.revertBtn", "Revert Upload")}</span>
+                </button>
+              )}
               {canUploadSales && sheetData.cycle.status === "ACTIVE" && (
                 <button
                   onClick={() => setShowSalesModal(true)}
@@ -1031,19 +1092,31 @@ export default function MonthlyInventoryPage() {
 
       {/* Monthly Sales Excel Upload Modal */}
       {sheetData && (
-        <SalesExcelUploadModal
-          isOpen={showSalesModal}
-          onClose={() => setShowSalesModal(false)}
-          mode="MONTHLY"
-          warehouseId={sheetData.cycle.warehouse_id}
-          warehouseName={sheetData.cycle.warehouse_name}
-          cycleId={sheetData.cycle.id}
-          cycleCode={sheetData.cycle.cycle_code}
-          onSuccess={() => {
-            loadStatus();
-            loadCycleSheet(sheetData.cycle.id);
-          }}
-        />
+        <>
+          <SalesExcelUploadModal
+            isOpen={showSalesModal}
+            onClose={() => setShowSalesModal(false)}
+            mode="MONTHLY"
+            warehouseId={sheetData.cycle.warehouse_id}
+            warehouseName={sheetData.cycle.warehouse_name}
+            cycleId={sheetData.cycle.id}
+            cycleCode={sheetData.cycle.cycle_code}
+            isAlreadyUploaded={Boolean(sheetData.cycle.monthly_sales_uploaded)}
+            onSuccess={() => {
+              loadStatus();
+              loadCycleSheet(sheetData.cycle.id);
+            }}
+          />
+          <SalesUploadHistoryModal
+            isOpen={showUploadHistoryModal}
+            onClose={() => setShowUploadHistoryModal(false)}
+            uploadType="MONTHLY"
+            warehouseId={sheetData.cycle.warehouse_id}
+            warehouseName={sheetData.cycle.warehouse_name}
+            cycleId={sheetData.cycle.id}
+            cycleCode={sheetData.cycle.cycle_code}
+          />
+        </>
       )}
 
       {/* Monthly Physical Inventory Rectification Modal */}

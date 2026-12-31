@@ -1,6 +1,8 @@
+import json
 from datetime import date, timedelta
 from typing import Dict, List, Optional, Any
 from fastapi import APIRouter, Depends, HTTPException, status
+from pydantic import BaseModel
 from starlette.requests import Request
 from sqlalchemy.orm import Session, joinedload
 from sqlalchemy.exc import IntegrityError
@@ -10,10 +12,27 @@ from app.core.deps import get_current_user, require_permission
 from app.models.entities import (
     User, InventorySession, DailyReconciliationRecord, Product, ProductCodeAlias,
     PhysicalCount, ShipmentArrival, ShipmentArrivalItem, Transfer, TransferItem, Warehouse,
-    SalesUploadLog, WarehouseOpeningStock, DashboardTile, TileRolePermission
+    SalesUploadLog, WarehouseOpeningStock, DashboardTile, TileRolePermission, ApiLog
 )
 from app.schemas.dto import SalesUpdateRequest, RemarksUpdateRequest
-from app.api.v1.inventory_cycles import CommitSalesUploadRequest
+from app.api.v1.inventory_cycles import (
+    CommitSalesUploadRequest,
+    process_sales_upload_rows,
+    cleanup_created_aliases,
+)
+
+
+class RevertSalesUploadRequest(BaseModel):
+    upload_id: Optional[int] = None
+    warehouse_id: Optional[int] = None
+    target_date: Optional[date] = None
+    reason: str
+
+
+class UnlockSessionRequest(BaseModel):
+    warehouse_id: int
+    target_date: date
+    reason: str
 from app.services.fefo_service import (
     calculate_warehouse_fefo_state,
     get_national_fefo_lots_by_product,
@@ -56,6 +75,7 @@ def _compute_warehouse_demand_metrics(
         .filter(
             SalesUploadLog.warehouse_id == warehouse_id,
             SalesUploadLog.upload_type == "DAILY",
+            SalesUploadLog.status == "ACTIVE",
             SalesUploadLog.target_date.isnot(None),
             SalesUploadLog.target_date >= start_window,
             SalesUploadLog.target_date <= target_date,
@@ -286,6 +306,9 @@ def _serialize_sales_upload_log(log: Optional[SalesUploadLog]) -> Optional[Dict]
         return None
     return {
         "id": log.id,
+        "upload_type": log.upload_type,
+        "cycle_id": log.cycle_id,
+        "status": getattr(log, "status", None) or "ACTIVE",
         "filename": log.filename,
         "target_date": str(log.target_date) if log.target_date else None,
         "total_rows": int(log.total_rows or 0),
@@ -295,6 +318,9 @@ def _serialize_sales_upload_log(log: Optional[SalesUploadLog]) -> Optional[Dict]
         "total_sales_amount": float(log.total_sales_amount or 0),
         "uploaded_by": log.uploader.full_name if getattr(log, "uploader", None) else "Staff",
         "created_at": log.created_at.strftime("%Y-%m-%d %H:%M") if log.created_at else "",
+        "reversed_by": log.reverser.full_name if getattr(log, "reverser", None) else None,
+        "reversed_at": log.reversed_at.strftime("%Y-%m-%d %H:%M") if getattr(log, "reversed_at", None) else None,
+        "reversal_reason": getattr(log, "reversal_reason", None),
     }
 
 def get_or_create_session(db: Session, warehouse_id: int, target_date: date) -> InventorySession:
@@ -551,6 +577,7 @@ def get_daily_sheet(
                     SalesUploadLog.warehouse_id == w.id,
                     SalesUploadLog.upload_type == "DAILY",
                     SalesUploadLog.target_date == target_date,
+                    SalesUploadLog.status == "ACTIVE",
                 )
                 .order_by(SalesUploadLog.id.desc())
                 .first()
@@ -697,6 +724,7 @@ def get_daily_sheet(
             SalesUploadLog.warehouse_id == wh_id,
             SalesUploadLog.upload_type == "DAILY",
             SalesUploadLog.target_date == target_date,
+            SalesUploadLog.status == "ACTIVE",
         )
         .order_by(SalesUploadLog.id.desc())
         .first()
@@ -922,6 +950,71 @@ def get_daily_sheet(
     }
 
 
+def _cascade_daily_sessions_from(db: Session, warehouse_id: int, from_date: date) -> int:
+    """
+    Propagates updated closing stock from `from_date` forward into subsequent open daily sessions,
+    stopping cleanly at any finalized (`INVENTORY_DONE`) or monthly physical reset boundary.
+    """
+    base_sess = (
+        db.query(InventorySession)
+        .filter(
+            InventorySession.warehouse_id == warehouse_id,
+            InventorySession.audit_date == from_date,
+        )
+        .order_by(InventorySession.id.asc())
+        .first()
+    )
+    if not base_sess:
+        return 0
+
+    next_sessions = (
+        db.query(InventorySession)
+        .filter(
+            InventorySession.warehouse_id == warehouse_id,
+            InventorySession.audit_date > from_date,
+        )
+        .order_by(InventorySession.audit_date.asc(), InventorySession.id.asc())
+        .all()
+    )
+    if not next_sessions:
+        return 0
+
+    updated_count = 0
+    prev_sess = base_sess
+    for ns in next_sessions:
+        if ns.status == "INVENTORY_DONE" or getattr(ns, "audit_cycle_number", None):
+            break
+
+        ns_recs = (
+            db.query(DailyReconciliationRecord)
+            .options(joinedload(DailyReconciliationRecord.product))
+            .filter(DailyReconciliationRecord.session_id == ns.id)
+            .all()
+        )
+        if any(getattr(nr, "is_physical_reset", False) for nr in ns_recs):
+            break
+
+        prev_recs = {
+            pr.product_id: pr
+            for pr in db.query(DailyReconciliationRecord)
+            .filter(DailyReconciliationRecord.session_id == prev_sess.id)
+            .all()
+        }
+        for nr in ns_recs:
+            pr = prev_recs.get(nr.product_id)
+            if pr:
+                has_phys = bool(pr.physical_stock > 0 or pr.carton_count > 0 or pr.loose_count > 0)
+                use_phys = bool(pr.is_physical_reset or (prev_sess.status == "INVENTORY_DONE" and has_phys))
+                nr.opening_stock = int((pr.physical_stock if use_phys else pr.required_stock) or 0)
+                recalculate_record(nr, nr.product)
+
+        db.flush()
+        updated_count += 1
+        prev_sess = ns
+
+    return updated_count
+
+
 @router.post("/commit-daily-sales-excel")
 def commit_daily_sales_excel(
     target_date: date,
@@ -946,6 +1039,7 @@ def commit_daily_sales_excel(
                 SalesUploadLog.warehouse_id == warehouse_id,
                 SalesUploadLog.upload_type == "DAILY",
                 SalesUploadLog.target_date == target_date,
+                SalesUploadLog.status == "ACTIVE",
             )
             .first()
         )
@@ -962,46 +1056,34 @@ def commit_daily_sales_excel(
             detail="Cannot upload daily sales: This date's session is already finalized."
         )
 
-    sales_by_product: Dict[int, int] = {}
-    matched = 0
-    unmatched = 0
-    total_units = 0
-    total_amount = 0.0
+    records = (
+        db.query(DailyReconciliationRecord)
+        .options(joinedload(DailyReconciliationRecord.product))
+        .filter(DailyReconciliationRecord.session_id == session.id)
+        .all()
+    )
+    previous_sales_snapshot = {
+        str(rec.product_id): int(rec.sales_qty or 0)
+        for rec in records
+    }
 
-    for r in payload.rows:
-        if r.product_id:
-            matched += 1
-            qty = max(0, r.quantity)
-            sales_by_product[r.product_id] = sales_by_product.get(r.product_id, 0) + qty
-            total_units += qty
-            total_amount += max(0.0, r.sales_amount)
+    sales_by_product, matched, unmatched, total_units, total_amount, created_alias_ids = process_sales_upload_rows(
+        db, warehouse_id, payload.rows
+    )
 
-            if r.save_alias and ((r.external_code and r.external_code.strip()) or (r.external_name and r.external_name.strip())):
-                ext_code = r.external_code.strip().upper() if r.external_code and r.external_code.strip() else None
-                ext_name = (r.external_name or "").strip()[:200]
-                alias = db.query(ProductCodeAlias).filter(
-                    ProductCodeAlias.warehouse_id == warehouse_id,
-                    ProductCodeAlias.product_id == r.product_id,
-                    ProductCodeAlias.external_code == ext_code,
-                    ProductCodeAlias.external_name == ext_name
-                ).first()
-                if not alias:
-                    db.add(ProductCodeAlias(
-                        warehouse_id=warehouse_id,
-                        external_code=ext_code,
-                        external_name=ext_name,
-                        product_id=r.product_id
-                    ))
-        else:
-            unmatched += 1
-
-    records = db.query(DailyReconciliationRecord).filter(
-        DailyReconciliationRecord.session_id == session.id
-    ).all()
+    # Full Replace across all records so mistaken SKUs omitted from corrected file reset cleanly to 0
     for rec in records:
-        if rec.product_id in sales_by_product:
-            rec.sales_qty = sales_by_product[rec.product_id]
-            recalculate_record(rec, rec.product)
+        rec.sales_qty = int(sales_by_product.get(rec.product_id, 0) or 0)
+        recalculate_record(rec, rec.product)
+
+    prior_active_logs = db.query(SalesUploadLog).filter(
+        SalesUploadLog.warehouse_id == warehouse_id,
+        SalesUploadLog.upload_type == "DAILY",
+        SalesUploadLog.target_date == target_date,
+        SalesUploadLog.status == "ACTIVE",
+    ).all()
+    for plog in prior_active_logs:
+        plog.status = "SUPERSEDED"
 
     req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
     db.add(SalesUploadLog(
@@ -1015,8 +1097,14 @@ def commit_daily_sales_excel(
         matched_rows=matched,
         unmatched_rows=unmatched,
         total_units_sold=total_units,
-        total_sales_amount=total_amount
+        total_sales_amount=total_amount,
+        status="ACTIVE",
+        previous_sales_snapshot=json.dumps(previous_sales_snapshot),
+        created_alias_ids=json.dumps(created_alias_ids),
     ))
+    sync_session_calculations(db, session)
+    db.flush()
+    cascaded_days = _cascade_daily_sessions_from(db, warehouse_id, target_date)
     db.commit()
 
     return {
@@ -1024,7 +1112,244 @@ def commit_daily_sales_excel(
         "matched_rows": matched,
         "unmatched_rows": unmatched,
         "total_units_sold": total_units,
+        "superseded_count": len(prior_active_logs),
+        "created_aliases_count": len(created_alias_ids),
+        "cascaded_days": cascaded_days,
         "message": f"Daily sales Excel applied ({total_units:,} units across {matched} products)."
+    }
+
+
+@router.post("/revert-sales-upload")
+def revert_daily_sales_upload(
+    payload: RevertSalesUploadRequest,
+    request: Request,
+    current_user: User = Depends(require_permission("RECONCILIATION", "EDIT_OWN")),
+    db: Session = Depends(get_db),
+):
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide a clear reversal reason (minimum 3 characters).",
+        )
+
+    if payload.upload_id is not None:
+        target_log = db.query(SalesUploadLog).filter(
+            SalesUploadLog.id == payload.upload_id,
+            SalesUploadLog.upload_type == "DAILY",
+        ).first()
+    elif payload.warehouse_id is not None and payload.target_date is not None:
+        target_log = (
+            db.query(SalesUploadLog)
+            .filter(
+                SalesUploadLog.warehouse_id == payload.warehouse_id,
+                SalesUploadLog.upload_type == "DAILY",
+                SalesUploadLog.target_date == payload.target_date,
+                SalesUploadLog.status == "ACTIVE",
+            )
+            .order_by(SalesUploadLog.id.desc())
+            .first()
+        )
+    else:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Either upload_id or (warehouse_id and target_date) is required.",
+        )
+
+    if not target_log:
+        raise HTTPException(status_code=404, detail="No active daily sales upload found to revert.")
+    if (getattr(target_log, "status", "ACTIVE") or "ACTIVE") != "ACTIVE":
+        raise HTTPException(status_code=400, detail=f"Upload log is already {target_log.status} and cannot be reverted.")
+
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and target_log.warehouse_id != current_user.warehouse_id:
+        raise HTTPException(status_code=403, detail="Cannot revert daily sales for another warehouse.")
+    if current_user.role.code != "SUPER_ADMIN" and target_log.target_date != date.today():
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can revert daily sales uploads for past dates.",
+        )
+
+    session = get_or_create_session(db, target_log.warehouse_id, target_log.target_date)
+    if session.status == "INVENTORY_DONE":
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot revert: this date's session is finalized. Super Admin must unlock the day first.",
+        )
+
+    snapshot: Dict[str, Any] = {}
+    if target_log.previous_sales_snapshot:
+        try:
+            snapshot = json.loads(target_log.previous_sales_snapshot) or {}
+        except Exception:
+            snapshot = {}
+
+    records = (
+        db.query(DailyReconciliationRecord)
+        .options(joinedload(DailyReconciliationRecord.product))
+        .filter(DailyReconciliationRecord.session_id == session.id)
+        .all()
+    )
+    for rec in records:
+        rec.sales_qty = max(0, int(snapshot.get(str(rec.product_id), 0) or 0))
+        recalculate_record(rec, rec.product)
+
+    removed_aliases = cleanup_created_aliases(db, target_log.warehouse_id, target_log.created_alias_ids)
+
+    target_log.status = "REVERSED"
+    target_log.reversed_by = current_user.id
+    target_log.reversed_at = func.now()
+    target_log.reversal_reason = reason[:500]
+
+    prior_superseded = None
+    if target_log.previous_sales_snapshot is not None:
+        prior_superseded = (
+            db.query(SalesUploadLog)
+            .filter(
+                SalesUploadLog.warehouse_id == target_log.warehouse_id,
+                SalesUploadLog.upload_type == "DAILY",
+                SalesUploadLog.target_date == target_log.target_date,
+                SalesUploadLog.status == "SUPERSEDED",
+                SalesUploadLog.id < target_log.id,
+            )
+            .order_by(SalesUploadLog.id.desc())
+            .first()
+        )
+    if prior_superseded:
+        prior_superseded.status = "ACTIVE"
+    elif target_log.previous_sales_snapshot is None:
+        # Clean up any legacy pre-migration duplicate ACTIVE logs for this same scope
+        legacy_dupes = (
+            db.query(SalesUploadLog)
+            .filter(
+                SalesUploadLog.warehouse_id == target_log.warehouse_id,
+                SalesUploadLog.upload_type == "DAILY",
+                SalesUploadLog.target_date == target_log.target_date,
+                SalesUploadLog.status == "ACTIVE",
+                SalesUploadLog.id != target_log.id,
+            )
+            .all()
+        )
+        for ld in legacy_dupes:
+            ld.status = "SUPERSEDED"
+
+    sync_session_calculations(db, session)
+    db.flush()
+    cascaded_days = _cascade_daily_sessions_from(db, target_log.warehouse_id, target_log.target_date)
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    db.add(ApiLog(
+        request_id=req_id,
+        message=f"Reverted Daily Sales Upload '{target_log.filename}' ({target_log.target_date}): {reason}"[:255],
+        user_id=current_user.id,
+        username=current_user.username,
+        warehouse_id=target_log.warehouse_id,
+        level="WARN",
+        module_name="RECONCILIATION",
+        method_name="revert_daily_sales_upload",
+        activity_title="Daily Sales Upload Reverted",
+        status_code=200,
+        payload={
+            "upload_id": target_log.id,
+            "filename": target_log.filename,
+            "target_date": str(target_log.target_date),
+            "reason": reason,
+            "removed_aliases": removed_aliases,
+            "cascaded_days": cascaded_days,
+            "restored_prior_upload_id": prior_superseded.id if prior_superseded else None,
+        },
+    ))
+    db.commit()
+
+    return {
+        "status": "success",
+        "reverted_upload_id": target_log.id,
+        "daily_sales_uploaded": prior_superseded is not None,
+        "restored_upload": _serialize_sales_upload_log(prior_superseded),
+        "removed_aliases": removed_aliases,
+        "cascaded_days": cascaded_days,
+        "message": f"Reverted daily sales upload '{target_log.filename}'.",
+    }
+
+
+@router.post("/unlock-session")
+def unlock_daily_session(
+    payload: UnlockSessionRequest,
+    request: Request,
+    current_user: User = Depends(get_current_user),
+    db: Session = Depends(get_db),
+):
+    if current_user.role.code != "SUPER_ADMIN":
+        raise HTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            detail="Only Super Admin can unlock a finalized daily inventory session.",
+        )
+
+    reason = (payload.reason or "").strip()
+    if len(reason) < 3:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Please provide a clear unlock reason (minimum 3 characters).",
+        )
+
+    session = (
+        db.query(InventorySession)
+        .filter(
+            InventorySession.warehouse_id == payload.warehouse_id,
+            InventorySession.audit_date == payload.target_date,
+        )
+        .order_by(InventorySession.id.asc())
+        .first()
+    )
+    if not session:
+        raise HTTPException(status_code=404, detail="Daily session not found for this warehouse and date.")
+    if session.status != "INVENTORY_DONE":
+        raise HTTPException(status_code=400, detail="This daily session is already unlocked.")
+
+    has_monthly_reset = bool(getattr(session, "audit_cycle_number", None)) or (
+        db.query(DailyReconciliationRecord.id)
+        .filter(
+            DailyReconciliationRecord.session_id == session.id,
+            DailyReconciliationRecord.is_physical_reset == True,
+        )
+        .first()
+        is not None
+    )
+    if has_monthly_reset:
+        raise HTTPException(
+            status_code=status.HTTP_400_BAD_REQUEST,
+            detail="Cannot unlock a Monthly Physical Inventory closing reset day from Daily Book Stock; rectify via Monthly Inventory instead.",
+        )
+
+    session.status = "UNDER_PROCESS"
+    session.finalized_by = None
+    session.finalized_at = None
+
+    req_id = getattr(request.state, "request_id", None) if hasattr(request, "state") else None
+    db.add(ApiLog(
+        request_id=req_id,
+        message=f"Unlocked Daily Session {payload.target_date} (WH {payload.warehouse_id}): {reason}"[:255],
+        user_id=current_user.id,
+        username=current_user.username,
+        warehouse_id=payload.warehouse_id,
+        level="WARN",
+        module_name="RECONCILIATION",
+        method_name="unlock_daily_session",
+        activity_title="Daily Session Unlocked",
+        status_code=200,
+        payload={
+            "session_id": session.id,
+            "warehouse_id": payload.warehouse_id,
+            "target_date": str(payload.target_date),
+            "reason": reason,
+        },
+    ))
+    db.commit()
+
+    return {
+        "status": "success",
+        "session_id": session.id,
+        "session_status": session.status,
+        "message": f"Daily session for {payload.target_date} unlocked successfully.",
     }
 
 
@@ -1032,28 +1357,30 @@ def commit_daily_sales_excel(
 def list_sales_uploads(
     warehouse_id: int,
     upload_type: str = "DAILY",
+    target_date: Optional[date] = None,
+    cycle_id: Optional[int] = None,
+    limit: int = 25,
     current_user: User = Depends(get_current_user),
     db: Session = Depends(get_db)
 ):
-    logs = db.query(SalesUploadLog).filter(
-        SalesUploadLog.warehouse_id == warehouse_id,
-        SalesUploadLog.upload_type == upload_type
-    ).order_by(SalesUploadLog.created_at.desc()).limit(10).all()
+    if current_user.role.code not in ["SUPER_ADMIN", "HQ_ADMIN"] and warehouse_id != current_user.warehouse_id:
+        raise HTTPException(status_code=403, detail="Cannot view upload logs for another warehouse.")
 
-    return [
-        {
-            "id": l.id,
-            "filename": l.filename,
-            "target_date": str(l.target_date) if l.target_date else None,
-            "matched_rows": l.matched_rows,
-            "unmatched_rows": l.unmatched_rows,
-            "total_units_sold": l.total_units_sold,
-            "total_sales_amount": float(l.total_sales_amount or 0),
-            "uploaded_by": l.uploader.full_name if l.uploader else "Staff",
-            "created_at": l.created_at.strftime("%Y-%m-%d %H:%M") if l.created_at else ""
-        }
-        for l in logs
-    ]
+    q = (
+        db.query(SalesUploadLog)
+        .options(joinedload(SalesUploadLog.uploader), joinedload(SalesUploadLog.reverser))
+        .filter(
+            SalesUploadLog.warehouse_id == warehouse_id,
+            SalesUploadLog.upload_type == upload_type,
+        )
+    )
+    if target_date is not None:
+        q = q.filter(SalesUploadLog.target_date == target_date)
+    if cycle_id is not None:
+        q = q.filter(SalesUploadLog.cycle_id == cycle_id)
+
+    logs = q.order_by(SalesUploadLog.id.desc()).limit(max(1, min(100, limit))).all()
+    return [_serialize_sales_upload_log(l) for l in logs]
 
 @router.put("/sales")
 def update_sales(

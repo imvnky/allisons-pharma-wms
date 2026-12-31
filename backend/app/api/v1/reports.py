@@ -679,6 +679,7 @@ def _build_wh_monthly_sales(
         .filter(
             SalesUploadLog.warehouse_id == wh.id,
             SalesUploadLog.upload_type == "DAILY",
+            SalesUploadLog.status == "ACTIVE",
             SalesUploadLog.target_date >= m_start,
             SalesUploadLog.target_date <= m_end,
         )
@@ -781,6 +782,7 @@ def get_monthly_sales_report(
         .filter(
             SalesUploadLog.warehouse_id.in_(wh_ids),
             SalesUploadLog.upload_type == "DAILY",
+            SalesUploadLog.status == "ACTIVE",
             SalesUploadLog.target_date.isnot(None),
         )
         .distinct()
