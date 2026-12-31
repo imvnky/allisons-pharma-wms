@@ -199,6 +199,21 @@ def run_migrations():
                       );
                 """))
 
+            # Idempotent delivery tracking columns for email_dispatch_recipients
+            with engine.begin() as em_conn:
+                em_conn.execute(text("""
+                    ALTER TABLE email_dispatch_recipients ADD COLUMN IF NOT EXISTS provider_message_id VARCHAR(120);
+                    ALTER TABLE email_dispatch_recipients ADD COLUMN IF NOT EXISTS relay_response VARCHAR(255);
+                    ALTER TABLE email_dispatch_recipients ADD COLUMN IF NOT EXISTS delivery_status VARCHAR(30) DEFAULT 'QUEUED_AT_RELAY';
+                    ALTER TABLE email_dispatch_recipients ADD COLUMN IF NOT EXISTS delivery_detail TEXT;
+                    ALTER TABLE email_dispatch_recipients ADD COLUMN IF NOT EXISTS delivery_updated_at TIMESTAMPTZ;
+                    UPDATE email_dispatch_recipients
+                    SET delivery_status = CASE WHEN status = 'FAILED' THEN 'FAILED' ELSE 'QUEUED_AT_RELAY' END
+                    WHERE delivery_status IS NULL;
+                    CREATE INDEX IF NOT EXISTS idx_email_dispatch_recip_provider_id
+                        ON email_dispatch_recipients (provider_message_id);
+                """))
+
             # Isolate unique session index in its own transaction so legacy duplicate rows cannot roll back prior DDL
             try:
                 with engine.begin() as idx_conn:

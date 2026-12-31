@@ -1,8 +1,9 @@
 import os
+import time
 import asyncio
-from datetime import datetime
+from datetime import datetime, timedelta, timezone
 from zoneinfo import ZoneInfo, available_timezones
-from typing import Optional, List, Dict, Any
+from typing import Optional, List, Dict, Any, Tuple
 from fastapi import APIRouter, Depends, HTTPException, Query
 from fastapi.responses import FileResponse
 from starlette.requests import Request
@@ -16,7 +17,13 @@ from app.models.entities import (
     User, Warehouse, NotificationRule, NotificationRecipient,
     EmailDispatchJob, EmailDispatchRecipient
 )
-from app.services.email_service import is_smtp_configured, send_email
+from app.services.email_service import (
+    is_smtp_configured,
+    is_resend_api_capable,
+    fetch_resend_email_status,
+    map_resend_event,
+    send_email,
+)
 from app.services.email_report_builder import (
     build_rule_email_content, dispatch_notification_job
 )
@@ -234,6 +241,7 @@ def get_email_center_overview(
     return {
         "smtp": {
             "configured": is_smtp_configured(),
+            "resend_api_capable": is_resend_api_capable(),
             "host": settings.SMTP_HOST or "",
             "port": settings.SMTP_PORT,
             "user": settings.SMTP_USER or "",
@@ -482,20 +490,23 @@ def test_smtp_connectivity(
     if not target or "@" not in target:
         raise HTTPException(status_code=400, detail="Valid test email address is required.")
 
-    ok, err = send_email(
-        to_email=target,
-        subject="Amaldina WMS — SMTP Connectivity Test",
-        html_body=(
-            f"<div style='font-family:sans-serif;padding:20px;border:1px solid #e2e8f0;border-radius:12px;'>"
-            f"<h2 style='color:#1e3a8a;margin-top:0;'>Amaldina • Alisons IMS SMTP Test</h2>"
-            f"<p>This confirms your SMTP transport (<strong>{settings.SMTP_HOST}:{settings.SMTP_PORT}</strong>) "
-            f"is connected and authorized to send from <code>{settings.SMTP_FROM_EMAIL}</code>.</p>"
-            f"<p style='font-size:12px;color:#64748b;'>Triggered by: {current_user.full_name} ({current_user.username})</p>"
-            f"</div>"
-        ),
-    )
-    if not ok:
-        raise HTTPException(status_code=500, detail=f"SMTP send failed: {err}")
+    try:
+        send_email(
+            to_email=target,
+            subject="Amaldina • Alisons IMS — SMTP Connectivity Test",
+            html_body=(
+                f"<!DOCTYPE html><html lang='en'><head><meta charset='utf-8'></head>"
+                f"<body style='font-family:sans-serif;padding:20px;background:#f8fafc;'>"
+                f"<div style='max-width:520px;margin:0 auto;padding:20px;background:#fff;border:1px solid #e2e8f0;border-radius:12px;'>"
+                f"<h2 style='color:#1e3a8a;margin-top:0;'>Amaldina • Alisons IMS SMTP Test</h2>"
+                f"<p>This confirms your mail transport (<strong>{settings.SMTP_HOST}:{settings.SMTP_PORT}</strong>) "
+                f"is connected and authorized to send from <code>{settings.SMTP_FROM_EMAIL or settings.SMTP_USER}</code>.</p>"
+                f"<p style='font-size:12px;color:#64748b;'>Triggered by: {current_user.full_name} ({current_user.username})</p>"
+                f"</div></body></html>"
+            ),
+        )
+    except Exception as exc:
+        raise HTTPException(status_code=500, detail=f"SMTP send failed: {exc}")
     return {"status": "success", "message": f"SMTP test email sent successfully to {target}."}
 
 
@@ -558,22 +569,138 @@ def list_email_dispatch_jobs(
             "total_recipients": j.total_recipients,
             "sent_count": j.sent_count,
             "failed_count": j.failed_count,
+            "can_sync_delivery": is_resend_api_capable() and any(getattr(r, "provider_message_id", None) for r in j.recipients),
             "request_id": j.request_id,
-            "created_at": j.created_at.strftime("%Y-%m-%d %H:%M:%S") if j.created_at else "",
+            "created_at": j.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if j.created_at else "",
             "recipients": [
                 {
                     "id": r.id,
                     "recipient_email": r.recipient_email,
                     "recipient_name": r.recipient_name or r.recipient_email,
                     "status": r.status,
+                    "delivery_status": getattr(r, "delivery_status", None) or ("FAILED" if r.status == "FAILED" else "QUEUED_AT_RELAY"),
+                    "delivery_detail": getattr(r, "delivery_detail", None) or "",
+                    "provider_message_id": getattr(r, "provider_message_id", None) or "",
+                    "relay_response": getattr(r, "relay_response", None) or "",
+                    "delivery_updated_at": r.delivery_updated_at.strftime("%Y-%m-%d %H:%M:%S UTC") if getattr(r, "delivery_updated_at", None) else "",
                     "error_message": r.error_message or "",
-                    "sent_at": r.sent_at.strftime("%Y-%m-%d %H:%M:%S") if r.sent_at else "",
+                    "sent_at": r.sent_at.strftime("%Y-%m-%d %H:%M:%S UTC") if r.sent_at else "",
                 }
                 for r in j.recipients
             ],
         }
         for j in jobs
     ]
+
+
+def _sync_job_recipients_status(
+    db: Session,
+    job: EmailDispatchJob,
+    throttle_seconds: float = 0.55,
+    pending_only: bool = False,
+) -> Tuple[int, List[str]]:
+    updated = 0
+    errors: List[str] = []
+    now_utc = datetime.now(timezone.utc)
+    checked = 0
+    for rec in job.recipients:
+        pid = getattr(rec, "provider_message_id", None)
+        if not pid:
+            continue
+        cur_ds = getattr(rec, "delivery_status", None) or "QUEUED_AT_RELAY"
+        if pending_only and cur_ds not in ("QUEUED_AT_RELAY", "DELAYED"):
+            continue
+        if checked > 0 and throttle_seconds > 0:
+            time.sleep(throttle_seconds)
+        checked += 1
+        try:
+            st = fetch_resend_email_status(pid)
+            rec.delivery_status = st["delivery_status"]
+            rec.delivery_detail = st["delivery_detail"]
+            rec.delivery_updated_at = now_utc
+            if st["delivery_status"] in ("BOUNCED", "FAILED", "COMPLAINED") and not rec.error_message:
+                rec.error_message = st["delivery_detail"]
+            updated += 1
+        except Exception as exc:
+            errors.append(f"{rec.recipient_email}: {exc}")
+
+    job.failed_count = sum(
+        1 for r in job.recipients
+        if r.status == "FAILED" or (getattr(r, "delivery_status", None) in ("BOUNCED", "FAILED", "COMPLAINED"))
+    )
+    job.sent_count = max(0, len(job.recipients) - job.failed_count)
+    return updated, errors
+
+
+@router.post("/jobs/{job_id}/sync-status")
+def sync_job_delivery_status(
+    job_id: int,
+    current_user: User = Depends(require_permission("EMAIL_CONFIG", "VIEW_LOGS")),
+    db: Session = Depends(get_db),
+):
+    """Queries Resend API for real downstream MX delivery / bounce status of each recipient in this job."""
+    _ensure_super_admin(current_user)
+    job = db.query(EmailDispatchJob).filter(EmailDispatchJob.id == job_id).first()
+    if not job:
+        raise HTTPException(status_code=404, detail="Dispatch job not found")
+    if not is_resend_api_capable():
+        raise HTTPException(
+            status_code=400,
+            detail="Live delivery status sync is available when using Resend transport (smtp.resend.com + API key).",
+        )
+
+    updated, errors = _sync_job_recipients_status(db, job, throttle_seconds=0.55, pending_only=False)
+    db.commit()
+
+    return {
+        "status": "success",
+        "job_id": job.id,
+        "updated": updated,
+        "errors": errors,
+        "message": f"Synced live delivery status for {updated} recipient(s).",
+    }
+
+
+@router.post("/webhooks/resend")
+async def resend_webhook_listener(
+    request: Request,
+    db: Session = Depends(get_db),
+):
+    """Receives Resend delivery/bounce events and updates matching EmailDispatchRecipient rows."""
+    try:
+        body = await request.json()
+    except Exception:
+        raise HTTPException(status_code=400, detail="Invalid JSON payload")
+
+    ev_type = body.get("type")
+    ev_data = body.get("data") if isinstance(body.get("data"), dict) else {}
+    email_id = str(ev_data.get("email_id") or "").strip()
+    if not email_id:
+        return {"status": "ignored", "reason": "No email_id in webhook payload"}
+
+    recip = db.query(EmailDispatchRecipient).filter(
+        EmailDispatchRecipient.provider_message_id == email_id
+    ).first()
+    if not recip:
+        return {"status": "ignored", "reason": "Unknown provider_message_id"}
+
+    d_status, d_detail = map_resend_event(ev_type, ev_data)
+    recip.delivery_status = d_status
+    recip.delivery_detail = d_detail
+    recip.delivery_updated_at = datetime.now(timezone.utc)
+    if d_status in ("BOUNCED", "FAILED", "COMPLAINED"):
+        recip.error_message = d_detail
+
+    job = recip.job
+    if job:
+        job.failed_count = sum(
+            1 for r in job.recipients
+            if r.status == "FAILED" or (getattr(r, "delivery_status", None) in ("BOUNCED", "FAILED", "COMPLAINED"))
+        )
+        job.sent_count = max(0, len(job.recipients) - job.failed_count)
+
+    db.commit()
+    return {"status": "ok", "recipient_id": recip.id, "delivery_status": d_status}
 
 
 @router.get("/jobs/{job_id}/attachment")
@@ -594,37 +721,94 @@ def download_job_attachment(
     )
 
 
-def _is_rule_due(rule: NotificationRule, now_local: datetime) -> Optional[str]:
-    hhmm = now_local.strftime("%H:%M")
+def _parse_schedule_time(raw_time: Optional[str]) -> Tuple[int, int]:
+    """Parses 'HH:MM' or 'H:MM' safely into (hour, minute)."""
+    txt = (raw_time or "08:00").strip()
+    parts = txt.split(":")
+    try:
+        hh = max(0, min(23, int(parts[0])))
+        mm = max(0, min(59, int(parts[1]) if len(parts) > 1 else 0))
+        return hh, mm
+    except Exception:
+        return 8, 0
+
+
+def _is_rule_due(
+    rule: NotificationRule,
+    now_local: datetime,
+    grace_minutes: int = 15,
+) -> Optional[str]:
+    """
+    Checks if a rule is within [scheduled_time, scheduled_time + grace_minutes) in its local timezone.
+    Using a grace window prevents missed schedules when ticks take >5s or the service restarts briefly.
+    """
+    hh, mm = _parse_schedule_time(rule.schedule_time)
+    canon_hhmm = f"{hh:02d}:{mm:02d}"
+    grace_secs = max(60, grace_minutes * 60)
+
+    def _within_window(candidate_dt: datetime) -> bool:
+        delta = (now_local - candidate_dt).total_seconds()
+        return 0 <= delta < grace_secs
+
     if rule.schedule_frequency == "DAILY":
-        if hhmm == rule.schedule_time:
-            return f"{now_local.strftime('%Y-%m-%d')}@{rule.schedule_time}"
+        today_dt = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        yest_dt = today_dt - timedelta(days=1)
+        for cand in (today_dt, yest_dt):
+            if _within_window(cand):
+                return f"{cand.strftime('%Y-%m-%d')}@{canon_hhmm}"
+
     elif rule.schedule_frequency == "WEEKLY":
-        target_wd = rule.schedule_day if rule.schedule_day is not None else 0
-        if now_local.weekday() == target_wd and hhmm == rule.schedule_time:
-            return f"{now_local.strftime('%Y-W%W')}@{rule.schedule_time}"
+        target_wd = int(rule.schedule_day if rule.schedule_day is not None else 0)
+        today_dt = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        for offset in (0, 1):
+            cand = today_dt - timedelta(days=offset)
+            if cand.weekday() == target_wd and _within_window(cand):
+                return f"{cand.strftime('%Y-W%W')}@{canon_hhmm}"
+
     elif rule.schedule_frequency == "MONTHLY":
-        target_day = rule.schedule_day if rule.schedule_day is not None else 1
-        if now_local.day == target_day and hhmm == rule.schedule_time:
-            return f"{now_local.strftime('%Y-%m')}@{rule.schedule_time}"
+        target_day = max(1, min(28, int(rule.schedule_day if rule.schedule_day is not None else 1)))
+        today_dt = now_local.replace(hour=hh, minute=mm, second=0, microsecond=0)
+        for offset in (0, 1):
+            cand = today_dt - timedelta(days=offset)
+            if cand.day == target_day and _within_window(cand):
+                return f"{cand.strftime('%Y-%m')}@{canon_hhmm}"
+
     elif rule.schedule_frequency == "INTERVAL_HOURS":
         hrs = max(1, int(rule.interval_hours or 24))
-        if now_local.minute == 0 and (now_local.hour % hrs == 0):
-            return now_local.strftime("%Y-%m-%dT%H:00")
+        cur_hour_dt = now_local.replace(minute=0, second=0, microsecond=0)
+        if (cur_hour_dt.hour % hrs == 0) and _within_window(cur_hour_dt):
+            return cur_hour_dt.strftime("%Y-%m-%dT%H:00")
+
     return None
 
 
 def run_email_scheduler_tick():
-    """Checks all enabled SCHEDULED_REPORT rules and dispatches due jobs idempotently."""
+    """Checks all enabled SCHEDULED_REPORT rules and dispatches due jobs idempotently in isolated per-rule sessions."""
     if not is_smtp_configured():
         return
-    db: Session = SessionLocal()
+    list_db: Session = SessionLocal()
     try:
-        rules = db.query(NotificationRule).filter(
-            NotificationRule.rule_type == "SCHEDULED_REPORT",
-            NotificationRule.is_enabled == True,
-        ).all()
-        for rule in rules:
+        rule_ids = [
+            row[0]
+            for row in list_db.query(NotificationRule.id).filter(
+                NotificationRule.rule_type == "SCHEDULED_REPORT",
+                NotificationRule.is_enabled == True,
+            ).all()
+        ]
+    except Exception as exc:
+        print(f"[Email Scheduler Notice] {exc}")
+        return
+    finally:
+        list_db.close()
+
+    for r_id in rule_ids:
+        rule_db: Session = SessionLocal()
+        rule_code_label = f"id={r_id}"
+        try:
+            rule = rule_db.query(NotificationRule).filter(NotificationRule.id == r_id).first()
+            if not rule or not rule.is_enabled:
+                continue
+            rule_code_label = rule.rule_code or rule_code_label
             try:
                 tz = ZoneInfo(rule.timezone or "Africa/Luanda")
             except Exception:
@@ -633,19 +817,70 @@ def run_email_scheduler_tick():
             slot = _is_rule_due(rule, now_local)
             if not slot or rule.last_run_slot == slot:
                 continue
-            recips = _resolve_rule_recipients(db, rule)
+            recips = _resolve_rule_recipients(rule_db, rule)
             if not recips:
                 continue
-            rule.last_run_slot = slot
-            db.commit()
-            dispatch_notification_job(
-                db=db,
+
+            job = dispatch_notification_job(
+                db=rule_db,
                 rule=rule,
                 recipients=recips,
                 trigger_mode="SCHEDULER",
             )
+            if job.sent_count > 0:
+                rule.last_run_slot = slot
+                rule_db.commit()
+            else:
+                # Allow at most 1 retry within the same grace window if every recipient failed
+                cutoff = datetime.now(timezone.utc) - timedelta(minutes=15)
+                recent_failures = rule_db.query(EmailDispatchJob).filter(
+                    EmailDispatchJob.rule_code == rule.rule_code,
+                    EmailDispatchJob.trigger_mode == "SCHEDULER",
+                    EmailDispatchJob.created_at >= cutoff,
+                ).count()
+                if recent_failures >= 2:
+                    rule.last_run_slot = slot
+                    rule_db.commit()
+        except Exception as rule_exc:
+            rule_db.rollback()
+            print(f"[Email Scheduler Rule Error] {rule_code_label}: {rule_exc}")
+        finally:
+            rule_db.close()
+
+
+def sync_recent_pending_deliveries():
+    """Automatically refreshes recent QUEUED_AT_RELAY / DELAYED Resend dispatches so bounces appear without webhooks."""
+    if not is_resend_api_capable():
+        return
+    db: Session = SessionLocal()
+    try:
+        now_utc = datetime.now(timezone.utc)
+        min_age = now_utc - timedelta(seconds=20)
+        max_age = now_utc - timedelta(hours=2)
+        pending_job_ids = [
+            row[0]
+            for row in (
+                db.query(EmailDispatchRecipient.job_id)
+                .join(EmailDispatchJob, EmailDispatchRecipient.job_id == EmailDispatchJob.id)
+                .filter(
+                    EmailDispatchRecipient.provider_message_id.isnot(None),
+                    EmailDispatchRecipient.delivery_status.in_(["QUEUED_AT_RELAY", "DELAYED"]),
+                    EmailDispatchJob.created_at <= min_age,
+                    EmailDispatchJob.created_at >= max_age,
+                )
+                .distinct()
+                .limit(3)
+                .all()
+            )
+        ]
+        for jid in pending_job_ids:
+            job = db.query(EmailDispatchJob).filter(EmailDispatchJob.id == jid).first()
+            if job:
+                _sync_job_recipients_status(db, job, throttle_seconds=0.55, pending_only=True)
+                db.commit()
     except Exception as exc:
-        print(f"[Email Scheduler Notice] {exc}")
+        db.rollback()
+        print(f"[Email Delivery Sync Notice] {exc}")
     finally:
         db.close()
 
@@ -655,6 +890,7 @@ async def email_scheduler_loop():
     while True:
         try:
             await asyncio.to_thread(run_email_scheduler_tick)
+            await asyncio.to_thread(sync_recent_pending_deliveries)
         except Exception as exc:
             print(f"[Email Scheduler Loop Error] {exc}")
-        await asyncio.sleep(55)
+        await asyncio.sleep(20)

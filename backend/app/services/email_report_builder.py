@@ -1,3 +1,4 @@
+import html as html_lib
 import io
 import os
 import calendar
@@ -14,7 +15,7 @@ from app.models.entities import (
     Warehouse, User, Product, InventorySession, DailyReconciliationRecord,
     MonthlyInventoryCycle, MonthlyInventoryItem
 )
-from app.services.email_service import send_email, is_smtp_configured
+from app.services.email_service import send_email_batch, is_smtp_configured
 
 ARCHIVE_DIR = os.path.join(
     os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))),
@@ -540,7 +541,7 @@ def _build_daily_book_report_payload(
 DEFAULT_SIGNATURE_HTML = (
     "<p style='margin:0;'>Best regards,<br/>"
     "<strong>Amaldina • Alisons IMS</strong><br/>"
-    "<span style='color:#64748b;font-size:12px;'>Automated Inventory &amp; Distribution Reporting</span></p>"
+    "<span style='color:#64748b;font-size:12px;'>Inventory &amp; Distribution Operations</span></p>"
 )
 
 
@@ -555,28 +556,36 @@ def _wrap_html_email(
     sig_block = (signature_html or "").strip() or DEFAULT_SIGNATURE_HTML
     att_block = (
         f'<div style="margin:18px 0;padding:12px 14px;background:#f8fafc;border:1px solid #cbd5e1;border-left:4px solid #16a34a;border-radius:8px;font-size:12px;color:#1e293b;">'
-        f'<strong>Attached Report File:</strong> <span style="font-family:monospace;color:#0f172a;">{attachment_filename}</span>'
+        f'<strong>Attached Report File:</strong> <span style="font-family:monospace;color:#0f172a;">{html_lib.escape(attachment_filename)}</span>'
         f"</div>"
         if attachment_filename
         else ""
     )
 
-    return f"""
-    <div style="font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;max-width:680px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;">
-      <div style="border-bottom:2px solid #1e3a8a;padding-bottom:12px;margin-bottom:18px;">
-        <div style="font-size:18px;font-weight:900;color:#1e3a8a;">Amaldina • Alisons IMS</div>
-        <div style="font-size:13px;font-weight:700;color:#475569;margin-top:2px;">{title}</div>
-      </div>
-      <div style="font-size:13.5px;line-height:1.65;color:#1e293b;">{intro}</div>
-      {att_block}
-      <div style="margin-top:22px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:13px;line-height:1.55;color:#334155;">
-        {sig_block}
-      </div>
-      <div style="margin-top:16px;padding-top:10px;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;">
-        {footer_note or f'Portal: <a href="{portal_url}" style="color:#4f46e5;">{portal_url}</a> • Amaldina Comércio Geral, Lda'}
-      </div>
+    return f"""<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>{html_lib.escape(title)}</title>
+</head>
+<body style="margin:0;padding:16px;background-color:#f8fafc;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,sans-serif;color:#0f172a;">
+  <div style="max-width:680px;margin:0 auto;padding:24px;border:1px solid #e2e8f0;border-radius:14px;background:#ffffff;">
+    <div style="border-bottom:2px solid #1e3a8a;padding-bottom:12px;margin-bottom:18px;">
+      <div style="font-size:18px;font-weight:900;color:#1e3a8a;">Amaldina • Alisons IMS</div>
+      <div style="font-size:13px;font-weight:700;color:#475569;margin-top:2px;">{html_lib.escape(title)}</div>
     </div>
-    """
+    <div style="font-size:13.5px;line-height:1.65;color:#1e293b;">{intro}</div>
+    {att_block}
+    <div style="margin-top:22px;padding-top:14px;border-top:1px solid #e2e8f0;font-size:13px;line-height:1.55;color:#334155;">
+      {sig_block}
+    </div>
+    <div style="margin-top:16px;padding-top:10px;border-top:1px solid #f1f5f9;font-size:11px;color:#64748b;">
+      {footer_note or f'Portal: <a href="{portal_url}" style="color:#4f46e5;">{portal_url}</a> • Amaldina Comércio Geral, Lda'}
+    </div>
+  </div>
+</body>
+</html>"""
 
 
 def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
@@ -655,6 +664,8 @@ def build_rule_email_content(db: Session, rule: NotificationRule, extra_ctx: Opt
         for c in cycles:
             items = db.query(MonthlyInventoryItem).filter(MonthlyInventoryItem.cycle_id == c.id).all()
             for it in items:
+                if not it.product:
+                    continue
                 total_phys += int(it.physical_stock or 0)
                 total_var += int(it.variance or 0)
                 rows.append([
@@ -787,37 +798,40 @@ def dispatch_notification_job(
             f.write(content["attachment_bytes"])
         job.attachment_path = fpath
 
+    batch_payloads = [
+        {
+            "to_email": r_email,
+            "to_name": r_name,
+            "subject": content["subject"],
+            "html_body": content["html_body"],
+            "from_email": rule.sender_email,
+            "from_name": rule.sender_name,
+            "attachment_bytes": content["attachment_bytes"],
+            "attachment_filename": content["attachment_filename"],
+        }
+        for r_email, r_name in recipients
+    ]
+    batch_results = send_email_batch(batch_payloads, throttle_seconds=0.65)
+
     sent_ok = 0
     failed_cnt = 0
-    for r_email, r_name in recipients:
-        try:
-            if not is_smtp_configured():
-                raise RuntimeError("SMTP is not configured in backend/.env")
-            send_email(
-                to_email=r_email,
-                subject=content["subject"],
-                html_body=content["html_body"],
-                from_email=rule.sender_email,
-                from_name=rule.sender_name,
-                attachment_bytes=content["attachment_bytes"],
-                attachment_filename=content["attachment_filename"],
-            )
+    for res in batch_results:
+        if res["status"] == "SENT":
             sent_ok += 1
-            db.add(EmailDispatchRecipient(
-                job_id=job.id,
-                recipient_email=r_email,
-                recipient_name=r_name,
-                status="SENT",
-            ))
-        except Exception as exc:
+        else:
             failed_cnt += 1
-            db.add(EmailDispatchRecipient(
-                job_id=job.id,
-                recipient_email=r_email,
-                recipient_name=r_name,
-                status="FAILED",
-                error_message=str(exc),
-            ))
+        db.add(EmailDispatchRecipient(
+            job_id=job.id,
+            recipient_email=res["to_email"],
+            recipient_name=res["to_name"],
+            status=res["status"],
+            error_message=res["error_message"],
+            provider_message_id=res.get("provider_message_id"),
+            relay_response=res.get("relay_response"),
+            delivery_status=res.get("delivery_status"),
+            delivery_detail=res.get("delivery_detail"),
+            sent_at=res.get("sent_at"),
+        ))
 
     job.sent_count = sent_ok
     job.failed_count = failed_cnt

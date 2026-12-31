@@ -630,6 +630,11 @@ class EmailDispatchRecipient(Base):
     recipient_name = Column(String(150), nullable=True)
     status = Column(String(20), default="SENT", nullable=False) # 'SENT', 'FAILED'
     error_message = Column(Text, nullable=True)
+    provider_message_id = Column(String(120), nullable=True, index=True)
+    relay_response = Column(String(255), nullable=True)
+    delivery_status = Column(String(30), default="QUEUED_AT_RELAY", nullable=True) # 'QUEUED_AT_RELAY', 'DELIVERED', 'BOUNCED', 'DELAYED', 'COMPLAINED', 'FAILED'
+    delivery_detail = Column(Text, nullable=True)
+    delivery_updated_at = Column(DateTime(timezone=True), nullable=True)
     sent_at = Column(DateTime(timezone=True), server_default=func.now())
 
     job = relationship("EmailDispatchJob", back_populates="recipients")

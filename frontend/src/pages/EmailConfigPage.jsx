@@ -209,6 +209,7 @@ export default function EmailConfigPage() {
   const [expandedJobs, setExpandedJobs] = useState({});
   const [loading, setLoading] = useState(true);
   const [savingId, setSavingId] = useState(null);
+  const [syncingJobId, setSyncingJobId] = useState(null);
 
   // Per-rule draft edits
   const [ruleEdits, setRuleEdits] = useState({});
@@ -234,20 +235,32 @@ export default function EmailConfigPage() {
     loadJobs();
   }, []);
 
-  async function loadOverview() {
-    setLoading(true);
+  function getEmailDomain(addr) {
+    const clean = (addr || "").trim().toLowerCase();
+    const atIdx = clean.lastIndexOf("@");
+    return atIdx >= 0 ? clean.slice(atIdx + 1) : "";
+  }
+
+  async function loadOverview({ silent = false, preserveRuleId = null } = {}) {
+    if (!silent) setLoading(true);
     try {
       const data = await apiRequest("/email-center/overview");
       setOverview(data);
-      const map = {};
-      (data.rules || []).forEach((r) => {
-        map[r.id] = { ...r };
+      setRuleEdits((prev) => {
+        const nextMap = {};
+        (data.rules || []).forEach((r) => {
+          if (preserveRuleId && Number(r.id) === Number(preserveRuleId) && prev[r.id]) {
+            nextMap[r.id] = { ...prev[r.id], recipients: r.recipients };
+          } else {
+            nextMap[r.id] = { ...r };
+          }
+        });
+        return nextMap;
       });
-      setRuleEdits(map);
     } catch (err) {
       console.error("Failed to load email center:", err);
     } finally {
-      setLoading(false);
+      if (!silent) setLoading(false);
     }
   }
 
@@ -271,6 +284,10 @@ export default function EmailConfigPage() {
   }
 
   function openRuleWizard(ruleId) {
+    const saved = (overview?.rules || []).find((r) => r.id === ruleId);
+    if (saved) {
+      setRuleEdits((prev) => ({ ...prev, [ruleId]: { ...saved } }));
+    }
     setEditingRuleId(ruleId);
     setWizardStep(1);
   }
@@ -351,7 +368,7 @@ export default function EmailConfigPage() {
         user_ids: selectedIds.map(Number),
       });
       setNewRecipUser((prev) => ({ ...prev, [ruleId]: [] }));
-      loadOverview();
+      await loadOverview({ silent: true, preserveRuleId: ruleId });
     } catch (err) {
       alert("Failed to add selected users: " + err.message);
     }
@@ -369,7 +386,7 @@ export default function EmailConfigPage() {
         display_name: email.split("@")[0],
       });
       setNewRecipEmail((prev) => ({ ...prev, [ruleId]: "" }));
-      loadOverview();
+      await loadOverview({ silent: true, preserveRuleId: ruleId });
     } catch (err) {
       alert("Failed to add email: " + err.message);
     }
@@ -378,9 +395,24 @@ export default function EmailConfigPage() {
   async function handleRemoveRecipient(recipientId) {
     try {
       await apiRequest(`/email-center/recipients/${recipientId}`, "DELETE");
-      loadOverview();
+      await loadOverview({ silent: true, preserveRuleId: editingRuleId });
     } catch (err) {
       alert("Failed to remove recipient: " + err.message);
+    }
+  }
+
+  async function handleSyncJobStatus(jobId) {
+    setSyncingJobId(jobId);
+    try {
+      const res = await apiRequest(`/email-center/jobs/${jobId}/sync-status`, "POST");
+      await loadJobs();
+      if (res?.errors?.length) {
+        alert(`${res.message}\nIssues: ${res.errors.join("; ")}`);
+      }
+    } catch (err) {
+      alert("Delivery sync failed: " + err.message);
+    } finally {
+      setSyncingJobId(null);
     }
   }
 
@@ -867,7 +899,9 @@ export default function EmailConfigPage() {
                               </div>
                             </td>
                             <td className="py-3 px-4 font-mono text-[11px] text-slate-600">{job.created_at}</td>
-                            <td className="py-3 px-4 font-semibold text-slate-800">{job.triggered_by}</td>
+                            <td className="py-3 px-4 font-semibold text-slate-800">
+                              {job.triggered_by_name || job.triggered_by || "System Scheduler"}
+                            </td>
                             <td className="py-3 px-4 text-[11px] font-mono text-slate-600">
                               {job.sender_name} &lt;{job.sender_email}&gt;
                             </td>
@@ -886,7 +920,19 @@ export default function EmailConfigPage() {
                             </td>
                             <td className="py-3 px-4 text-right">
                               <div className="inline-flex items-center gap-1.5">
-                                {job.has_html && (
+                                {job.can_sync_delivery && (
+                                  <button
+                                    type="button"
+                                    disabled={syncingJobId === job.id}
+                                    onClick={() => handleSyncJobStatus(job.id)}
+                                    title="Query Resend for actual MX inbox delivery / bounce status"
+                                    className="px-2.5 py-1 rounded-lg border border-indigo-200 bg-indigo-50 hover:bg-indigo-100 text-[11px] font-bold text-indigo-700 inline-flex items-center gap-1 cursor-pointer disabled:opacity-50"
+                                  >
+                                    <RefreshCw className={`w-3 h-3 ${syncingJobId === job.id ? "animate-spin" : ""}`} />
+                                    <span>{syncingJobId === job.id ? "Syncing..." : "Sync Delivery"}</span>
+                                  </button>
+                                )}
+                                {(job.rendered_html || job.has_html) && (
                                   <button
                                     onClick={() => setViewEmailHtmlModal(job)}
                                     className="px-2.5 py-1 rounded-lg border border-slate-200 bg-white hover:bg-slate-50 text-[11px] font-bold text-slate-700 inline-flex items-center gap-1 cursor-pointer"
@@ -912,8 +958,13 @@ export default function EmailConfigPage() {
                           {isExpanded && (
                             <tr className="bg-slate-50/70">
                               <td colSpan={7} className="px-8 py-3 border-b border-slate-200">
-                                <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider mb-2">
-                                  Individual Recipient Delivery Breakdown ({job.recipients?.length || 0})
+                                <div className="flex flex-wrap items-center justify-between gap-2 mb-2">
+                                  <div className="text-[10px] font-bold text-slate-500 uppercase tracking-wider">
+                                    Individual Recipient Delivery Breakdown ({job.recipients?.length || 0})
+                                  </div>
+                                  <div className="text-[10px] text-slate-500">
+                                    Note: <strong>ACCEPTED BY RELAY</strong> means the SMTP relay queued the email; click <strong>Sync Delivery</strong> to verify MX delivery or bounce details.
+                                  </div>
                                 </div>
                                 <div className="border border-slate-200 rounded-xl bg-white overflow-hidden">
                                   <table className="w-full text-left text-[11px]">
@@ -921,31 +972,47 @@ export default function EmailConfigPage() {
                                       <tr>
                                         <th className="py-2 px-3">Recipient Name</th>
                                         <th className="py-2 px-3">Email Address</th>
-                                        <th className="py-2 px-3">Status</th>
-                                        <th className="py-2 px-3">Error / Detail</th>
+                                        <th className="py-2 px-3">Delivery Status</th>
+                                        <th className="py-2 px-3">Relay / Bounce Detail</th>
                                         <th className="py-2 px-3">Sent At</th>
                                       </tr>
                                     </thead>
                                     <tbody className="divide-y divide-slate-100">
-                                      {(job.recipients || []).map((rec) => (
-                                        <tr key={rec.id}>
-                                          <td className="py-2 px-3 font-semibold text-slate-800">{rec.recipient_name || "—"}</td>
-                                          <td className="py-2 px-3 font-mono text-indigo-700">{rec.recipient_email}</td>
-                                          <td className="py-2 px-3">
-                                            <span
-                                              className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
-                                                rec.status === "SENT"
-                                                  ? "bg-emerald-50 text-emerald-700"
-                                                  : "bg-rose-50 text-rose-700"
-                                              }`}
-                                            >
-                                              {rec.status}
-                                            </span>
-                                          </td>
-                                          <td className="py-2 px-3 text-rose-600 font-mono">{rec.error_message || "—"}</td>
-                                          <td className="py-2 px-3 font-mono text-slate-500">{rec.sent_at}</td>
-                                        </tr>
-                                      ))}
+                                      {(job.recipients || []).map((rec) => {
+                                        const ds = (
+                                          rec.delivery_status ||
+                                          (rec.status === "FAILED" ? "FAILED" : "QUEUED_AT_RELAY")
+                                        ).toUpperCase();
+                                        const pill =
+                                          ds === "DELIVERED"
+                                            ? { cls: "bg-emerald-50 text-emerald-700 border border-emerald-200", label: "DELIVERED" }
+                                            : ds === "BOUNCED"
+                                            ? { cls: "bg-rose-50 text-rose-700 border border-rose-200", label: "BOUNCED" }
+                                            : ds === "COMPLAINED"
+                                            ? { cls: "bg-rose-50 text-rose-700 border border-rose-200", label: "SPAM COMPLAINT" }
+                                            : ds === "FAILED"
+                                            ? { cls: "bg-rose-50 text-rose-700 border border-rose-200", label: "FAILED" }
+                                            : ds === "DELAYED"
+                                            ? { cls: "bg-amber-50 text-amber-800 border border-amber-200", label: "DELAYED" }
+                                            : { cls: "bg-sky-50 text-sky-800 border border-sky-200", label: "ACCEPTED BY RELAY" };
+                                        const isErr = ds === "BOUNCED" || ds === "FAILED" || ds === "COMPLAINED";
+                                        const detailTxt = rec.error_message || rec.delivery_detail || rec.relay_response || "—";
+                                        return (
+                                          <tr key={rec.id}>
+                                            <td className="py-2 px-3 font-semibold text-slate-800">{rec.recipient_name || "—"}</td>
+                                            <td className="py-2 px-3 font-mono text-indigo-700">{rec.recipient_email}</td>
+                                            <td className="py-2 px-3 whitespace-nowrap">
+                                              <span className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${pill.cls}`}>
+                                                {pill.label}
+                                              </span>
+                                            </td>
+                                            <td className={`py-2 px-3 font-mono ${isErr ? "text-rose-600 font-semibold" : "text-slate-600"}`}>
+                                              {detailTxt}
+                                            </td>
+                                            <td className="py-2 px-3 font-mono text-slate-500 whitespace-nowrap">{rec.sent_at}</td>
+                                          </tr>
+                                        );
+                                      })}
                                     </tbody>
                                   </table>
                                 </div>
@@ -1085,6 +1152,21 @@ export default function EmailConfigPage() {
                         <p className="text-[10px] text-slate-400 mt-1">Appears as the sender name in recipients' inbox.</p>
                       </div>
                     </div>
+
+                    {overview?.smtp?.from_email &&
+                      getEmailDomain(activeEdit.sender_email) &&
+                      getEmailDomain(overview.smtp.from_email) &&
+                      getEmailDomain(activeEdit.sender_email) !== getEmailDomain(overview.smtp.from_email) && (
+                        <div className="p-3 rounded-xl bg-amber-50 border border-amber-300 text-[11px] text-amber-900 flex items-start gap-2">
+                          <AlertTriangle className="w-4 h-4 text-amber-600 shrink-0 mt-0.5" />
+                          <span>
+                            <strong>Sender Domain Alignment Warning:</strong> This rule sends as{" "}
+                            <code>@{getEmailDomain(activeEdit.sender_email)}</code> while <code>SMTP_FROM_EMAIL</code> is{" "}
+                            <code>@{getEmailDomain(overview.smtp.from_email)}</code>. Corporate domains (e.g., <code>.ae</code>)
+                            strictly require SPF/DKIM/DMARC alignment on the exact sending domain.
+                          </span>
+                        </div>
+                      )}
 
                     <div className="space-y-2">
                       <label className="block text-[11px] font-bold text-slate-700">
