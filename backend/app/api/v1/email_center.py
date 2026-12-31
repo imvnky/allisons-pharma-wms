@@ -23,12 +23,14 @@ from app.services.email_service import (
     fetch_resend_email_status,
     map_resend_event,
     send_email,
+    ResendRestrictedKeyError,
 )
 from app.services.email_report_builder import (
     build_rule_email_content, dispatch_notification_job
 )
 
 router = APIRouter(prefix="/email-center", tags=["SMTP & Email Notification Center"])
+_resend_status_read_restricted = False
 
 FEATURED_TIMEZONES: List[tuple] = [
     ("Africa/Luanda", "West Africa Time — Luanda (WAT)"),
@@ -569,6 +571,16 @@ def list_email_dispatch_jobs(
             "total_recipients": j.total_recipients,
             "sent_count": j.sent_count,
             "failed_count": j.failed_count,
+            "delivered_count": sum(1 for r in j.recipients if getattr(r, "delivery_status", None) == "DELIVERED"),
+            "bounced_count": sum(
+                1 for r in j.recipients
+                if r.status == "FAILED" or getattr(r, "delivery_status", None) in ("BOUNCED", "FAILED", "COMPLAINED")
+            ),
+            "queued_count": sum(
+                1 for r in j.recipients
+                if r.status == "SENT" and getattr(r, "delivery_status", None) not in ("DELIVERED", "BOUNCED", "FAILED", "COMPLAINED")
+            ),
+            "sync_restricted": _resend_status_read_restricted,
             "can_sync_delivery": is_resend_api_capable() and any(getattr(r, "provider_message_id", None) for r in j.recipients),
             "request_id": j.request_id,
             "created_at": j.created_at.strftime("%Y-%m-%d %H:%M:%S UTC") if j.created_at else "",
@@ -598,9 +610,11 @@ def _sync_job_recipients_status(
     job: EmailDispatchJob,
     throttle_seconds: float = 0.55,
     pending_only: bool = False,
-) -> Tuple[int, List[str]]:
+) -> Tuple[int, List[str], bool]:
+    global _resend_status_read_restricted
     updated = 0
     errors: List[str] = []
+    restricted = False
     now_utc = datetime.now(timezone.utc)
     checked = 0
     for rec in job.recipients:
@@ -615,12 +629,18 @@ def _sync_job_recipients_status(
         checked += 1
         try:
             st = fetch_resend_email_status(pid)
+            _resend_status_read_restricted = False
             rec.delivery_status = st["delivery_status"]
             rec.delivery_detail = st["delivery_detail"]
             rec.delivery_updated_at = now_utc
             if st["delivery_status"] in ("BOUNCED", "FAILED", "COMPLAINED") and not rec.error_message:
                 rec.error_message = st["delivery_detail"]
             updated += 1
+        except ResendRestrictedKeyError as r_exc:
+            _resend_status_read_restricted = True
+            restricted = True
+            errors = [str(r_exc)]
+            break
         except Exception as exc:
             errors.append(f"{rec.recipient_email}: {exc}")
 
@@ -629,7 +649,7 @@ def _sync_job_recipients_status(
         if r.status == "FAILED" or (getattr(r, "delivery_status", None) in ("BOUNCED", "FAILED", "COMPLAINED"))
     )
     job.sent_count = max(0, len(job.recipients) - job.failed_count)
-    return updated, errors
+    return updated, errors, restricted
 
 
 @router.post("/jobs/{job_id}/sync-status")
@@ -649,15 +669,20 @@ def sync_job_delivery_status(
             detail="Live delivery status sync is available when using Resend transport (smtp.resend.com + API key).",
         )
 
-    updated, errors = _sync_job_recipients_status(db, job, throttle_seconds=0.55, pending_only=False)
+    updated, errors, restricted = _sync_job_recipients_status(db, job, throttle_seconds=0.55, pending_only=False)
     db.commit()
 
     return {
-        "status": "success",
+        "status": "restricted" if restricted else "success",
+        "restricted": restricted,
         "job_id": job.id,
         "updated": updated,
         "errors": errors,
-        "message": f"Synced live delivery status for {updated} recipient(s).",
+        "message": (
+            errors[0]
+            if restricted and errors
+            else f"Synced live delivery status for {updated} recipient(s)."
+        ),
     }
 
 
@@ -850,7 +875,7 @@ def run_email_scheduler_tick():
 
 def sync_recent_pending_deliveries():
     """Automatically refreshes recent QUEUED_AT_RELAY / DELAYED Resend dispatches so bounces appear without webhooks."""
-    if not is_resend_api_capable():
+    if not is_resend_api_capable() or _resend_status_read_restricted:
         return
     db: Session = SessionLocal()
     try:
@@ -874,6 +899,8 @@ def sync_recent_pending_deliveries():
             )
         ]
         for jid in pending_job_ids:
+            if _resend_status_read_restricted:
+                break
             job = db.query(EmailDispatchJob).filter(EmailDispatchJob.id == jid).first()
             if job:
                 _sync_job_recipients_status(db, job, throttle_seconds=0.55, pending_only=True)

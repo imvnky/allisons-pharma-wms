@@ -254,3 +254,62 @@ def test_html5_wrapper_batch_resend_tracking_sync_status_and_webhook(client, db_
     )
     assert wh_ign.status_code == 200
     assert wh_ign.json()["status"] == "ignored"
+
+
+def test_sync_status_handles_send_only_restricted_key_gracefully(client, db_session, monkeypatch):
+    ensure_feature_tiles(db_session)
+    sa = db_session.query(User).filter_by(username="admin.test").first()
+    sa_headers = make_auth_headers(sa.username, sa.role.code, sa.id, None)
+
+    job = EmailDispatchJob(
+        rule_code="REPORT_DAILY_BOOK",
+        job_title="[MANUAL] Daily Book Stock Summary",
+        triggered_by_user_id=sa.id,
+        triggered_by_name=sa.full_name,
+        trigger_mode="MANUAL",
+        sender_email="reports@amaldina.com",
+        sender_name="Amaldina",
+        subject="Daily Report",
+        total_recipients=3,
+        sent_count=3,
+        failed_count=0,
+    )
+    db_session.add(job)
+    db_session.flush()
+    for i in range(3):
+        db_session.add(EmailDispatchRecipient(
+            job_id=job.id,
+            recipient_email=f"user{i}@alisons.ae",
+            recipient_name=f"User {i}",
+            status="SENT",
+            delivery_status="QUEUED_AT_RELAY",
+            provider_message_id=f"re_restricted_{i}",
+        ))
+    db_session.commit()
+
+    monkeypatch.setattr(email_center, "is_resend_api_capable", lambda: True)
+    monkeypatch.setattr(email_center, "_resend_status_read_restricted", False)
+    calls = {"n": 0}
+
+    def fake_restricted(pid):
+        calls["n"] += 1
+        raise email_service.ResendRestrictedKeyError(
+            "Resend API key is Send-Only (`restricted_api_key`)."
+        )
+
+    monkeypatch.setattr(email_center, "fetch_resend_email_status", fake_restricted)
+
+    res = client.post(f"/api/v1/email-center/jobs/{job.id}/sync-status", headers=sa_headers)
+    assert res.status_code == 200, res.text
+    body = res.json()
+    assert body["restricted"] is True
+    assert len(body["errors"]) == 1
+    assert "Send-Only" in body["message"]
+    assert calls["n"] == 1  # aborted immediately instead of looping 3 times
+
+    jobs = client.get("/api/v1/email-center/jobs", headers=sa_headers).json()
+    assert jobs[0]["sync_restricted"] is True
+    assert jobs[0]["queued_count"] == 3
+    assert jobs[0]["delivered_count"] == 0
+    # Reset global flag for subsequent tests
+    email_center._resend_status_read_restricted = False

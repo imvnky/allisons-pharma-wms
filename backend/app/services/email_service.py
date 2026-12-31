@@ -186,6 +186,10 @@ def map_resend_event(event_name: Optional[str], data: Optional[Dict[str, Any]] =
     return "QUEUED_AT_RELAY", f"Relay event: {ev}"
 
 
+class ResendRestrictedKeyError(RuntimeError):
+    """Raised when Resend API key has Send-Only permissions and cannot read delivery status."""
+
+
 def fetch_resend_email_status(provider_message_id: str) -> Dict[str, Any]:
     """Queries Resend REST API for current delivery status of a dispatched email ID."""
     if not is_resend_api_capable():
@@ -208,11 +212,18 @@ def fetch_resend_email_status(provider_message_id: str) -> Dict[str, Any]:
                     "delivery_status": d_status,
                     "delivery_detail": d_detail,
                 }
-            last_err = f"Resend status API {res.status_code}: {res.text[:250]}"
+            body_txt = res.text[:250] if res.text else ""
+            if res.status_code == 401 or "restricted_api_key" in body_txt.lower() or "only send emails" in body_txt.lower():
+                raise ResendRestrictedKeyError(
+                    "Resend API key is Send-Only (`restricted_api_key`). Ask your Resend admin to add the webhook `/api/v1/email-center/webhooks/resend` or switch to a Full Access API key."
+                )
+            last_err = f"Resend status API {res.status_code}: {body_txt}"
             if res.status_code in (429, 500, 502, 503, 504) and attempt == 0:
                 time.sleep(1.1)
                 continue
             break
+        except ResendRestrictedKeyError:
+            raise
         except httpx.RequestError as req_exc:
             last_err = f"Resend status network error: {req_exc}"
             if attempt == 0:

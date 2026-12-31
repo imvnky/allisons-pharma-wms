@@ -406,7 +406,9 @@ export default function EmailConfigPage() {
     try {
       const res = await apiRequest(`/email-center/jobs/${jobId}/sync-status`, "POST");
       await loadJobs();
-      if (res?.errors?.length) {
+      if (res?.restricted) {
+        alert(res.message);
+      } else if (res?.errors?.length) {
         alert(`${res.message}\nIssues: ${res.errors.join("; ")}`);
       }
     } catch (err) {
@@ -856,6 +858,19 @@ export default function EmailConfigPage() {
               </button>
             </div>
 
+            {jobs.some((j) => j.sync_restricted || (j.queued_count > 0 && j.delivered_count === 0)) && (
+              <div className="px-4 py-2.5 bg-sky-50 border-b border-sky-200 text-[11px] text-sky-900 flex flex-wrap items-center justify-between gap-2">
+                <span>
+                  <strong>Relay Handoff vs Inbox Delivery:</strong>{" "}
+                  <span className="font-semibold">Accepted by Relay</span> means the SMTP relay (Resend) queued the message; final inbox/bounce status requires either a{" "}
+                  <strong>Full Access</strong> Resend API key or adding webhook{" "}
+                  <code className="px-1.5 py-0.5 rounded bg-white border border-sky-200 font-mono text-[10px]">
+                    https://inventory.amaldina.com/api/v1/email-center/webhooks/resend
+                  </code>.
+                </span>
+              </div>
+            )}
+
             <div className="overflow-x-auto">
               <table className="w-full text-left text-xs border-collapse">
                 <thead>
@@ -906,17 +921,45 @@ export default function EmailConfigPage() {
                               {job.sender_name} &lt;{job.sender_email}&gt;
                             </td>
                             <td className="py-3 px-4 text-center">
-                              <span
-                                className={`px-2.5 py-0.5 rounded-full text-[10px] font-bold border ${
-                                  job.failed_count === 0 && job.sent_count > 0
-                                    ? "bg-emerald-50 text-emerald-700 border-emerald-200"
-                                    : job.sent_count > 0
-                                    ? "bg-amber-50 text-amber-700 border-amber-200"
-                                    : "bg-rose-50 text-rose-700 border-rose-200"
-                                }`}
-                              >
-                                {job.sent_count}/{job.total_recipients} Sent
-                              </span>
+                              {(() => {
+                                const tot = job.total_recipients || 0;
+                                const deliv = job.delivered_count || 0;
+                                const fail = job.failed_count || 0;
+                                const queued = job.queued_count ?? Math.max(0, (job.sent_count || 0) - deliv);
+                                if (fail > 0) {
+                                  return (
+                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-amber-50 text-amber-800 border-amber-200 whitespace-nowrap">
+                                      {deliv > 0 ? `${deliv}/${tot} Delivered` : `${job.sent_count}/${tot} Relayed`} • {fail} Failed
+                                    </span>
+                                  );
+                                }
+                                if (tot > 0 && deliv === tot) {
+                                  return (
+                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200 whitespace-nowrap">
+                                      {deliv}/{tot} Delivered
+                                    </span>
+                                  );
+                                }
+                                if (deliv > 0) {
+                                  return (
+                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-emerald-50 text-emerald-700 border-emerald-200 whitespace-nowrap">
+                                      {deliv} Delivered • {queued} At Relay
+                                    </span>
+                                  );
+                                }
+                                if ((job.sent_count || 0) > 0) {
+                                  return (
+                                    <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-sky-50 text-sky-800 border-sky-200 whitespace-nowrap">
+                                      {job.sent_count}/{tot} Accepted by Relay
+                                    </span>
+                                  );
+                                }
+                                return (
+                                  <span className="px-2.5 py-0.5 rounded-full text-[10px] font-bold border bg-rose-50 text-rose-700 border-rose-200 whitespace-nowrap">
+                                    0/{tot} Failed
+                                  </span>
+                                );
+                              })()}
                             </td>
                             <td className="py-3 px-4 text-right">
                               <div className="inline-flex items-center gap-1.5">
